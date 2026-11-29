@@ -120,12 +120,14 @@ export default function SpotFormSheet({
     }
   }, [open, initializeForm]);
 
-  // 調整済み位置の反映
-  useEffect(() => {
+  // 調整済み位置の反映: adjustedLocation が前の描画から替わったら、描画の中で反映する
+  const [prevAdjustedLocation, setPrevAdjustedLocation] = useState<{ lat: number; lng: number } | null | undefined>(null);
+  if (adjustedLocation !== prevAdjustedLocation) {
+    setPrevAdjustedLocation(adjustedLocation);
     if (adjustedLocation) {
       setLocationOverride(adjustedLocation);
     }
-  }, [adjustedLocation]);
+  }
 
   // 画像ドロップゾーン（圧縮処理付き）
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
