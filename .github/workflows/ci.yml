@@ -7,16 +7,55 @@ on:
       - '10_speech_spot_app/02_value_creation/src/**'
   pull_request:
     branches: [main]
-    paths:
-      - '10_speech_spot_app/02_value_creation/src/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  ci:
+  # PR が 10_speech_spot_app/02_value_creation/src/ に触れるかを決める (#52)。
+  # pull_request を paths で絞ると、飛ばされた PR で required check `ci` が Pending のまま残るので、絞りはここで行う。
+  changes:
+    name: Detect app changes
+    runs-on: ubuntu-latest
+    outputs:
+      src: ${{ steps.filter.outputs.src }}
+
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+
+      - name: Detect changes under src/
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # push は上の on.push.paths で src/** に絞り済み
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "src=true" >> "$GITHUB_OUTPUT"
+            echo "src=true (event: $EVENT_NAME)"
+            exit 0
+          fi
+          # PR の merge commit と、その 1 番目の親 (base の先端) との差分。
+          # --no-renames: 改名を旧と新の両方のパスで出す (src/ から外へ移す PR も src に触れるとみなす)。
+          # git が失敗したら step が落ち、門 (ci) は閉じる。
+          files="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+          printf '%s\n' "$files"
+          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため
+          if printf '%s\n' "$files" | grep -qE '^"?10_speech_spot_app/02_value_creation/src/'; then
+            src=true
+          else
+            src=false
+          fi
+          echo "src=$src" >> "$GITHUB_OUTPUT"
+          echo "src=$src"
+
+  app:
     name: Lint, Type Check, Test & Build
+    needs: changes
+    if: needs.changes.outputs.src == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -64,3 +103,29 @@ jobs:
           PASSCODE: dummy
           ADMIN_PASSWORD: dummy
           API_ADMIN_PASSCODE: dummy-passcode-for-ci-build-32chars
+
+  # required check `ci` (ruleset main-protection) を返す門。job の id と name を変えない。
+  # always(): changes か app が落ちても、取り消されても、この job は飛ばさずに走って失敗を返す
+  # (飛ばされた job は Success を返し、required check を満たしてしまうため)。
+  ci:
+    name: ci
+    needs: [changes, app]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SRC: ${{ needs.changes.outputs.src }}
+          APP_RESULT: ${{ needs.app.result }}
+        run: |
+          echo "changes=$CHANGES_RESULT src=$SRC app=$APP_RESULT"
+          if [ "$CHANGES_RESULT" != "success" ]; then exit 1; fi
+          if [ "$SRC" = "true" ]; then
+            [ "$APP_RESULT" = "success" ] || exit 1
+          elif [ "$SRC" = "false" ]; then
+            [ "$APP_RESULT" = "skipped" ] || exit 1
+          else
+            exit 1
+          fi
