@@ -43,15 +43,18 @@ export default function ImageLightbox({
     setPosition({ x: 0, y: 0 });
   }, []);
 
+  // 画像切り替え時にズームをリセット (切り替える handler の中で行う)
   const handlePrev = useCallback(() => {
     if (scale > 1) return; // ズーム中は無効
     setCurrentIndex((prev) => (prev === 0 ? images.length - 1 : prev - 1));
-  }, [images.length, scale]);
+    resetZoom();
+  }, [images.length, scale, resetZoom]);
 
   const handleNext = useCallback(() => {
     if (scale > 1) return; // ズーム中は無効
     setCurrentIndex((prev) => (prev === images.length - 1 ? 0 : prev + 1));
-  }, [images.length, scale]);
+    resetZoom();
+  }, [images.length, scale, resetZoom]);
 
   // ダブルタップ検出
   const handleDoubleTap = useCallback((x: number, y: number) => {
@@ -74,26 +77,17 @@ export default function ImageLightbox({
   }, [scale, resetZoom]);
 
   // 初期化 - openがtrueになったときにリセット
-  const prevOpenRef = useRef(open);
-  useEffect(() => {
-    if (open && !prevOpenRef.current) {
+  // 前の open を state に持ち、描画の中で比べる (effect の中で setState しない)
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
       // 閉じた状態から開いた時のみ初期化
       setCurrentIndex(initialIndex);
       setScale(1);
       setPosition({ x: 0, y: 0 });
     }
-    prevOpenRef.current = open;
-  }, [open, initialIndex]);
-
-  // 画像切り替え時にズームをリセット
-  const prevIndexRef = useRef(currentIndex);
-  useEffect(() => {
-    if (currentIndex !== prevIndexRef.current) {
-      setScale(1);
-      setPosition({ x: 0, y: 0 });
-      prevIndexRef.current = currentIndex;
-    }
-  }, [currentIndex]);
+  }
 
   // ESCキーで閉じる
   useEffect(() => {
