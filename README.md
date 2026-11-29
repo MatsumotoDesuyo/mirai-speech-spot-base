@@ -27,7 +27,7 @@
 C2V Engineでは、プロジェクトの目的を明確に言語化し単一情報源としています。
 * **[プロジェクト全体のミッション (01_value_strategy/01_Mission.md)](./01_value_strategy/01_Mission.md)**
 * **[アプリのミッション (10_speech_spot_app/01_value_strategy/01_Product_Mission.md)](./10_speech_spot_app/01_value_strategy/01_Product_Mission.md)**
-* **[C2V Engineの思想 (00_C2V/02_Philosophy.md)](./00_C2V/02_Philosophy .md)**
+* **[C2V Engineの思想 (00_C2V/02_Philosophy.md)](./00_C2V/02_Philosophy%20.md)**
 
 ## 🆘 Help Wanted
 現在、OSSとしてのプロジェクト基盤を整備中です。以下の対応に関するIssueやPRを特に募集しています！

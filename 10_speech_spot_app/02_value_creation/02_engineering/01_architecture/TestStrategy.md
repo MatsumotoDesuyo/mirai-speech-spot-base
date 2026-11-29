@@ -3,7 +3,7 @@
 ## 1. 目的
 
 本ドキュメントは、Speech Spot アプリケーションにおけるテスト戦略を定義する。
-DDD（ドメイン駆動設計）アーキテクチャ（[ADR-001](./90_adr/ADR-001_DDD_Architecture.md)）のもと、プロダクトの振る舞いと設計品質の両方を担保するテスト体系を構築する。
+DDD（ドメイン駆動設計）アーキテクチャ（[ADR-001](./adr/ADR-001_DDD_Architecture.md)）のもと、プロダクトの振る舞いと設計品質の両方を担保するテスト体系を構築する。
 
 ## 2. テスト方針
 
@@ -183,7 +183,7 @@ pnpm test:coverage
 
 ## 7. 関連ドキュメント
 
-- [ADR-001: DDD アーキテクチャの採用](./90_adr/ADR-001_DDD_Architecture.md)
+- [ADR-001: DDD アーキテクチャの採用](./adr/ADR-001_DDD_Architecture.md)
 - [UseCase 定義](../02_specifications/02_use_cases/)
 - [ドメインモデル定義](../02_specifications/01_ubiquitous_language/01_models/)
 - [ビジネスルール定義](../02_specifications/01_ubiquitous_language/02_rules/)
