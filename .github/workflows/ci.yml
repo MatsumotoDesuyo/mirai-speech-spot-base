@@ -38,17 +38,29 @@ jobs:
             echo "src=true (event: $EVENT_NAME)"
             exit 0
           fi
-          # PR の merge commit と、その 1 番目の親 (base の先端) との差分。
+          # HEAD は PR の merge commit (refs/pull/N/merge) のはず。2 番目の親が無ければ落とし、門 (ci) を閉じる
+          # (checkout に ref: を足すなどで HEAD が PR の最後の commit になると、下の差分がその commit だけになるため)。
+          git rev-parse -q --verify 'HEAD^2' >/dev/null || { echo "HEAD is not a merge commit"; exit 1; }
+          # merge commit と、その 1 番目の親 (base の先端) との差分。
           # --no-renames: 改名を旧と新の両方のパスで出す (src/ から外へ移す PR も src に触れるとみなす)。
           # git が失敗したら step が落ち、門 (ci) は閉じる。
           files="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
-          printf '%s\n' "$files"
-          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため
-          if printf '%s\n' "$files" | grep -qE '^"?10_speech_spot_app/02_value_creation/src/'; then
-            src=true
-          else
-            src=false
-          fi
+          # ファイル名は PR から来る値。workflow のコマンドとして読まれないよう、一覧を出す間はコマンドの処理を止める
+          # (runner は行頭の空白を除いてから :: を探し、##[ は行のどこでも探すので、行の頭に字を足すだけでは足りない)。
+          stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          [ "${#stop_token}" -eq 32 ] || { echo "failed to make a stop token"; exit 1; }
+          echo "::stop-commands::$stop_token"
+          sed 's/^/file: /' <<<"$files"
+          echo "::$stop_token::"
+          # パイプに頼らず、grep の終了コードを直に見る (pipefail の有無で結果が変わらない。grep の失敗は門を閉じる)。
+          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため。
+          rc=0
+          grep -E '^"?10_speech_spot_app/02_value_creation/src/' >/dev/null <<<"$files" || rc=$?
+          case "$rc" in
+            0) src=true ;;
+            1) src=false ;;
+            *) echo "grep failed (exit $rc)"; exit 1 ;;
+          esac
           echo "src=$src" >> "$GITHUB_OUTPUT"
           echo "src=$src"
 
