@@ -24,15 +24,22 @@ ARG NEXT_PUBLIC_DEFAULT_CENTER_LNG
 ARG NEXT_PUBLIC_DEFAULT_CENTER_LAT
 ARG NEXT_PUBLIC_DEFAULT_ZOOM
 ARG NEXT_PUBLIC_R2_PUBLIC_URL
-# 7 つのどれかが空なら止める (欠けた値のまま焼き込まない)
+# 必須の 4 つのどれかが空なら止める (欠けた値のまま焼き込まない)。
+# 地図の既定の中心と縮尺の 3 つ (DEFAULT_CENTER_LNG・_LAT・DEFAULT_ZOOM) は任意: 渡せば使い、空か無ければ
+# コードの既定の値 (src/lib/constants.ts の MAP_DEFAULTS) になる。今の本番も既定の値で動いている (#66)
 RUN for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN \
-      NEXT_PUBLIC_DEFAULT_CENTER_LNG NEXT_PUBLIC_DEFAULT_CENTER_LAT NEXT_PUBLIC_DEFAULT_ZOOM NEXT_PUBLIC_R2_PUBLIC_URL; do \
+      NEXT_PUBLIC_R2_PUBLIC_URL; do \
       [ -n "$(printenv "$name")" ] || { echo "build arg $name is required" >&2; exit 1; }; \
     done \
  && pnpm build
 
-# 走らせる段。standalone の出力・.next/static・public だけを写す (pnpm と開発用の依存は入らない。土台に付いている npm・yarn・corepack は残る)
+# 走らせる段。standalone の出力・.next/static・public だけを写す (pnpm と開発用の依存は入らない)
 FROM base AS runner
+# 土台に同梱の package manager (npm・npx・corepack・yarn・yarnpkg) を外す (#66。#48 の判定の表 J37)。
+# この段は `node server.js` だけを走らせ、どれも使わない。外れていることは .github/workflows/build.yml の check が確かめる
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \

@@ -6,6 +6,7 @@
 
 - **CI（継続的インテグレーション）:** GitHub Actionsにより、コードの品質を自動検証する
 - **CD（継続的デリバリー）:** VercelのGitHub連携により、自動デプロイを行う
+- **イメージのrelease（platformへの移設の準備）:** GitHub Actionsで、mainへのmergeごとにコンテナのイメージをGHCRにpushし、platform（my-server）に知らせる（下の「イメージのrelease」）
 
 ## CI: GitHub Actions
 
@@ -49,34 +50,35 @@
 
 ### ワークフローファイル
 
-`/.github/workflows/ci.yml`
+- `/.github/workflows/ci.yml`（CI。門 `ci`）
+- `/.github/workflows/build.yml`（イメージのbuild・GHCRへのpush・platformへの知らせ。下の「イメージのrelease」）
 
 ## コンテナのイメージ（platformへの移設の準備）
 
-platform（my-server）の上で動かすためのイメージ（#60）。今は手元でbuildして試す。GHCRへのpushとplatformへの通知は、まだ無い（後の子タスク）。
+platform（my-server）の上で動かすためのイメージ（#60）。PRでは `build.yml` がbuildと起動を確かめ、mainへのmergeで不変のタグのイメージをGHCRにpushする（#66。下の「イメージのrelease」）。
 
 ### 形
 
 - **Dockerfile:** `10_speech_spot_app/02_value_creation/src/Dockerfile`。buildのcontextはこのフォルダ。`.dockerignore` が、どの深さの `.env*`・`*.pem` も外し、`node_modules`・`.next` なども外す
 - **build:** `next.config.ts` の `output: 'standalone'` で、`.next/standalone/server.js` と要るファイルだけを作る。依存は `pnpm install --frozen-lockfile`（pnpmの版は `packageManager`）
-- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmと開発用の依存（eslint・vitest・typescriptなど）は入らない。土台のイメージに付いているnpm・yarn・corepackは残る（`node server.js` は使わない）
+- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmと開発用の依存（eslint・vitest・typescriptなど）は入らない。土台のイメージに付いているnpm・npx・corepack・yarn・yarnpkgは、この段で外す（#66。`node server.js` は使わない）
 - **口:** 3000（環境変数 `PORT`）。`HOSTNAME` は `0.0.0.0`
 - **ログ:** stdout
 
 ### buildの引数（公開の値）
 
-次の7つを `docker build --build-arg` で渡す。どれも必須で、1つでも空ならbuildが止まる。
+次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
 
-| 変数名 | 説明 |
-|:---|:---|
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase接続URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase匿名キー |
-| `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | Mapboxアクセストークン |
-| `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | デフォルト中心経度 |
-| `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | デフォルト中心緯度 |
-| `NEXT_PUBLIC_DEFAULT_ZOOM` | デフォルトズームレベル |
-| `NEXT_PUBLIC_R2_PUBLIC_URL` | R2公開URL。画像の最適化が取りに行ってよいhostも、これで決まる（下の「画像の公開のURL」） |
+| 変数名 | 必須 | 説明 |
+|:---|:---|:---|
+| `NEXT_PUBLIC_SUPABASE_URL` | 必須 | Supabase接続URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須 | Supabase匿名キー |
+| `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | 必須 | Mapboxアクセストークン |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | 任意（既定 139.7447） | デフォルト中心経度 |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | 任意（既定 35.6762） | デフォルト中心緯度 |
+| `NEXT_PUBLIC_DEFAULT_ZOOM` | 任意（既定 14） | デフォルトズームレベル |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | 必須 | R2公開URL。画像の最適化が取りに行ってよいhostも、これで決まる（下の「画像の公開のURL」） |
 
 ### 画像の公開のURL
 
@@ -110,6 +112,7 @@ platformが、コンテナの起動の後と常時に、HTTPのstatusで確か�
 
 - **失敗の定義:** プロセスが頼みに答えるかだけを見る。失敗は、接続できない（プロセスが無い・口が開いていない）、時間内に答えない、200以外を返す、のどれか（platformの判定）
 - **見ないもの:** DB・R2・Mapboxに届くか。外のサービスの不調は、直前のタグに戻しても直らず、戻しと通知を無駄に起こすため
+- **platformへの宣言:** 道は `/api/health`（末尾の `/` 無し）で書く。`/api/health/` は308（転送）を返し、platformは200だけを成功とするので、失敗になる
 - Next.js 16.4は、route handlerの応答を `Accept-Encoding` に合わせて圧縮する。statusは変わらない
 
 ### 手元で試す
@@ -133,6 +136,89 @@ curl -i http://127.0.0.1:3000/api/health
 ```
 
 値はCI（`ci.yml`）と同じダミー。本物の値は使わない。
+
+## イメージのrelease（GHCRへのpushとplatformへの知らせ）
+
+platformとの契約（my-serverの `docs/deployment-contract.md` の「リリースの受け渡し」）の形で、イメージをGHCRにpushし、platformにリリースの対象 `(service, tag)` を知らせる（#66）。
+
+### トリガーとジョブ
+
+| イベント | ジョブ（checkの名前） | 内容 |
+|:---|:---|:---|
+| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、任意の3つを空で渡す形（mainの形）でもbuildが通ること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
+| `push`（`main`。pathsは上と同じ） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
+| `workflow_dispatch`（`main` だけ） | 同上 | mainの今の先端を、タグが無ければbuildしてpushし、知らせる（知らせ直すとき） |
+
+- 門（required check）は `ci.yml` の `ci` だけ。`build.yml` のジョブは門に入らない。mergeの前に、`gh pr checks` がすべて成功であることを見る
+- runはrefごとに1本ずつ走る。mainのrunは1本ずつで、知らせの順をmergeの順に保つ（待ちのrunは新しいrunに置き換わるが、新しいrunが前の変更を含む）。main以外のbranchの `workflow_dispatch` は、mainの待ちのrunを取り消さない。mainの `ci` の成功は待たない（mergeの条件で、同じ中身が `ci` を通っている）
+- **古いrunを再実行しない。** platformが古いタグとして拒み、deployの失敗のrunになる。知らせ直すときは、mainで `workflow_dispatch` を使う
+- **知らせがwarning（受け付けられたが、platformのrunのidを読めない）で終わったrunも、再実行しない。** 知らせは届いていて、再実行すると同じ `(service, tag)` を二重に送る。platformの側のrunを確かめる。知らせが失敗（4xx・5xx。届いていない）で終わったときは、そのrunがmainの最新なら再実行してよい。statusの出ていない失敗（時間切れ・接続の切れ）は、届いていることがあるので、再実行の前にplatformの側のrunを見る
+- runnerはGitHubのhosted（`packages: write` とAppの鍵を持つので、作業PCのrunnerには載せない）
+
+### 権限
+
+| ジョブ | `permissions` |
+|:---|:---|
+| （ワークフローの既定） | なし（`{}`） |
+| `Check image (PR, no push)` | `contents: read` |
+| `Build and push image` | `contents: read`、`packages: write`（GHCRへのpush。既定より広げるのはこれだけ） |
+| `Notify platform` | なし（GitHub Appのtokenだけを使う） |
+
+### イメージとタグ
+
+- **イメージ:** `ghcr.io/matsumotodesuyo/mirai-speech-spot-base`
+- **タグ:** `server-<git SHAの先頭7桁>`（例 `server-3f2a1c9`）の1つだけ。roleは `server`。動くタグ（`latest` など）はpushしない
+- **再pushしない:** buildの前にタグを引き、「無い」と分かったときだけbuildしてpushする。既にあればbuildもpushも飛ばす。「無い」と読むのは、manifestが無いことを表す返事だけ（buildxの `ERROR: <ref>: not found` の行と、registryの `MANIFEST_UNKNOWN`）。ほかの返事（認証・通信の失敗など）では止める
+- **ラベル:** `org.opencontainers.image.source`（このrepo）、`org.opencontainers.image.revision`（git SHA）
+- **来歴（provenance）:** `mode=min`。buildの引数の値を載せない（publicのrepoでの既定の `mode=max` は載せる）。builderは `provenance-add-gha=false` で、GitHubのeventのpayload（PRの本文、pushのcommitとpusherの名前・メールなど）を来歴に足さない（足すと、イメージの来歴と、公開のrunのログのbuildのmetadataに載る）。pushの後に、来歴にbuildの引数とeventのpayloadが無いことを確かめる。buildの記録はartifactに上げない
+
+### 最初のmainのrunが止まったとき
+
+次の3つは、最初のmainのrunでしか確かめられない。どれも今の本番（Vercel）には触れない。どれも再実行では直らない（直すものを直してから動かす）。手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）。
+
+1. **`Check the tag is new` で「タグの有無を確かめられない」として止まる。** packageがまだ無いときに、GHCRが `GITHUB_TOKEN` に何を返すか（404か403か）は、最初のrunまで確かめられない。imageはpushしていない
+   - 再実行では直らない（packageができないので、同じ返事で止まる）
+   - runのログから止まった返事を引き、その返事だけを「無い」の判定に足すPRを出す（`.github/**` の振る舞いに触れるので、MOの形）。判定を広く緩めない
+2. **`Build and push` でpushが拒まれる。** 同じ名前のpackageが別にあってこのrepoに結び付いていない、または `GITHUB_TOKEN` がpackageを作れない。imageはpushしていない
+   - 再実行では直らない（設定が同じなので、同じ所で拒まれる）
+   - runのログから拒まれた返事を引き、直す所を決める。packageの設定で直るとき（packageの「Manage Actions access」にこのrepoを書き込みの権限で足す、packageとこのrepoを結ぶ）は、MOが行う（権限の変更）。workflowを直すときは、直すPRを出す（MOの形）
+   - 直した後は、mainで `workflow_dispatch` を走らせる
+3. **`Mint a token for the platform` で止まる。** 資格情報はあるが、tokenを作れない（鍵かClient IDが違う、鍵が消された、Appがmy-serverに入っていない）。imageはpush済みで、知らせは送っていない
+   - 再実行では直らない（資格情報を直すまで、同じ所で止まる）
+   - 鍵の作り直しと、secret（`APP_CLIENT_ID`・`APP_PRIVATE_KEY`）の登録し直し、Appの入れる先の確かめは、MOが行う（資格情報の変更）
+   - 直した後は、そのrunがmainの最新なら、失敗したjob（`Notify platform`）だけを再実行する（imageは同じタグで既にある。`PLATFORM_SERVICE` が空の間は、tokenを作った後、送る前の守りで止まる）。最新でなければ、mainで `workflow_dispatch` を使う
+
+### buildの引数（repository variables）
+
+上の「buildの引数（公開の値）」の7つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の4つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
+
+値は来歴には載らないが、公開のrunのログ（buildxのcommandの行と、actionが出すmetadata）には出る。どれも公開の値だけで、秘密をbuildの引数に足さない。
+
+### platformへの知らせ
+
+`Notify platform` が、GitHub App（アプリの役のApp。platformの `deploy.yml` を起こす権限だけを持つ）の短命のtokenで、my-serverの `deploy.yml` を `workflow_dispatch` する（入力 `service` と `tag`、ref `main`）。
+
+| 名前 | 種類 | 中身 |
+|:---|:---|:---|
+| `APP_CLIENT_ID` | secret | AppのClient ID |
+| `APP_PRIVATE_KEY` | secret | Appの秘密鍵（このrepo用の1本） |
+| `PLATFORM_SERVICE` | variable | platformのサービス名（`deploy.yml` の入力 `service`）。platformの受け口ができるまで空 |
+
+- tokenは、my-serverの `actions: write` だけに絞って作る（1時間で切れ、ジョブの終わりに取り消される）
+- 資格情報が無いときは、tokenを作らず知らせない。`PLATFORM_SERVICE` が空のときは、tokenを作るところまでで止める。`PLATFORM_SERVICE` があるのに資格情報が無いときは失敗にする
+- `service` は `^[a-z0-9-]+$`、`tag` は `^server-[0-9a-f]{7}$` の形のときだけ送る。**空の `service` はplatformの全サービスのdeployになるので、決して送らない**
+- 送るときは `return_run_details: true` を付け、返事の200と `workflow_run_id` を読む。返事の扱いは次の3つ
+  - 2xxで、runのidを読めた: 成功。idをログに出す
+  - 2xxなのに、idを読めない: 知らせは届いているので、warningを出して成功で終える（失敗にすると、再実行で二重に送るため）
+  - 4xx・5xx: 届いていないので、失敗にする
+- ログには、platformのrunのidだけを出す（platformのrepoの名前を含むURLは出さない。tokenのactionがログに出す宛先は伏せる）
+- 知らせの後の配置・health・ロールバックはplatformが行う。healthの宣言は `/api/health`（上の「healthのエンドポイント」）
+
+### 止め方と戻し方
+
+- **すぐ止める:** `gh workflow disable build.yml`（戻すのは `gh workflow enable build.yml`）。知らせだけを止めるなら、variable `PLATFORM_SERVICE` を消す
+- **戻す:** revertのPR（`ci` の門を通る）
+- GHCRにpushした版は消さない（不変のタグ。platformがpinする）
 
 ## CD: Vercel
 
@@ -173,10 +259,14 @@ PR作成/更新
     ├─→ GitHub Actions (CI): Detect app changes
     │        ├─→ src/ に触れるとき: lint → type-check → test → build
     │        └─→ ci（結果をまとめる門）
+    ├─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
+    │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
     └─→ Vercel: Preview Deploy
          │
-    ci 成功 → PRマージ可能に
+    ci 成功（と gh pr checks がすべて成功）→ PRマージ可能に
          │
     main マージ
-    └─→ Vercel: Production Deploy
+    ├─→ Vercel: Production Deploy
+    └─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
+             └─→ Build and push image（GHCR、server-<SHA7>）→ Notify platform（受け口ができるまでは知らせない）
 ```
