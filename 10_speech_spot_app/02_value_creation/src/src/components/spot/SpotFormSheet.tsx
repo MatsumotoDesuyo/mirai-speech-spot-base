@@ -120,12 +120,17 @@ export default function SpotFormSheet({
     }
   }, [open, initializeForm]);
 
-  // 調整済み位置の反映
-  useEffect(() => {
+  // 調整済み位置の反映: adjustedLocation が前の描画から替わったら、描画の中で反映する
+  // 前提: adjustedLocation が非 null に替わるのは、位置調整の確定 (MapView の handlePositionAdjustConfirm) のときだけで、
+  // そのとき isReturningFromAdjustRef は true なので、上の effect はフォームを初期化しない。この前提が崩れる呼び出し元
+  // (ref が false のまま、open が true になるのと同じ描画で adjustedLocation を渡すもの) を足すときは、反映の順を見直す。
+  const [prevAdjustedLocation, setPrevAdjustedLocation] = useState<{ lat: number; lng: number } | null | undefined>(null);
+  if (adjustedLocation !== prevAdjustedLocation) {
+    setPrevAdjustedLocation(adjustedLocation);
     if (adjustedLocation) {
       setLocationOverride(adjustedLocation);
     }
-  }, [adjustedLocation]);
+  }
 
   // 画像ドロップゾーン（圧縮処理付き）
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
