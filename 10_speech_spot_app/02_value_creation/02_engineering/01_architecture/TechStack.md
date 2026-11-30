@@ -13,6 +13,7 @@
 - **画像保存:** Cloudflare R2 (@aws-sdk/client-s3)
   - 転送量無料。Public Development URL使用。
   - レート制限あり（1000req/10min程度）。MVP規模では問題なし。
+  - 公開URLは環境変数 `NEXT_PUBLIC_R2_PUBLIC_URL` で決まる。画像の最適化（`next/image`）は、そのhostの画像だけを取りに行く（[CICD.md](./CICD.md) の「画像の公開のURL」）。
 
 ## ホスティング
 - **デプロイ先:** Vercel

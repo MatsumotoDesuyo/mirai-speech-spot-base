@@ -32,11 +32,14 @@ src/
 │   │   ├── spot/
 │   │   │   ├── createSpot.test.ts
 │   │   │   ├── updateSpot.test.ts
-│   │   │   └── deleteSpot.test.ts
-│   │   └── api/
-│   │       ├── getSpotsApi.test.ts
-│   │       ├── apiKeyManagement.test.ts
-│   │       └── health.test.ts
+│   │   │   ├── deleteSpot.test.ts
+│   │   │   └── getUploadUrls.test.ts
+│   │   ├── api/
+│   │   │   ├── getSpotsApi.test.ts
+│   │   │   ├── apiKeyManagement.test.ts
+│   │   │   └── health.test.ts
+│   │   └── config/
+│   │       └── nextConfig.test.ts
 │   ├── domain/                      # 構造テスト（Domain層）
 │   │   └── models/
 │   │       ├── Rating.test.ts
@@ -77,12 +80,13 @@ src/
 
 | ID | ユースケース | テストファイル |
 |:---|:---|:---|
-| UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts` |
+| UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
+| IMG | 画像の最適化が取りに行ってよいhost（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 
@@ -177,11 +181,13 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
+2026-12-01時点（#61。`pnpm test` の結果）。
+
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 5 | 48 |
+| 振る舞いテスト | 8 | 71 |
 | 構造テスト | 7 | 54 |
-| **合計** | **12** | **102** |
+| **合計** | **15** | **125** |
 
 ## 7. 関連ドキュメント
 

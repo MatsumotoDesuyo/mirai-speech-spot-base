@@ -33,7 +33,7 @@
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
 | 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
 | 3 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
-| 4 | テスト | `pnpm test` | Vitestの全テスト実行（14ファイル、111件。2026-11-30時点） |
+| 4 | テスト | `pnpm test` | Vitestの全テスト実行（15ファイル、125件。2026-12-01時点） |
 | 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
 
 ### 環境
@@ -76,7 +76,23 @@ platform（my-server）の上で動かすためのイメージ（#60）。今は
 | `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | デフォルト中心経度 |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | デフォルト中心緯度 |
 | `NEXT_PUBLIC_DEFAULT_ZOOM` | デフォルトズームレベル |
-| `NEXT_PUBLIC_R2_PUBLIC_URL` | R2公開URL |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | R2公開URL。画像の最適化が取りに行ってよいhostも、これで決まる（下の「画像の公開のURL」） |
+
+### 画像の公開のURL
+
+`NEXT_PUBLIC_R2_PUBLIC_URL` は、次の2つを決める（#61）。
+- 上がる画像のURL（`src/lib/r2/client.ts` の `getPublicUrl`）
+- 画像の最適化（`next/image` の `/_next/image`）が取りに行ってよいhost（`next.config.ts` の `images.remotePatterns`）
+
+Vercelのbuildも同じ。値はbuildの時に固まるので、替えるときは値を替えてbuildし直す。
+
+| 項目 | 内容 |
+|:---|:---|
+| IMG-01 | 画像の最適化は、この値のprotocol・host・portの画像だけを取りに行く。pathでは絞らない。上がる画像のURLは許される |
+| IMG-02 | ほかのhost・protocol・portの画像は取りに行かない（本番では `/_next/image` が400を返し、その画像だけが出ない）。hostに `*` を使わない |
+| IMG-03 | 値が無いか、http・httpsのURLでないか、hostに `*` などのglobの字があるときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
+
+- DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなる。hostを移すときは、DBのURLのhostも合わせて替える
 
 ### 起動の時の環境変数（秘密）
 
