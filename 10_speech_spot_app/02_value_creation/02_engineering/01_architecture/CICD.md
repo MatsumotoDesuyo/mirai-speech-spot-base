@@ -33,7 +33,7 @@
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
 | 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
 | 3 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
-| 4 | テスト | `pnpm test` | Vitestの全テスト実行（14ファイル、111件。2026-11-30時点） |
+| 4 | テスト | `pnpm test` | Vitestの全テスト実行（15ファイル、123件。2026-12-01時点） |
 | 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
 
 ### 環境
