@@ -3,12 +3,16 @@
 本プロジェクトは Next.js, Supabase, Mapbox, Cloudflare R2 を使用しています。このドキュメントでは、エンジニア向けのローカル開発環境構築手順（QuickStart）を説明します。
 
 ## Step 1: リポジトリのクローンと依存関係のインストール
+前提: Node.js 22（CIと同じ）と pnpm。
+pnpm の版は、アプリの `package.json` の `packageManager`（今は `pnpm@10.34.9`）で決まります。`corepack enable pnpm` か `npm install -g pnpm@10.34.9` で入れてください（pnpm 10 のほかの版で実行しても、pnpm が `packageManager` の版に切り替えて動きます）。
+
 ```bash
 git clone https://github.com/MatsumotoDesuyo/mirai-speech-spot-base.git
 cd mirai-speech-spot-base/10_speech_spot_app/02_value_creation/src
-npm install
+pnpm install
 ```
 *(※リポジトリの直下ではなく、アプリの実装ディレクトリである `10_speech_spot_app/02_value_creation/src` に移動して実行してください)*
+*(※lock は `pnpm-lock.yaml` だけです。`npm install` は別の lock を作るので使わないでください)*
 
 ## Step 2: 外部サービスのAPIキー取得（BYOK: Bring Your Own Key）
 ローカル開発用に、以下の無料アカウントを各自で作成し、キーを取得してください。
@@ -32,6 +36,6 @@ npx supabase start
 
 ```bash
 cd 10_speech_spot_app/02_value_creation/src
-npm run dev
+pnpm dev
 ```
 `http://localhost:3000` にアクセスしてマップが表示されれば成功です！

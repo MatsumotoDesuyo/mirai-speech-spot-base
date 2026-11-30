@@ -35,7 +35,8 @@ src/
 │   │   │   └── deleteSpot.test.ts
 │   │   └── api/
 │   │       ├── getSpotsApi.test.ts
-│   │       └── apiKeyManagement.test.ts
+│   │       ├── apiKeyManagement.test.ts
+│   │       └── health.test.ts
 │   ├── domain/                      # 構造テスト（Domain層）
 │   │   └── models/
 │   │       ├── Rating.test.ts
@@ -81,6 +82,7 @@ src/
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
+| HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 

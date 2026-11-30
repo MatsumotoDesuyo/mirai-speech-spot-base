@@ -33,13 +33,13 @@
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
 | 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
 | 3 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
-| 4 | テスト | `pnpm test` | Vitestの全テスト実行（13ファイル、109件。2026-11-29時点） |
-| 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認 |
+| 4 | テスト | `pnpm test` | Vitestの全テスト実行（14ファイル、111件。2026-11-30時点） |
+| 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
 
 ### 環境
 
 - **Node.js:** 22.x
-- **パッケージマネージャー:** pnpm 10.x
+- **パッケージマネージャー:** pnpm 10。`pnpm/action-setup` は `version: 10` でpnpm 10を入れ、実際に走る版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）にpnpmが切り替える。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
 
 ### 環境変数（CI用）
@@ -50,6 +50,73 @@
 ### ワークフローファイル
 
 `/.github/workflows/ci.yml`
+
+## コンテナのイメージ（platformへの移設の準備）
+
+platform（my-server）の上で動かすためのイメージ（#60）。今は手元でbuildして試す。GHCRへのpushとplatformへの通知は、まだ無い（後の子タスク）。
+
+### 形
+
+- **Dockerfile:** `10_speech_spot_app/02_value_creation/src/Dockerfile`。buildのcontextはこのフォルダ。`.dockerignore` が `.env*`・`*.pem`・`node_modules`・`.next` などを外す
+- **build:** `next.config.ts` の `output: 'standalone'` で、`.next/standalone/server.js` と要るファイルだけを作る。依存は `pnpm install --frozen-lockfile`（pnpmの版は `packageManager`）
+- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmとbuildの道具は入らない
+- **口:** 3000（環境変数 `PORT`）。`HOSTNAME` は `0.0.0.0`
+- **ログ:** stdout
+
+### buildの引数（公開の値）
+
+次の7つを `docker build --build-arg` で渡す。どれも必須で、1つでも空ならbuildが止まる。
+ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
+
+| 変数名 | 説明 |
+|:---|:---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase接続URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase匿名キー |
+| `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | Mapboxアクセストークン |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | デフォルト中心経度 |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | デフォルト中心緯度 |
+| `NEXT_PUBLIC_DEFAULT_ZOOM` | デフォルトズームレベル |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | R2公開URL |
+
+### 起動の時の環境変数（秘密）
+
+[Deployment.md](./Deployment.md) の環境変数一覧のうち、スコープが Server の7つ（`R2_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`R2_BUCKET_NAME`・`PASSCODE`・`ADMIN_PASSWORD`・`API_ADMIN_PASSCODE`）を、起動の時に環境変数で渡す。buildには要らないので、buildの引数にしない（イメージに入れない）。
+
+### healthのエンドポイント
+
+platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約 `DEPLOYMENT.md` の「リリースの受け渡し」）。
+
+| 項目 | 内容 |
+|:---|:---|
+| 道 | `GET /api/health`（`src/app/api/health/route.ts`） |
+| HC-01 | 200、本文 `{"status":"ok"}`、`Cache-Control: no-store` を返す |
+| HC-02 | DB（Supabase）・R2・Mapboxに触れず、起動の時の設定にも頼らずに答える。外のサービスに届かなくても200 |
+
+- **失敗の定義:** プロセスが頼みに答えるかだけを見る。失敗は、接続できない（プロセスが無い・口が開いていない）、時間内に答えない、200以外を返す、のどれか（platformの判定）
+- **見ないもの:** DB・R2・Mapboxに届くか。外のサービスの不調は、直前のタグに戻しても直らず、戻しと通知を無駄に起こすため
+- Next.js 16.4は、route handlerの応答を `Accept-Encoding` に合わせて圧縮する。statusは変わらない
+
+### 手元で試す
+
+```bash
+cd 10_speech_spot_app/02_value_creation/src
+docker build -t mirai-speech-spot-base:local \
+  --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
+  --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+  --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671 \
+  --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812 \
+  --build-arg NEXT_PUBLIC_DEFAULT_ZOOM=13 \
+  --build-arg NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost \
+  .
+docker run --rm -p 127.0.0.1:3000:3000 \
+  -e R2_ACCOUNT_ID=dummy -e R2_ACCESS_KEY_ID=dummy -e R2_SECRET_ACCESS_KEY=dummy -e R2_BUCKET_NAME=dummy \
+  -e PASSCODE=dummy -e ADMIN_PASSWORD=dummy -e API_ADMIN_PASSCODE=dummy-passcode-for-ci-build-32chars \
+  mirai-speech-spot-base:local
+curl -i http://127.0.0.1:3000/api/health
+```
+
+値はCI（`ci.yml`）と同じダミー。本物の値は使わない。
 
 ## CD: Vercel
 
