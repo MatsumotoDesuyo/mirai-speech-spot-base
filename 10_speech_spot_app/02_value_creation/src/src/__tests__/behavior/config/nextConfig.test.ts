@@ -56,6 +56,12 @@ describe('next.config の images.remotePatterns', () => {
       expect(allows(patterns, getPublicUrl('spots/1700000000000-photo.jpg'))).toBe(true);
     });
 
+    it('IMG-01: path では絞らない (値が path つきでも、同じ host のほかの path が許される)', async () => {
+      const { patterns } = await load('https://cdn.example.com/img');
+
+      expect(allows(patterns, 'https://cdn.example.com/other/a.jpg')).toBe(true);
+    });
+
     it('IMG-01: 許すのは、値の protocol・host・port の 1 件だけ', async () => {
       const { patterns } = await load('https://images.example.com');
 
@@ -88,13 +94,18 @@ describe('next.config の images.remotePatterns', () => {
       }
     });
 
+    // 止まる理由 (文の違う部分) まで見る。どの照らしを外しても、別の照らしで止まって通ってしまわないように
     it.each([
-      ['無い', undefined],
-      ['空の', ''],
-      ['URL の形でない', 'images.example.com'],
-      ['http(s) でない', 'ftp://images.example.com'],
-    ])('IMG-03: 値が%sとき、next.config.ts の読み込みで止まる', async (_label, publicUrl) => {
-      await expect(load(publicUrl)).rejects.toThrow(PUBLIC_URL_NAME);
+      ['無い', undefined, '設定されていません'],
+      ['空の', '', '設定されていません'],
+      ['URL の形でない', 'images.example.com', 'URL の形ではありません'],
+      ['http(s) でない', 'ftp://images.example.com', 'http か https の URL にしてください'],
+      ['host に * がある', 'https://**', '使えない字'],
+    ])('IMG-03: 値が%sとき、next.config.ts の読み込みで止まる', async (_label, publicUrl, reason) => {
+      const loading = load(publicUrl);
+
+      await expect(loading).rejects.toThrow(PUBLIC_URL_NAME);
+      await expect(loading).rejects.toThrow(reason);
     });
   });
 });

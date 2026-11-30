@@ -33,7 +33,7 @@
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
 | 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
 | 3 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
-| 4 | テスト | `pnpm test` | Vitestの全テスト実行（15ファイル、123件。2026-12-01時点） |
+| 4 | テスト | `pnpm test` | Vitestの全テスト実行（15ファイル、125件。2026-12-01時点） |
 | 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
 
 ### 環境
@@ -90,7 +90,7 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 |:---|:---|
 | IMG-01 | 画像の最適化は、この値のprotocol・host・portの画像だけを取りに行く。pathでは絞らない。上がる画像のURLは許される |
 | IMG-02 | ほかのhost・protocol・portの画像は取りに行かない（本番では `/_next/image` が400を返し、その画像だけが出ない）。hostに `*` を使わない |
-| IMG-03 | 値が無いか、http・httpsのURLでないときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
+| IMG-03 | 値が無いか、http・httpsのURLでないか、hostに `*` などのglobの字があるときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
 
 - DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなる。hostを移すときは、DBのURLのhostも合わせて替える
 

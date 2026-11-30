@@ -22,6 +22,7 @@ pnpm install
 ## Step 3: 環境変数の設定
 `10_speech_spot_app/02_value_creation/src/` ディレクトリに `.env.local` を作成します。（`.env.local.example` があればそれをコピーしてください）
 先ほど取得したAPIキーなどの必要な環境変数を設定してください。
+画像の公開URLの `NEXT_PUBLIC_R2_PUBLIC_URL` が無いと、`pnpm dev` は始まりません（例: R2の公開URLが無ければ、`.env.local` に `NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost`）。
 
 ## Step 4: Supabaseのローカル起動とスキーマ適用
 Dockerが起動していることを確認し、以下のコマンドを実行します。

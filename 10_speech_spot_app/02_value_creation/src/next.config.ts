@@ -10,6 +10,8 @@ type RemotePattern = Exclude<
 // (NEXT_PUBLIC_R2_PUBLIC_URL。上がる画像の URL も src/lib/r2/client.ts の getPublicUrl がこの値で作る) の 1 つだけにする (#61)。
 // - 値は build の時に読まれ、build の出力に固まる。替えるときは、値を替えて build し直す。
 // - 値が無いか http(s) の URL でないときは、設定の読み込みで止める (どの画像も出ない版を作らない)。
+// - host に glob の字 (* など) があるときも止める。hostname は picomatch の glob として照らされ、
+//   new URL() は host の * などを通すため (値が https://** だと、どの host も許してしまう)。
 // - path では絞らない (値に path や末尾の / があっても、getPublicUrl の出す URL が当たる)。
 function imageRemotePatterns(publicUrl: string | undefined): RemotePattern[] {
   const name = "NEXT_PUBLIC_R2_PUBLIC_URL";
@@ -25,6 +27,9 @@ function imageRemotePatterns(publicUrl: string | undefined): RemotePattern[] {
   const protocol = url.protocol.replace(/:$/, "");
   if (protocol !== "http" && protocol !== "https") {
     throw new Error(`${name} (画像の公開の URL) は http か https の URL にしてください。`);
+  }
+  if (/[*?[\]{}()!@+|^,\\]/.test(url.hostname)) {
+    throw new Error(`${name} (画像の公開の URL) の host に、使えない字 (* などの glob の字) があります。`);
   }
   return [{ protocol, hostname: url.hostname, port: url.port, pathname: "/**" }];
 }
