@@ -1,0 +1,100 @@
+/**
+ * 振る舞いテスト: 画像の最適化が取りに行ってよい host (next.config.ts の images.remotePatterns)
+ *
+ * 仕様根拠:
+ *   - CICD.md の「コンテナのイメージ」の「画像の公開のURL」(IMG-01 ~ IMG-03)
+ *
+ * 照らしには Next.js 自身の hasRemoteMatch を使う (/_next/image が url を許すかを決める関数)。
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { hasRemoteMatch } from 'next/dist/shared/lib/match-remote-pattern';
+
+// --- Mocks ---
+// getPublicUrl (src/lib/r2/client.ts) を読むために要る。R2 には届かない
+vi.mock('@aws-sdk/client-s3', () => ({
+  S3Client: class MockS3Client {},
+  PutObjectCommand: class MockPutObjectCommand {},
+}));
+vi.mock('@aws-sdk/s3-request-presigner', () => ({
+  getSignedUrl: vi.fn(),
+}));
+
+const PUBLIC_URL_NAME = 'NEXT_PUBLIC_R2_PUBLIC_URL';
+
+/** 環境変数を替えて、next.config.ts と getPublicUrl を読み直す */
+async function load(publicUrl: string | undefined) {
+  vi.resetModules();
+  vi.stubEnv(PUBLIC_URL_NAME, publicUrl);
+  const config = (await import('../../../../next.config')).default;
+  const { getPublicUrl } = await import('@/lib/r2/client');
+  return { patterns: config.images?.remotePatterns ?? [], getPublicUrl };
+}
+
+function allows(patterns: Awaited<ReturnType<typeof load>>['patterns'], url: string) {
+  return hasRemoteMatch([], patterns, new URL(url));
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('next.config の images.remotePatterns', () => {
+  // ===========================================
+  // 正常系
+  // ===========================================
+
+  describe('正常系', () => {
+    it.each([
+      ['https://images.example.com'],
+      ['https://images.example.com/'],
+      ['https://cdn.example.com/img'],
+      ['http://localhost'],
+      ['http://localhost:9000'],
+    ])('IMG-01: 値が %s のとき、上がる画像の URL (getPublicUrl) が許される', async (publicUrl) => {
+      const { patterns, getPublicUrl } = await load(publicUrl);
+
+      expect(allows(patterns, getPublicUrl('spots/1700000000000-photo.jpg'))).toBe(true);
+    });
+
+    it('IMG-01: 許すのは、値の protocol・host・port の 1 件だけ', async () => {
+      const { patterns } = await load('https://images.example.com');
+
+      expect(patterns).toEqual([
+        { protocol: 'https', hostname: 'images.example.com', port: '', pathname: '/**' },
+      ]);
+    });
+  });
+
+  // ===========================================
+  // 異常系
+  // ===========================================
+
+  describe('異常系', () => {
+    it('IMG-02: ほかの host・protocol・port の画像は許されない', async () => {
+      const { patterns } = await load('https://images.example.com');
+
+      expect(allows(patterns, 'https://images.example.com/spots/a.jpg')).toBe(true);
+      expect(allows(patterns, 'https://other.example.org/spots/a.jpg')).toBe(false);
+      expect(allows(patterns, 'https://sub.images.example.com/spots/a.jpg')).toBe(false);
+      expect(allows(patterns, 'http://images.example.com/spots/a.jpg')).toBe(false);
+      expect(allows(patterns, 'https://images.example.com:8443/spots/a.jpg')).toBe(false);
+    });
+
+    it('IMG-02: host に * を使わない', async () => {
+      const { patterns } = await load('https://images.example.com');
+
+      for (const pattern of patterns) {
+        expect(pattern.hostname).not.toContain('*');
+      }
+    });
+
+    it.each([
+      ['無い', undefined],
+      ['空の', ''],
+      ['URL の形でない', 'images.example.com'],
+      ['http(s) でない', 'ftp://images.example.com'],
+    ])('IMG-03: 値が%sとき、next.config.ts の読み込みで止まる', async (_label, publicUrl) => {
+      await expect(load(publicUrl)).rejects.toThrow(PUBLIC_URL_NAME);
+    });
+  });
+});
