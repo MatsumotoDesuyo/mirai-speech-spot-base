@@ -1,7 +1,8 @@
 # docker build の context (このフォルダ) から外すもの (#60)
 # 秘密: 環境変数のファイルと鍵を context に入れない (standalone は build が読んだ .env・.env.production を出力に写すため)
-.env*
-*.pem
+# どの深さにも当てる (public/ の下に置いたものは、そのまま最後のイメージに入り、HTTP で配られるため。PR #65 のレビュー 1 回目の推奨 1)
+**/.env*
+**/*.pem
 # 手元で作られるもの (イメージの中で作り直す)
 node_modules
 .next

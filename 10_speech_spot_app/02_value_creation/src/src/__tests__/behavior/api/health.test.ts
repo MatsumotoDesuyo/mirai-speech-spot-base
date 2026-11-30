@@ -26,6 +26,13 @@ vi.mock('@aws-sdk/client-s3', () => ({
   PutObjectCommand: vi.fn(),
 }));
 
+// client を作らない外への頼み (fetch) も、届かない網の形にする。待たずに投げる形も、呼ばれた数で HC-02 が落とす
+// (PR #65 のレビュー 1 回目の推奨 2)
+const fetchSpy = vi.fn(() =>
+  Promise.reject(new TypeError('fetch failed: health must not reach outside'))
+);
+vi.stubGlobal('fetch', fetchSpy);
+
 // 起動の時の設定が 1 つも無くても答える
 for (const name of [
   'NEXT_PUBLIC_SUPABASE_URL',
@@ -58,5 +65,6 @@ describe('GET /api/health', () => {
     expect(response.status).toBe(200);
     expect(supabaseCreateClient).not.toHaveBeenCalled();
     expect(s3ClientConstructor).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

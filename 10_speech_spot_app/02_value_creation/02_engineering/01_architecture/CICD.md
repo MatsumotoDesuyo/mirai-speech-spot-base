@@ -57,9 +57,9 @@ platform（my-server）の上で動かすためのイメージ（#60）。今は
 
 ### 形
 
-- **Dockerfile:** `10_speech_spot_app/02_value_creation/src/Dockerfile`。buildのcontextはこのフォルダ。`.dockerignore` が `.env*`・`*.pem`・`node_modules`・`.next` などを外す
+- **Dockerfile:** `10_speech_spot_app/02_value_creation/src/Dockerfile`。buildのcontextはこのフォルダ。`.dockerignore` が、どの深さの `.env*`・`*.pem` も外し、`node_modules`・`.next` なども外す
 - **build:** `next.config.ts` の `output: 'standalone'` で、`.next/standalone/server.js` と要るファイルだけを作る。依存は `pnpm install --frozen-lockfile`（pnpmの版は `packageManager`）
-- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmとbuildの道具は入らない
+- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmと開発用の依存（eslint・vitest・typescriptなど）は入らない。土台のイメージに付いているnpm・yarn・corepackは残る（`node server.js` は使わない）
 - **口:** 3000（環境変数 `PORT`）。`HOSTNAME` は `0.0.0.0`
 - **ログ:** stdout
 
@@ -84,7 +84,7 @@ platform（my-server）の上で動かすためのイメージ（#60）。今は
 
 ### healthのエンドポイント
 
-platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約 `DEPLOYMENT.md` の「リリースの受け渡し」）。
+platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoへの写し `DEPLOYMENT.md` はplatformのPR #53で届く）。
 
 | 項目 | 内容 |
 |:---|:---|

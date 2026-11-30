@@ -31,7 +31,7 @@ RUN for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY NEXT_PUBL
     done \
  && pnpm build
 
-# 走らせる段。standalone の出力・.next/static・public だけを写す (pnpm と build の道具は入らない)
+# 走らせる段。standalone の出力・.next/static・public だけを写す (pnpm と開発用の依存は入らない。土台に付いている npm・yarn・corepack は残る)
 FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
