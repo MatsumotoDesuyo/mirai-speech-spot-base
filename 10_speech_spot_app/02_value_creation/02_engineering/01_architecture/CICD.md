@@ -145,7 +145,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 | イベント | ジョブ（checkの名前） | 内容 |
 |:---|:---|:---|
-| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、来歴（provenance）にbuildの引数が載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
+| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
 | `push`（`main`。pathsは上と同じ） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
 | `workflow_dispatch`（`main` だけ） | 同上 | mainの今の先端を、タグが無ければbuildしてpushし、知らせる（知らせ直すとき） |
 
@@ -170,7 +170,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 - **タグ:** `server-<git SHAの先頭7桁>`（例 `server-3f2a1c9`）の1つだけ。roleは `server`。動くタグ（`latest` など）はpushしない
 - **再pushしない:** buildの前にタグを引き、「無い」と分かったときだけbuildしてpushする。既にあればbuildもpushも飛ばす。「無い」と読むのは、manifestが無いことを表す返事だけ（buildxの `ERROR: <ref>: not found` の行と、registryの `MANIFEST_UNKNOWN`）。ほかの返事（認証・通信の失敗など）では止める
 - **ラベル:** `org.opencontainers.image.source`（このrepo）、`org.opencontainers.image.revision`（git SHA）
-- **来歴（provenance）:** `mode=min`。buildの引数の値を載せない（publicのrepoでの既定の `mode=max` は載せる）。pushの後に、来歴にbuildの引数が無いことを確かめる。buildの記録はartifactに上げない
+- **来歴（provenance）:** `mode=min`。buildの引数の値を載せない（publicのrepoでの既定の `mode=max` は載せる）。builderは `provenance-add-gha=false` で、GitHubのeventのpayload（PRの本文、pushのcommitとpusherの名前・メールなど）を来歴に足さない（足すと、イメージの来歴と、公開のrunのログのbuildのmetadataに載る）。pushの後に、来歴にbuildの引数とeventのpayloadが無いことを確かめる。buildの記録はartifactに上げない
 
 ### 最初のpushの前に止まったとき
 

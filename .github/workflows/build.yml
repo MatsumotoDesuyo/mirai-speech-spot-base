@@ -72,7 +72,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # main の push と同じ builder の指定 (来歴に GitHub の event の payload を足さない。push の job の同じ行を見る)
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: provenance-add-gha=false
 
       # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)。
       # 引数は必須の 4 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
@@ -154,6 +157,8 @@ jobs:
           outputs: type=local,dest=${{ runner.temp }}/export
           build-args: ${{ env.ALL_BUILD_ARGS }}
 
+      # 来歴に、build の引数の名前と値と、GitHub の event の payload (builder の provenance-add-gha=false で足さない) が無いことを見る。
+      # payload が入ると、PR の本文などの文字が来歴に入り、この照らしも本文の字に引っかかる
       - name: Check provenance has no build-arg values
         env:
           EXPORT_DIR: ${{ runner.temp }}/export
@@ -162,11 +167,11 @@ jobs:
           [ -n "$files" ] || { echo "::error::来歴の JSON が無い"; ls -la "$EXPORT_DIR"; exit 1; }
           echo "来歴のファイル: $(basename -a $files | tr '\n' ' ')"
           bad=0
-          for s in 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
+          for s in 'github_event_payload' 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
             if grep -q -F -- "$s" $files; then echo "来歴に載っている: $s"; bad=1; fi
           done
           [ "$bad" = 0 ] || exit 1
-          echo "来歴に build の引数 (名前と値) は無い"
+          echo "来歴に build の引数 (名前と値) と、GitHub の event の payload は無い"
 
       - name: Stop the container
         if: always()
@@ -204,7 +209,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 来歴に GitHub の event の payload (push の commit・pusher の名前とメールなど) を足さない。
+      # 足すと、イメージの来歴と、公開の run の log (action が出す build の metadata) に載る
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: provenance-add-gha=false
 
       # 再 push しない: 「無い」と分かったときだけ build と push に進む。分からない失敗 (認証・通信) は止める (上書きしない)。
       # 「無い」と読むのは、manifest が無いことを表す返事だけ: buildx の「<ref>: not found」の行と、registry の MANIFEST_UNKNOWN。
@@ -269,12 +278,13 @@ jobs:
           prov=$(docker buildx imagetools inspect "$REF" --format '{{json .Provenance}}')
           grep -q 'buildType' <<<"$prov" || { echo "::error::来歴が無い"; exit 1; }
           bad=0
+          grep -q -F 'github_event_payload' <<<"$prov" && { echo "来歴に GitHub の event の payload が載っている"; bad=1; }
           grep -q -F 'build-arg:' <<<"$prov" && { echo "来歴に build の引数が載っている"; bad=1; }
           for v in "$V1" "$V2" "$V3" "$V4"; do
             if [ "${#v}" -ge 8 ] && grep -q -F -- "$v" <<<"$prov"; then echo "来歴に build の引数の値が載っている"; bad=1; fi
           done
           [ "$bad" = 0 ] || exit 1
-          echo "来歴に build の引数 (名前と値) は無い"
+          echo "来歴に build の引数 (名前と値) と、GitHub の event の payload は無い"
 
   notify:
     name: Notify platform
