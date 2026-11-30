@@ -145,14 +145,14 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 | イベント | ジョブ（checkの名前） | 内容 |
 |:---|:---|:---|
-| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
+| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、任意の3つを空で渡す形（mainの形）でもbuildが通ること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
 | `push`（`main`。pathsは上と同じ） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
 | `workflow_dispatch`（`main` だけ） | 同上 | mainの今の先端を、タグが無ければbuildしてpushし、知らせる（知らせ直すとき） |
 
 - 門（required check）は `ci.yml` の `ci` だけ。`build.yml` のジョブは門に入らない。mergeの前に、`gh pr checks` がすべて成功であることを見る
 - runはrefごとに1本ずつ走る。mainのrunは1本ずつで、知らせの順をmergeの順に保つ（待ちのrunは新しいrunに置き換わるが、新しいrunが前の変更を含む）。main以外のbranchの `workflow_dispatch` は、mainの待ちのrunを取り消さない。mainの `ci` の成功は待たない（mergeの条件で、同じ中身が `ci` を通っている）
 - **古いrunを再実行しない。** platformが古いタグとして拒み、deployの失敗のrunになる。知らせ直すときは、mainで `workflow_dispatch` を使う
-- **知らせがwarning（受け付けられたが、platformのrunのidを読めない）で終わったrunも、再実行しない。** 知らせは届いていて、再実行すると同じ `(service, tag)` を二重に送る。platformの側のrunを確かめる。知らせが失敗（4xx・5xx。届いていない）で終わったときは、そのrunがmainの最新なら再実行してよい
+- **知らせがwarning（受け付けられたが、platformのrunのidを読めない）で終わったrunも、再実行しない。** 知らせは届いていて、再実行すると同じ `(service, tag)` を二重に送る。platformの側のrunを確かめる。知らせが失敗（4xx・5xx。届いていない）で終わったときは、そのrunがmainの最新なら再実行してよい。statusの出ていない失敗（時間切れ・接続の切れ）は、届いていることがあるので、再実行の前にplatformの側のrunを見る
 - runnerはGitHubのhosted（`packages: write` とAppの鍵を持つので、作業PCのrunnerには載せない）
 
 ### 権限
@@ -172,13 +172,21 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 - **ラベル:** `org.opencontainers.image.source`（このrepo）、`org.opencontainers.image.revision`（git SHA）
 - **来歴（provenance）:** `mode=min`。buildの引数の値を載せない（publicのrepoでの既定の `mode=max` は載せる）。builderは `provenance-add-gha=false` で、GitHubのeventのpayload（PRの本文、pushのcommitとpusherの名前・メールなど）を来歴に足さない（足すと、イメージの来歴と、公開のrunのログのbuildのmetadataに載る）。pushの後に、来歴にbuildの引数とeventのpayloadが無いことを確かめる。buildの記録はartifactに上げない
 
-### 最初のpushの前に止まったとき
+### 最初のmainのrunが止まったとき
 
-packageがまだ無いときに、GHCRが `GITHUB_TOKEN` に何を返すか（404か403か）は、最初のmainのrunまで確かめられない。最初のrunが `Check the tag is new` で「タグの有無を確かめられない」として止まったら、次のように扱う。
+次の3つは、最初のmainのrunでしか確かめられない。どれも今の本番（Vercel）には触れない。どれも再実行では直らない（直すものを直してから動かす）。手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）。
 
-- 再実行では直らない（packageができないので、同じ返事で止まる）
-- runのログから止まった返事を引き、その返事だけを「無い」の判定に足すPRを出す（`.github/**` の振る舞いに触れるので、MOの形）。判定を広く緩めない
-- 手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）
+1. **`Check the tag is new` で「タグの有無を確かめられない」として止まる。** packageがまだ無いときに、GHCRが `GITHUB_TOKEN` に何を返すか（404か403か）は、最初のrunまで確かめられない。imageはpushしていない
+   - 再実行では直らない（packageができないので、同じ返事で止まる）
+   - runのログから止まった返事を引き、その返事だけを「無い」の判定に足すPRを出す（`.github/**` の振る舞いに触れるので、MOの形）。判定を広く緩めない
+2. **`Build and push` でpushが拒まれる。** 同じ名前のpackageが別にあってこのrepoに結び付いていない、または `GITHUB_TOKEN` がpackageを作れない。imageはpushしていない
+   - 再実行では直らない（設定が同じなので、同じ所で拒まれる）
+   - runのログから拒まれた返事を引き、直す所を決める。packageの設定で直るとき（packageの「Manage Actions access」にこのrepoを書き込みの権限で足す、packageとこのrepoを結ぶ）は、MOが行う（権限の変更）。workflowを直すときは、直すPRを出す（MOの形）
+   - 直した後は、mainで `workflow_dispatch` を走らせる
+3. **`Mint a token for the platform` で止まる。** 資格情報はあるが、tokenを作れない（鍵かClient IDが違う、鍵が消された、Appがmy-serverに入っていない）。imageはpush済みで、知らせは送っていない
+   - 再実行では直らない（資格情報を直すまで、同じ所で止まる）
+   - 鍵の作り直しと、secret（`APP_CLIENT_ID`・`APP_PRIVATE_KEY`）の登録し直し、Appの入れる先の確かめは、MOが行う（資格情報の変更）
+   - 直した後は、そのrunがmainの最新なら、失敗したjob（`Notify platform`）だけを再実行する（imageは同じタグで既にある。`PLATFORM_SERVICE` が空の間は、tokenを作った後、送る前の守りで止まる）。最新でなければ、mainで `workflow_dispatch` を使う
 
 ### buildの引数（repository variables）
 
@@ -252,7 +260,7 @@ PR作成/更新
     │        ├─→ src/ に触れるとき: lint → type-check → test → build
     │        └─→ ci（結果をまとめる門）
     ├─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
-    │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 来歴（pushしない）
+    │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
     └─→ Vercel: Preview Deploy
          │
     ci 成功（と gh pr checks がすべて成功）→ PRマージ可能に

@@ -143,6 +143,22 @@ jobs:
             || { tail -40 "$RUNNER_TEMP/missing-arg.log"; echo "::error::止まった理由が、必須の引数の照らしではない"; exit 1; }
           echo "必須の引数が欠けると build は止まる"
 
+      # main の push と同じ形 (任意の 3 つを、variables が無いときと同じく空で渡す) で build が通ることを確かめる。
+      # 出力を指定しないので、結果は builder の cache に残るだけ
+      - name: Check the build passes with the optional args empty (main の形)
+        run: |
+          docker buildx build --progress=plain \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
+            --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+            --build-arg NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost \
+            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG= \
+            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT= \
+            --build-arg NEXT_PUBLIC_DEFAULT_ZOOM= \
+            "$CONTEXT" > "$RUNNER_TEMP/empty-optional.log" 2>&1 \
+            || { tail -40 "$RUNNER_TEMP/empty-optional.log"; echo "::error::任意の 3 つを空で渡すと build が通らない"; exit 1; }
+          echo "任意の 3 つを空で渡しても build は通る"
+
       # main と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
       # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)。
       # 引数は 7 つすべて (任意の 3 つの値も載らないことを見る)
@@ -235,7 +251,7 @@ jobs:
             exit 0
           fi
           echo "$out"
-          echo "::error::タグの有無を確かめられない。上書きしないよう止める (再実行では直らない。CICD.md の「最初のpushの前に止まったとき」)"
+          echo "::error::タグの有無を確かめられない。上書きしないよう止める (再実行では直らない。CICD.md の「最初のmainのrunが止まったとき」)"
           exit 1
 
       # build の引数は NEXT_PUBLIC_* の 7 つだけ (ブラウザに配る公開の値。repository variables)。必須の 4 つのどれかが空なら Dockerfile が止める。
