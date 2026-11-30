@@ -1,0 +1,311 @@
+name: Build image
+
+# アプリのイメージを build して GHCR に push し、platform (my-server) にリリースの対象 (service, tag) を知らせる (#66)。
+# platform との契約 (my-server の docs/deployment-contract.md の「リリースの受け渡し」): タグは git SHA から一意に導く不変のもの
+# (<role>-<shortsha>)。再利用・再 push しない。動くタグ (latest など) は release ではないので push しない。
+# 形の説明は 10_speech_spot_app/02_value_creation/02_engineering/01_architecture/CICD.md の「イメージのrelease」。
+#
+#   check  : PR だけ。build して起動し、health と、外した package manager と、来歴 (provenance) を確かめる。push も知らせもしない。
+#            secrets と variables を使わない (build の引数は ci.yml と同じダミー)
+#   push   : main だけ。不変のタグで GHCR に push する (タグが既にあれば build も push も飛ばす)
+#   notify : push の後。App の短命の token で my-server の deploy.yml を workflow_dispatch する。
+#            資格情報が無いか、variable PLATFORM_SERVICE が空 (platform の受け口の前) なら送らない
+#
+# 門 (ruleset main-protection の required check) は ci.yml の ci だけ。この workflow の job は門に入らない。
+# 古い run を再実行しない (platform が古いタグとして拒み、deploy の失敗の run になる)。知らせ直すときは main で workflow_dispatch を使う。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '10_speech_spot_app/02_value_creation/src/**'
+      - '.github/workflows/build.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '10_speech_spot_app/02_value_creation/src/**'
+      - '.github/workflows/build.yml'
+  # main の今の先端を、タグが無ければ build して push し、知らせる (platform の受け口ができた後に、新しい commit を待たずに知らせるため)
+  workflow_dispatch:
+
+# 既定を空にし、job ごとに要るものだけを足す
+permissions: {}
+
+# main の run は 1 本ずつ (知らせの順を merge の順に保つ。逆になると platform が古いタグとして拒む)。
+# 待ちの run は新しい run に置き換わるが、新しい run が前の変更を含むので困らない。PR の run は新しい push で取り消す
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CONTEXT: 10_speech_spot_app/02_value_creation/src
+
+jobs:
+  check:
+    name: Check image (PR, no push)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      IMAGE: build-check:pr
+      # build の引数は ci.yml の Build と同じダミー (NEXT_PUBLIC_* の 7 つ)。来歴に載らないことを確かめるのに、下の 3 つの値を使う
+      BUILD_ARGS: |
+        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
+        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671
+        NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812
+        NEXT_PUBLIC_DEFAULT_ZOOM=13
+        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)
+      - name: Build (load, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: ${{ env.CONTEXT }}
+          load: true
+          push: false
+          provenance: false
+          tags: ${{ env.IMAGE }}
+          build-args: ${{ env.BUILD_ARGS }}
+
+      # 起動の時の環境変数は CICD.md の「手元で試す」と同じダミー。health は外のサービスにも設定にも頼らずに答える (HC-02)
+      - name: Start the container and check /api/health
+        run: |
+          docker run -d --name build-check -p 127.0.0.1:3000:3000 \
+            -e R2_ACCOUNT_ID=dummy -e R2_ACCESS_KEY_ID=dummy -e R2_SECRET_ACCESS_KEY=dummy -e R2_BUCKET_NAME=dummy \
+            -e PASSCODE=dummy -e ADMIN_PASSWORD=dummy -e API_ADMIN_PASSCODE=dummy-passcode-for-ci-build-32chars \
+            "$IMAGE"
+          code=000
+          for i in $(seq 1 30); do
+            code=$(curl -s -o health.json -w '%{http_code}' http://127.0.0.1:3000/api/health || true)
+            [ "$code" = 200 ] && break
+            sleep 1
+          done
+          echo "GET /api/health -> $code (試した回: $i)"
+          [ "$code" = 200 ] || { docker logs build-check; exit 1; }
+          body=$(cat health.json)
+          echo "body: $body"
+          [ "$body" = '{"status":"ok"}' ] || { echo "::error::health の本文が違う"; exit 1; }
+          # platform への宣言は末尾の / 無しで書く (末尾に / を付けると 308 で、platform は 200 だけを成功とする)
+          slash=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health/ || true)
+          echo "GET /api/health/ -> $slash (308 のはず。宣言には使わない)"
+
+      - name: Check the package managers are removed (J37)
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE" -c '
+            bad=0
+            for c in npm npx corepack yarn yarnpkg; do
+              if command -v "$c" >/dev/null 2>&1; then echo "残っている: $c"; bad=1; fi
+            done
+            for d in /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v*; do
+              if [ -e "$d" ]; then echo "残っている: $d"; bad=1; fi
+            done
+            node --version
+            exit "$bad"'
+          echo "npm・npx・corepack・yarn・yarnpkg は無い"
+
+      # main と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
+      # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)
+      - name: Build again to export provenance (mode=min)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: ${{ env.CONTEXT }}
+          push: false
+          provenance: mode=min
+          outputs: type=local,dest=${{ runner.temp }}/export
+          build-args: ${{ env.BUILD_ARGS }}
+
+      - name: Check provenance has no build-arg values
+        env:
+          EXPORT_DIR: ${{ runner.temp }}/export
+        run: |
+          files=$(grep -l -s 'buildType' "$EXPORT_DIR"/*.json || true)
+          [ -n "$files" ] || { echo "::error::来歴の JSON が無い"; ls -la "$EXPORT_DIR"; exit 1; }
+          echo "来歴のファイル: $(basename -a $files | tr '\n' ' ')"
+          bad=0
+          for s in 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
+            if grep -q -F -- "$s" $files; then echo "来歴に載っている: $s"; bad=1; fi
+          done
+          [ "$bad" = 0 ] || exit 1
+          echo "来歴に build の引数 (名前と値) は無い"
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f build-check >/dev/null 2>&1 || true
+
+  push:
+    name: Build and push image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # GHCR への push (この workflow で既定より広げるのは、この 1 行だけ)
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # イメージは ghcr.io/<この repo の owner/名前 を小文字に>。タグは server-<SHA の先頭 7 桁> の 1 つだけ (role は server)
+      - name: Derive image and tag
+        id: ref
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="server-${GITHUB_SHA::7}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$image:$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$image:$tag"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # 再 push しない: 「無い」と分かったときだけ build と push に進む。分からない失敗 (認証・通信) は止める (上書きしない)
+      - name: Check the tag is new
+        id: exists
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          if out=$(docker buildx imagetools inspect "$REF" 2>&1); then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$REF は既にある。build と push を飛ばす (再 push しない)"
+            exit 0
+          fi
+          if grep -q -i -E 'not found|manifest unknown|name unknown' <<<"$out"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "$REF は無い。build して push する"
+            exit 0
+          fi
+          echo "$out"
+          echo "::error::タグの有無を確かめられない。上書きしないよう止める"
+          exit 1
+
+      # build の引数は NEXT_PUBLIC_* の 7 つだけ (ブラウザに配る公開の値。repository variables)。1 つでも空なら Dockerfile が止める。
+      # 来歴は mode=min (build の引数の値を載せない)。build の記録は artifact に上げない (public の repo では誰でも落とせる)
+      - name: Build and push
+        if: steps.exists.outputs.exists == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: ${{ env.CONTEXT }}
+          push: true
+          tags: ${{ steps.ref.outputs.ref }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=min
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=${{ vars.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+            NEXT_PUBLIC_DEFAULT_CENTER_LNG=${{ vars.NEXT_PUBLIC_DEFAULT_CENTER_LNG }}
+            NEXT_PUBLIC_DEFAULT_CENTER_LAT=${{ vars.NEXT_PUBLIC_DEFAULT_CENTER_LAT }}
+            NEXT_PUBLIC_DEFAULT_ZOOM=${{ vars.NEXT_PUBLIC_DEFAULT_ZOOM }}
+            NEXT_PUBLIC_R2_PUBLIC_URL=${{ vars.NEXT_PUBLIC_R2_PUBLIC_URL }}
+
+      - name: Verify the pushed image and its provenance
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          V1: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          V2: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          V3: ${{ vars.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          V4: ${{ vars.NEXT_PUBLIC_R2_PUBLIC_URL }}
+        run: |
+          digest=$(docker buildx imagetools inspect "$REF" | sed -n 's/^Digest: *//p')
+          [ -n "$digest" ] || { echo "::error::$REF を引けない"; exit 1; }
+          echo "::notice::$REF $digest"
+          prov=$(docker buildx imagetools inspect "$REF" --format '{{json .Provenance}}')
+          grep -q 'buildType' <<<"$prov" || { echo "::error::来歴が無い"; exit 1; }
+          bad=0
+          grep -q -F 'build-arg:' <<<"$prov" && { echo "来歴に build の引数が載っている"; bad=1; }
+          for v in "$V1" "$V2" "$V3" "$V4"; do
+            if [ "${#v}" -ge 8 ] && grep -q -F -- "$v" <<<"$prov"; then echo "来歴に build の引数の値が載っている"; bad=1; fi
+          done
+          [ "$bad" = 0 ] || exit 1
+          echo "来歴に build の引数 (名前と値) は無い"
+
+  notify:
+    name: Notify platform
+    needs: push
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # GITHUB_TOKEN は使わない (App の token だけを使う)
+    permissions: {}
+    env:
+      HAS_CLIENT_ID: ${{ secrets.APP_CLIENT_ID != '' }}
+      HAS_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      # platform のサービス名 (my-server の deploy.yml の入力 service)。platform の受け口 (my-server#1101 §12 の順 5) ができるまで空
+      PLATFORM_SERVICE: ${{ vars.PLATFORM_SERVICE }}
+      # 知らせの先 (platform の repo。owner はこの repo と同じ)
+      PLATFORM_REPO: my-server
+      TAG: ${{ needs.push.outputs.tag }}
+    steps:
+      # 資格情報が無いときは送らない (platform の受け口の前)。PLATFORM_SERVICE があるのに資格情報が無いときは失敗にする。
+      # token の action は、token の先を owner/repo の形で log に出す。この repo の log は公開なので、その文字列を伏せる
+      - name: Check credentials
+        id: gate
+        run: |
+          if [ "$HAS_CLIENT_ID" != true ] || [ "$HAS_PRIVATE_KEY" != true ]; then
+            if [ -n "$PLATFORM_SERVICE" ]; then
+              echo "::error::PLATFORM_SERVICE が置かれているのに、App の資格情報 (APP_CLIENT_ID・APP_PRIVATE_KEY) が無い"
+              exit 1
+            fi
+            echo "::notice::App の資格情報が無いので、token を作らず、知らせない (platform の受け口の前)"
+            echo "mint=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::${GITHUB_REPOSITORY_OWNER}/${PLATFORM_REPO}"
+          echo "mint=true" >> "$GITHUB_OUTPUT"
+
+      # token は my-server の actions: write だけに絞る (my-server の ADR 0035 決定 3。権限と repo を省かない)。1 時間で切れ、job の終わりに取り消される
+      - name: Mint a token for the platform
+        id: token
+        if: steps.gate.outputs.mint == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.PLATFORM_REPO }}
+          permission-actions: write
+
+      # my-server の deploy.yml を workflow_dispatch する (入力 service と tag)。
+      # service が空の dispatch は、platform の全サービスの deploy になるので、決して送らない
+      - name: Notify the platform
+        if: steps.gate.outputs.mint == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ -z "$PLATFORM_SERVICE" ]; then
+            echo "::notice::token は作れた。PLATFORM_SERVICE が空なので知らせない (platform の受け口の前)"
+            exit 0
+          fi
+          [[ "$PLATFORM_SERVICE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::PLATFORM_SERVICE の形が違う"; exit 1; }
+          [[ "$TAG" =~ ^server-[0-9a-f]{7}$ ]] || { echo "::error::tag の形が違う: $TAG"; exit 1; }
+          # 返事の run の id だけを出す (URL は platform の repo の名前を含むので出さない)
+          run_id=$(gh api -X POST "repos/${OWNER}/${PLATFORM_REPO}/actions/workflows/deploy.yml/dispatches" \
+            -f ref=main -f "inputs[service]=${PLATFORM_SERVICE}" -f "inputs[tag]=${TAG}" --jq '.workflow_run_id')
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::platform の run の id が返らなかった"; exit 1; }
+          echo "::notice::知らせた: service=${PLATFORM_SERVICE} tag=${TAG} platform の run の id=${run_id}"
