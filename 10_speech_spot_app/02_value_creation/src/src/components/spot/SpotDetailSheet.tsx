@@ -33,9 +33,16 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
   const hasMultipleImages = images.length > 1;
 
   // Reset image index and copy state when spot changes
-  useEffect(() => {
+  // 前の spot の id を state に持ち、描画の中で比べる (effect の中で setState しない)
+  const [prevSpotId, setPrevSpotId] = useState(spot?.id);
+  if (spot?.id !== prevSpotId) {
+    setPrevSpotId(spot?.id);
     setCurrentImageIndex(0);
     setCopied(false);
+  }
+
+  // カルーセルのスクロール位置を先頭に戻す (DOM の操作なので effect に残す)
+  useEffect(() => {
     if (carouselRef.current) {
       carouselRef.current.scrollLeft = 0;
     }

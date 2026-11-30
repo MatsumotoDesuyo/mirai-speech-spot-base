@@ -1,0 +1,13 @@
+# mirai-speech-spot-base のプロジェクト憲章の宣言 (repo 固有)
+# 書式は gitignore と同じ glob。platform 共通の規則は platform (my-server) の ops/ai/envelope.md の冒頭の項。
+# プロジェクト憲章は主権者 (MO) の意図そのものを書いた文書。許容範囲の外で、計画の glob では承認できない。
+# 触れる PR は、PR ができた後に、その PR に対して MO が 1 件ずつ承認する。
+
+# C2V の写し 00_C2V は、platform 共通の宣言 (envelope.md の C2V の区画。00_C2V の行はどの深さにも当たる) にあるので、ここには書かない。
+# この repo の 00_C2V は submodule ではなく、ふつうのディレクトリ (.gitmodules は無い)。名前は platform と同じ。
+# プロジェクト全体のミッション・北極星・価値と制約・戦略
+01_value_strategy/**
+# アプリのミッション・北極星・戦略・チーム体制
+10_speech_spot_app/01_value_strategy/**
+# 役の定義 (Mission Owner の決定権と、ほかの役の権限・責務)
+90_roles/**

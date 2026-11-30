@@ -1,0 +1,20 @@
+# mirai-speech-spot-base の許容範囲の外: 取り返しのつかないもの (repo 固有)
+# 書式は gitignore と同じ glob。platform 共通の分は platform (my-server) の ops/ai/envelope.md。
+# 各区画のコメントに、害の種類・予算・戻しの前提・承認の形を 1 行で書く。
+# 害の種類と予算: この repo のプロジェクト憲章 (.claude/upper-docs) には、まだ定義が無い。platform との契約 (my-server の docs/deployment-contract.md の「アプリの義務」。
+# この repo への写し DEPLOYMENT.md は my-server#1104 で届く) のとおり、アプリの側にまだ宣言の無い値は、my-server の 01_Vision/05_RiskBudget.md の §B を使う (撤退基準 T1〜T5)。§B に値の無い種類は予算 0。
+# 承認の形は害の種類と予算と変更の向きで決める。予算 0 の種類に触れる行と、ハーネスを弱める行は MO。
+# それ以外は、害の見積もり・検知の手段・戻す手順を計画に書き、独立した AI が動かして確かめ、AI が merge か適用まで行い、1 行で記録する。
+# 向きの判定は解釈。2 通りに読めるものと、弱める向きのものは、MO に戻る。この宣言そのものは定義そのもので、PR ごとに MO。
+
+# DB の定義 (表・列・関数・trigger・RLS の方針)。本番の DB には人が手で当てる (repo の中に、merge で当てる仕組みは無い。2026-11-29 に読んだ)。
+# 害の種類: T1 (利用者のデータを失う。表・列を落とす、削除の前の行を spot_history に残す trigger を外す) と T2 (秘密・個人情報が漏れる。RLS の読める範囲)。予算: 0。
+# 戻し: ファイルは revert。当てた後の DB は逆向きの変更を当て直す。失ったデータは backup のある分しか戻らない。自己検証: 手元の Supabase に当ててテスト。
+# 承認の形: 全行 MO。DB の置き場が変わるとき (#48 の順 3。platform の MySQL に合わせる) は、その PR で新しい置き場をこの区画に足す。
+10_speech_spot_app/02_value_creation/src/supabase/schema.sql
+10_speech_spot_app/02_value_creation/src/supabase/migrations/**
+
+# ライセンス (公開した版の許諾。方針は 01_value_strategy/03_Values_and_Constraints.md の Content & Licensing)
+# 害の種類: T3 (第三者への害・法・騙り。外に残る)。予算: 0。戻し: ファイルは revert できるが、配った版の許諾は取り消せない。
+# 承認の形: 全行 MO。直下の LICENSE だけに当てる (/ を付ける)。
+/LICENSE

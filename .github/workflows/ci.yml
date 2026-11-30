@@ -7,16 +7,67 @@ on:
       - '10_speech_spot_app/02_value_creation/src/**'
   pull_request:
     branches: [main]
-    paths:
-      - '10_speech_spot_app/02_value_creation/src/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  ci:
+  # PR が 10_speech_spot_app/02_value_creation/src/ に触れるかを決める (#52)。
+  # pull_request を paths で絞ると、飛ばされた PR で required check `ci` が Pending のまま残るので、絞りはここで行う。
+  changes:
+    name: Detect app changes
+    runs-on: ubuntu-latest
+    outputs:
+      src: ${{ steps.filter.outputs.src }}
+
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+
+      - name: Detect changes under src/
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # push は上の on.push.paths で src/** に絞り済み
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "src=true" >> "$GITHUB_OUTPUT"
+            echo "src=true (event: $EVENT_NAME)"
+            exit 0
+          fi
+          # HEAD は PR の merge commit (refs/pull/N/merge) のはず。2 番目の親が無ければ落とし、門 (ci) を閉じる
+          # (checkout に ref: を足すなどで HEAD が PR の最後の commit になると、下の差分がその commit だけになるため)。
+          git rev-parse -q --verify 'HEAD^2' >/dev/null || { echo "HEAD is not a merge commit"; exit 1; }
+          # merge commit と、その 1 番目の親 (base の先端) との差分。
+          # --no-renames: 改名を旧と新の両方のパスで出す (src/ から外へ移す PR も src に触れるとみなす)。
+          # git が失敗したら step が落ち、門 (ci) は閉じる。
+          files="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+          # ファイル名は PR から来る値。workflow のコマンドとして読まれないよう、一覧を出す間はコマンドの処理を止める
+          # (runner は行頭の空白を除いてから :: を探し、##[ は行のどこでも探すので、行の頭に字を足すだけでは足りない)。
+          stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          [ "${#stop_token}" -eq 32 ] || { echo "failed to make a stop token"; exit 1; }
+          echo "::stop-commands::$stop_token"
+          sed 's/^/file: /' <<<"$files"
+          echo "::$stop_token::"
+          # パイプに頼らず、grep の終了コードを直に見る (pipefail の有無で結果が変わらない。grep の失敗は門を閉じる)。
+          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため。
+          rc=0
+          grep -E '^"?10_speech_spot_app/02_value_creation/src/' >/dev/null <<<"$files" || rc=$?
+          case "$rc" in
+            0) src=true ;;
+            1) src=false ;;
+            *) echo "grep failed (exit $rc)"; exit 1 ;;
+          esac
+          echo "src=$src" >> "$GITHUB_OUTPUT"
+          echo "src=$src"
+
+  app:
     name: Lint, Type Check, Test & Build
+    needs: changes
+    if: needs.changes.outputs.src == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -64,3 +115,29 @@ jobs:
           PASSCODE: dummy
           ADMIN_PASSWORD: dummy
           API_ADMIN_PASSCODE: dummy-passcode-for-ci-build-32chars
+
+  # required check `ci` (ruleset main-protection) を返す門。job の id と name を変えない。
+  # always(): changes か app が落ちても、取り消されても、この job は飛ばさずに走って失敗を返す
+  # (飛ばされた job は Success を返し、required check を満たしてしまうため)。
+  ci:
+    name: ci
+    needs: [changes, app]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SRC: ${{ needs.changes.outputs.src }}
+          APP_RESULT: ${{ needs.app.result }}
+        run: |
+          echo "changes=$CHANGES_RESULT src=$SRC app=$APP_RESULT"
+          if [ "$CHANGES_RESULT" != "success" ]; then exit 1; fi
+          if [ "$SRC" = "true" ]; then
+            [ "$APP_RESULT" = "success" ] || exit 1
+          elif [ "$SRC" = "false" ]; then
+            [ "$APP_RESULT" = "skipped" ] || exit 1
+          else
+            exit 1
+          fi
