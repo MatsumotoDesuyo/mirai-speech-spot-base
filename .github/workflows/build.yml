@@ -5,14 +5,15 @@ name: Build image
 # (<role>-<shortsha>)。再利用・再 push しない。動くタグ (latest など) は release ではないので push しない。
 # 形の説明は 10_speech_spot_app/02_value_creation/02_engineering/01_architecture/CICD.md の「イメージのrelease」。
 #
-#   check  : PR だけ。build して起動し、health と、外した package manager と、来歴 (provenance) を確かめる。push も知らせもしない。
-#            secrets と variables を使わない (build の引数は ci.yml と同じダミー)
+#   check  : PR だけ。build して起動し、health と、外した package manager と、必須の build の引数の照らしと、来歴 (provenance) を
+#            確かめる。push も知らせもしない。secrets と variables を使わない (build の引数は ci.yml と同じダミー)
 #   push   : main だけ。不変のタグで GHCR に push する (タグが既にあれば build も push も飛ばす)
 #   notify : push の後。App の短命の token で my-server の deploy.yml を workflow_dispatch する。
 #            資格情報が無いか、variable PLATFORM_SERVICE が空 (platform の受け口の前) なら送らない
 #
 # 門 (ruleset main-protection の required check) は ci.yml の ci だけ。この workflow の job は門に入らない。
 # 古い run を再実行しない (platform が古いタグとして拒み、deploy の失敗の run になる)。知らせ直すときは main で workflow_dispatch を使う。
+# 知らせが warning (受け付けられたが run の id を読めない) で終わった run も、再実行しない (届いているので、二重に送る)。
 
 on:
   push:
@@ -31,10 +32,11 @@ on:
 # 既定を空にし、job ごとに要るものだけを足す
 permissions: {}
 
-# main の run は 1 本ずつ (知らせの順を merge の順に保つ。逆になると platform が古いタグとして拒む)。
-# 待ちの run は新しい run に置き換わるが、新しい run が前の変更を含むので困らない。PR の run は新しい push で取り消す
+# ref ごとに 1 本ずつ。main の run は 1 本ずつ走る (知らせの順を merge の順に保つ。逆になると platform が古いタグとして拒む)。
+# 待ちの run は新しい run に置き換わるが、イメージは 1 つで、新しい run が前の変更を含むので困らない。
+# main 以外の branch の workflow_dispatch は別の group になり、main の待ちの run を取り消さない。PR の run は新しい push で取り消す
 concurrency:
-  group: build-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -50,8 +52,14 @@ jobs:
       contents: read
     env:
       IMAGE: build-check:pr
-      # build の引数は ci.yml の Build と同じダミー (NEXT_PUBLIC_* の 7 つ)。来歴に載らないことを確かめるのに、下の 3 つの値を使う
-      BUILD_ARGS: |
+      # build の引数は ci.yml の Build と同じダミー。必須の 4 つだけ (任意の 3 つを渡さなくても build が通ることを確かめる)
+      REQUIRED_BUILD_ARGS: |
+        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
+        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
+      # 7 つすべて。来歴に載らないことを確かめるのに、localhost:54321・139.7671・35.6812 の 3 つの値を使う
+      ALL_BUILD_ARGS: |
         NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
         NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
         NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
@@ -66,8 +74,9 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)
-      - name: Build (load, no push)
+      # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)。
+      # 引数は必須の 4 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
+      - name: Build without the optional args (load, no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -77,7 +86,7 @@ jobs:
           push: false
           provenance: false
           tags: ${{ env.IMAGE }}
-          build-args: ${{ env.BUILD_ARGS }}
+          build-args: ${{ env.REQUIRED_BUILD_ARGS }}
 
       # 起動の時の環境変数は CICD.md の「手元で試す」と同じダミー。health は外のサービスにも設定にも頼らずに答える (HC-02)
       - name: Start the container and check /api/health
@@ -115,9 +124,26 @@ jobs:
             exit "$bad"'
           echo "npm・npx・corepack・yarn・yarnpkg は無い"
 
+      # 必須の引数が 1 つ欠けたら、Dockerfile の照らしで build が止まる (欠けた値のまま焼き込まない) ことを確かめる。
+      # 出力を指定しないので、結果は builder の cache に残るだけ
+      - name: Check a missing required arg stops the build
+        run: |
+          if docker buildx build --progress=plain \
+              --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+              --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
+              --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+              "$CONTEXT" > "$RUNNER_TEMP/missing-arg.log" 2>&1; then
+            echo "::error::必須の build の引数 (NEXT_PUBLIC_R2_PUBLIC_URL) が欠けても build が通った"
+            exit 1
+          fi
+          grep -F 'build arg NEXT_PUBLIC_R2_PUBLIC_URL is required' "$RUNNER_TEMP/missing-arg.log" \
+            || { tail -40 "$RUNNER_TEMP/missing-arg.log"; echo "::error::止まった理由が、必須の引数の照らしではない"; exit 1; }
+          echo "必須の引数が欠けると build は止まる"
+
       # main と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
-      # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)
-      - name: Build again to export provenance (mode=min)
+      # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)。
+      # 引数は 7 つすべて (任意の 3 つの値も載らないことを見る)
+      - name: Build with all args to export provenance (mode=min)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -126,7 +152,7 @@ jobs:
           push: false
           provenance: mode=min
           outputs: type=local,dest=${{ runner.temp }}/export
-          build-args: ${{ env.BUILD_ARGS }}
+          build-args: ${{ env.ALL_BUILD_ARGS }}
 
       - name: Check provenance has no build-arg values
         env:
@@ -180,7 +206,10 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # 再 push しない: 「無い」と分かったときだけ build と push に進む。分からない失敗 (認証・通信) は止める (上書きしない)
+      # 再 push しない: 「無い」と分かったときだけ build と push に進む。分からない失敗 (認証・通信) は止める (上書きしない)。
+      # 「無い」と読むのは、manifest が無いことを表す返事だけ: buildx の「<ref>: not found」の行と、registry の MANIFEST_UNKNOWN。
+      # 最初の push の前 (package がまだ無いとき) に、ほかの返事 (403 など) で止まったら、再実行では直らない。
+      # log から止まった返事を引き、その返事だけを判定に足す PR を出す (判定を広く緩めない。手で push しない。CICD.md)
       - name: Check the tag is new
         id: exists
         env:
@@ -191,16 +220,18 @@ jobs:
             echo "::notice::$REF は既にある。build と push を飛ばす (再 push しない)"
             exit 0
           fi
-          if grep -q -i -E 'not found|manifest unknown|name unknown' <<<"$out"; then
+          if grep -q -x -F -- "ERROR: $REF: not found" <<<"$out" || grep -q -E 'MANIFEST_UNKNOWN|manifest unknown' <<<"$out"; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "$REF は無い。build して push する"
             exit 0
           fi
           echo "$out"
-          echo "::error::タグの有無を確かめられない。上書きしないよう止める"
+          echo "::error::タグの有無を確かめられない。上書きしないよう止める (再実行では直らない。CICD.md の「最初のpushの前に止まったとき」)"
           exit 1
 
-      # build の引数は NEXT_PUBLIC_* の 7 つだけ (ブラウザに配る公開の値。repository variables)。1 つでも空なら Dockerfile が止める。
+      # build の引数は NEXT_PUBLIC_* の 7 つだけ (ブラウザに配る公開の値。repository variables)。必須の 4 つのどれかが空なら Dockerfile が止める。
+      # 地図の既定の中心と縮尺の 3 つは任意で、variables が無ければ空で渡り、コードの既定の値になる。
+      # 値は公開の run の log (buildx の command の行と、action が出す metadata) に出るので、秘密をここに足さない。
       # 来歴は mode=min (build の引数の値を載せない)。build の記録は artifact に上げない (public の repo では誰でも落とせる)
       - name: Build and push
         if: steps.exists.outputs.exists == 'false'
@@ -291,7 +322,10 @@ jobs:
           permission-actions: write
 
       # my-server の deploy.yml を workflow_dispatch する (入力 service と tag)。
-      # service が空の dispatch は、platform の全サービスの deploy になるので、決して送らない
+      # service が空の dispatch は、platform の全サービスの deploy になるので、決して送らない。
+      # return_run_details=true で、返事は 200 と workflow_run_id になる (付けないと 204 で本文が空)。
+      # 4xx・5xx は届いていないので失敗にする。2xx なのに id を読めないときは、届いているので warning で成功にする
+      # (失敗にすると、再実行で同じ (service, tag) を二重に送るため)
       - name: Notify the platform
         if: steps.gate.outputs.mint == 'true'
         env:
@@ -305,7 +339,17 @@ jobs:
           [[ "$PLATFORM_SERVICE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::PLATFORM_SERVICE の形が違う"; exit 1; }
           [[ "$TAG" =~ ^server-[0-9a-f]{7}$ ]] || { echo "::error::tag の形が違う: $TAG"; exit 1; }
           # 返事の run の id だけを出す (URL は platform の repo の名前を含むので出さない)
+          rc=0
           run_id=$(gh api -X POST "repos/${OWNER}/${PLATFORM_REPO}/actions/workflows/deploy.yml/dispatches" \
-            -f ref=main -f "inputs[service]=${PLATFORM_SERVICE}" -f "inputs[tag]=${TAG}" --jq '.workflow_run_id')
-          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::platform の run の id が返らなかった"; exit 1; }
-          echo "::notice::知らせた: service=${PLATFORM_SERVICE} tag=${TAG} platform の run の id=${run_id}"
+            -f ref=main -f "inputs[service]=${PLATFORM_SERVICE}" -f "inputs[tag]=${TAG}" -F return_run_details=true \
+            --jq '.workflow_run_id // empty' 2> "$RUNNER_TEMP/dispatch.err") || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            cat "$RUNNER_TEMP/dispatch.err"
+            echo "::error::知らせが受け付けられなかった (届いていない): service=${PLATFORM_SERVICE} tag=${TAG}"
+            exit 1
+          fi
+          if [[ "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::notice::知らせた: service=${PLATFORM_SERVICE} tag=${TAG} platform の run の id=${run_id}"
+          else
+            echo "::warning::知らせは受け付けられたが、platform の run の id を読めなかった: service=${PLATFORM_SERVICE} tag=${TAG}。再実行しない (二重に送る)。platform の側の run を確かめる"
+          fi

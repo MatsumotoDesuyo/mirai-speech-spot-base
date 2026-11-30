@@ -67,18 +67,18 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 ### buildの引数（公開の値）
 
-次の7つを `docker build --build-arg` で渡す。どれも必須で、1つでも空ならbuildが止まる。
+次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
 
-| 変数名 | 説明 |
-|:---|:---|
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase接続URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase匿名キー |
-| `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | Mapboxアクセストークン |
-| `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | デフォルト中心経度 |
-| `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | デフォルト中心緯度 |
-| `NEXT_PUBLIC_DEFAULT_ZOOM` | デフォルトズームレベル |
-| `NEXT_PUBLIC_R2_PUBLIC_URL` | R2公開URL |
+| 変数名 | 必須 | 説明 |
+|:---|:---|:---|
+| `NEXT_PUBLIC_SUPABASE_URL` | 必須 | Supabase接続URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須 | Supabase匿名キー |
+| `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | 必須 | Mapboxアクセストークン |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | 任意（既定 139.7447） | デフォルト中心経度 |
+| `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | 任意（既定 35.6762） | デフォルト中心緯度 |
+| `NEXT_PUBLIC_DEFAULT_ZOOM` | 任意（既定 14） | デフォルトズームレベル |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | 必須 | R2公開URL |
 
 ### 起動の時の環境変数（秘密）
 
@@ -129,13 +129,14 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 | イベント | ジョブ（checkの名前） | 内容 |
 |:---|:---|:---|
-| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | イメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いこと、来歴（provenance）にbuildの引数が載らないことを確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
+| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、来歴（provenance）にbuildの引数が載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
 | `push`（`main`。pathsは上と同じ） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
 | `workflow_dispatch`（`main` だけ） | 同上 | mainの今の先端を、タグが無ければbuildしてpushし、知らせる（知らせ直すとき） |
 
 - 門（required check）は `ci.yml` の `ci` だけ。`build.yml` のジョブは門に入らない。mergeの前に、`gh pr checks` がすべて成功であることを見る
-- mainのrunは1本ずつ走る（知らせの順をmergeの順に保つ）。mainの `ci` の成功は待たない（mergeの条件で、同じ中身が `ci` を通っている）
+- runはrefごとに1本ずつ走る。mainのrunは1本ずつで、知らせの順をmergeの順に保つ（待ちのrunは新しいrunに置き換わるが、新しいrunが前の変更を含む）。main以外のbranchの `workflow_dispatch` は、mainの待ちのrunを取り消さない。mainの `ci` の成功は待たない（mergeの条件で、同じ中身が `ci` を通っている）
 - **古いrunを再実行しない。** platformが古いタグとして拒み、deployの失敗のrunになる。知らせ直すときは、mainで `workflow_dispatch` を使う
+- **知らせがwarning（受け付けられたが、platformのrunのidを読めない）で終わったrunも、再実行しない。** 知らせは届いていて、再実行すると同じ `(service, tag)` を二重に送る。platformの側のrunを確かめる。知らせが失敗（4xx・5xx。届いていない）で終わったときは、そのrunがmainの最新なら再実行してよい
 - runnerはGitHubのhosted（`packages: write` とAppの鍵を持つので、作業PCのrunnerには載せない）
 
 ### 権限
@@ -151,13 +152,23 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 - **イメージ:** `ghcr.io/matsumotodesuyo/mirai-speech-spot-base`
 - **タグ:** `server-<git SHAの先頭7桁>`（例 `server-3f2a1c9`）の1つだけ。roleは `server`。動くタグ（`latest` など）はpushしない
-- **再pushしない:** buildの前にタグを引き、「無い」と分かったときだけbuildしてpushする。既にあればbuildもpushも飛ばす。有無が分からない失敗（認証・通信）では止める
+- **再pushしない:** buildの前にタグを引き、「無い」と分かったときだけbuildしてpushする。既にあればbuildもpushも飛ばす。「無い」と読むのは、manifestが無いことを表す返事だけ（buildxの `ERROR: <ref>: not found` の行と、registryの `MANIFEST_UNKNOWN`）。ほかの返事（認証・通信の失敗など）では止める
 - **ラベル:** `org.opencontainers.image.source`（このrepo）、`org.opencontainers.image.revision`（git SHA）
 - **来歴（provenance）:** `mode=min`。buildの引数の値を載せない（publicのrepoでの既定の `mode=max` は載せる）。pushの後に、来歴にbuildの引数が無いことを確かめる。buildの記録はartifactに上げない
 
+### 最初のpushの前に止まったとき
+
+packageがまだ無いときに、GHCRが `GITHUB_TOKEN` に何を返すか（404か403か）は、最初のmainのrunまで確かめられない。最初のrunが `Check the tag is new` で「タグの有無を確かめられない」として止まったら、次のように扱う。
+
+- 再実行では直らない（packageができないので、同じ返事で止まる）
+- runのログから止まった返事を引き、その返事だけを「無い」の判定に足すPRを出す（`.github/**` の振る舞いに触れるので、MOの形）。判定を広く緩めない
+- 手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）
+
 ### buildの引数（repository variables）
 
-上の「buildの引数（公開の値）」の7つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。値は本番の公開の値で、公開のrunのログに出る（秘密は渡さない）。1つでも空ならbuildが止まり、pushしない。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
+上の「buildの引数（公開の値）」の7つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の4つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
+
+値は来歴には載らないが、公開のrunのログ（buildxのcommandの行と、actionが出すmetadata）には出る。どれも公開の値だけで、秘密をbuildの引数に足さない。
 
 ### platformへの知らせ
 
@@ -172,6 +183,10 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 - tokenは、my-serverの `actions: write` だけに絞って作る（1時間で切れ、ジョブの終わりに取り消される）
 - 資格情報が無いときは、tokenを作らず知らせない。`PLATFORM_SERVICE` が空のときは、tokenを作るところまでで止める。`PLATFORM_SERVICE` があるのに資格情報が無いときは失敗にする
 - `service` は `^[a-z0-9-]+$`、`tag` は `^server-[0-9a-f]{7}$` の形のときだけ送る。**空の `service` はplatformの全サービスのdeployになるので、決して送らない**
+- 送るときは `return_run_details: true` を付け、返事の200と `workflow_run_id` を読む。返事の扱いは次の3つ
+  - 2xxで、runのidを読めた: 成功。idをログに出す
+  - 2xxなのに、idを読めない: 知らせは届いているので、warningを出して成功で終える（失敗にすると、再実行で二重に送るため）
+  - 4xx・5xx: 届いていないので、失敗にする
 - ログには、platformのrunのidだけを出す（platformのrepoの名前を含むURLは出さない。tokenのactionがログに出す宛先は伏せる）
 - 知らせの後の配置・health・ロールバックはplatformが行う。healthの宣言は `/api/health`（上の「healthのエンドポイント」）
 
@@ -221,7 +236,7 @@ PR作成/更新
     │        ├─→ src/ に触れるとき: lint → type-check → test → build
     │        └─→ ci（結果をまとめる門）
     ├─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
-    │        └─→ Check image: build → 起動して health → package managerが無い → 来歴（pushしない）
+    │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 来歴（pushしない）
     └─→ Vercel: Preview Deploy
          │
     ci 成功（と gh pr checks がすべて成功）→ PRマージ可能に

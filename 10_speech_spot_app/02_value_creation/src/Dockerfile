@@ -24,9 +24,11 @@ ARG NEXT_PUBLIC_DEFAULT_CENTER_LNG
 ARG NEXT_PUBLIC_DEFAULT_CENTER_LAT
 ARG NEXT_PUBLIC_DEFAULT_ZOOM
 ARG NEXT_PUBLIC_R2_PUBLIC_URL
-# 7 つのどれかが空なら止める (欠けた値のまま焼き込まない)
+# 必須の 4 つのどれかが空なら止める (欠けた値のまま焼き込まない)。
+# 地図の既定の中心と縮尺の 3 つ (DEFAULT_CENTER_LNG・_LAT・DEFAULT_ZOOM) は任意: 渡せば使い、空か無ければ
+# コードの既定の値 (src/lib/constants.ts の MAP_DEFAULTS) になる。今の本番も既定の値で動いている (#66)
 RUN for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN \
-      NEXT_PUBLIC_DEFAULT_CENTER_LNG NEXT_PUBLIC_DEFAULT_CENTER_LAT NEXT_PUBLIC_DEFAULT_ZOOM NEXT_PUBLIC_R2_PUBLIC_URL; do \
+      NEXT_PUBLIC_R2_PUBLIC_URL; do \
       [ -n "$(printenv "$name")" ] || { echo "build arg $name is required" >&2; exit 1; }; \
     done \
  && pnpm build
