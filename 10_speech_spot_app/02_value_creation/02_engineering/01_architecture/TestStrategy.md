@@ -51,7 +51,8 @@ src/
 │   │       ├── Spot.test.ts
 │   │       ├── ImagePublicUrl.test.ts
 │   │       └── ApiKeyValue.test.ts
-│   ├── infrastructure/              # インフラのテスト（リポジトリの本物）
+│   ├── infrastructure/              # インフラのテスト（リポジトリの本物と取り出し口）
+│   │   ├── repositoriesEntry.test.ts
 │   │   └── supabaseRepositories.test.ts
 │   └── helpers/                     # テストヘルパー
 │       ├── inMemoryRepositories.ts
@@ -140,7 +141,7 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 | `BestTime` | 9 | 8-19範囲制約、昇順ソート、不変性 | R-SV-05 |
 | `Location` | 9 | 緯度(-90~90)、経度(-180~180)、equals | R-SV-04 |
 | `ApiKeyValue` | 6 | mssb\_プレフィックス、SHA-256ハッシュ、一意性 | ApiKey Model |
-| `ImagePublicUrl` | 11 | 画像の公開のURLの下か（origin・path・利用者の名前と合言葉の有無） | R-SV-09 |
+| `ImagePublicUrl` | 15 | 画像の公開のURLの下か（字のままの前方一致・制御文字と `\`・字でない値・origin・path・利用者の名前と合言葉の有無。今ある画像のURLの形を受ける） | R-SV-09 |
 
 #### テスト対象 Entity
 
@@ -158,13 +159,14 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 
 ### 3.3. インフラのテスト（Infrastructure Tests）
 
-リポジトリの取り出し口の後ろの本物（今は Supabase のリポジトリ）が、決めた問い合わせを投げ、DBの行とドメインのモデルを正しく写すことを留める（#73）。
+リポジトリの取り出し口の後ろの本物（今は Supabase のリポジトリ）が、決めた問い合わせを投げ、DBの行とドメインのモデルを正しく写すことを留める。取り出し口そのもの（3つの口が正しいリポジトリを返す、clientは最初の1回だけ作る、importの時には作らない）も留める（#73）。
 
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
 | `infrastructure/supabaseRepositories.test.ts` | `SupabaseSpotRepository`・`SupabaseApiKeyRepository`・`SupabaseApiAccessLogRepository` | `helpers/supabaseMock.ts`（Proxy + thenable パターンでクエリビルダーをモック） |
+| `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`） | `vi.mock('@supabase/supabase-js')` で `createClient` を偽物にする |
 
-DBを platform の MySQL に替えるとき（#73 の PR-C）に、Supabase のリポジトリと一緒にこのテストと `supabaseMock.ts` を消し、MySQL のリポジトリのテストに置き換える。
+DBを platform の MySQL に替えるとき（#73 の PR-C）に、Supabase のリポジトリと一緒に `supabaseRepositories.test.ts` と `supabaseMock.ts` を消し、MySQL のリポジトリのテストに置き換える。`repositoriesEntry.test.ts` は、同じ3つを MySQL の pool で留め直す。
 
 ## 4. テスト実行
 
@@ -204,10 +206,10 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 9 | 83 |
-| 構造テスト | 8 | 65 |
-| インフラのテスト | 1 | 15 |
-| **合計** | **18** | **163** |
+| 振る舞いテスト | 9 | 92 |
+| 構造テスト | 8 | 69 |
+| インフラのテスト | 2 | 19 |
+| **合計** | **19** | **180** |
 
 ## 7. 関連ドキュメント
 
