@@ -5,23 +5,19 @@ name: Build image
 # (<role>-<shortsha>)。再利用・再 push しない。動くタグ (latest など) は release ではないので push しない。
 # 形の説明は 10_speech_spot_app/02_value_creation/02_engineering/01_architecture/CICD.md の「イメージのrelease」。
 #
-#   check  : PR だけ。build して起動し、health と、外した package manager と、必須の build の引数の照らしと、来歴 (provenance) を
-#            確かめる。push も知らせもしない。secrets と variables を使わない (build の引数は ci.yml と同じダミー)
 #   push   : main だけ。不変のタグで GHCR に push する (タグが既にあれば build も push も飛ばす)
 #   notify : push の後。App の短命の token で my-server の deploy.yml を workflow_dispatch する。
 #            資格情報が無いか、variable PLATFORM_SERVICE が空 (platform の受け口の前) なら送らない
 #
-# 門 (ruleset main-protection の required check) は ci.yml の ci だけ。この workflow の job は門に入らない。
+# この workflow は PR では走らない。PR でのイメージの確かめ (build して起動し、health と、外した package manager と、
+# 必須の build の引数の照らしと、来歴 (provenance)) は、ci.yml の job image が行う (#69 で、この workflow の check から移した)。
+# image は、下の push の job と同じ builder の指定 (provenance-add-gha=false) と来歴の指定 (mode=min) で確かめる。片方を変えるときは、もう片方も揃える。
+# 門 (ruleset main-protection の required check) は ci.yml の ci だけ (image を含む)。この workflow の job は門に入らない。
 # 古い run を再実行しない (platform が古いタグとして拒み、deploy の失敗の run になる)。知らせ直すときは main で workflow_dispatch を使う。
 # 知らせが warning (受け付けられたが run の id を読めない) で終わった run も、再実行しない (届いているので、二重に送る)。
 
 on:
   push:
-    branches: [main]
-    paths:
-      - '10_speech_spot_app/02_value_creation/src/**'
-      - '.github/workflows/build.yml'
-  pull_request:
     branches: [main]
     paths:
       - '10_speech_spot_app/02_value_creation/src/**'
@@ -34,7 +30,8 @@ permissions: {}
 
 # ref ごとに 1 本ずつ。main の run は 1 本ずつ走る (知らせの順を merge の順に保つ。逆になると platform が古いタグとして拒む)。
 # 待ちの run は新しい run に置き換わるが、イメージは 1 つで、新しい run が前の変更を含むので困らない。
-# main 以外の branch の workflow_dispatch は別の group になり、main の待ちの run を取り消さない。PR の run は新しい push で取り消す
+# main 以外の branch の workflow_dispatch は別の group になり、main の待ちの run を取り消さない。
+# PR では走らない (#69) ので、cancel-in-progress の式は今は常に false (走っている run は取り消さない)
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -43,156 +40,6 @@ env:
   CONTEXT: 10_speech_spot_app/02_value_creation/src
 
 jobs:
-  check:
-    name: Check image (PR, no push)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      IMAGE: build-check:pr
-      # build の引数は ci.yml の Build と同じダミー。必須の 4 つだけ (任意の 3 つを渡さなくても build が通ることを確かめる)
-      REQUIRED_BUILD_ARGS: |
-        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
-        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
-        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
-      # 7 つすべて。来歴に載らないことを確かめるのに、localhost:54321・139.7671・35.6812 の 3 つの値を使う
-      ALL_BUILD_ARGS: |
-        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
-        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
-        NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671
-        NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812
-        NEXT_PUBLIC_DEFAULT_ZOOM=13
-        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # main の push と同じ builder の指定 (来歴に GitHub の event の payload を足さない。push の job の同じ行を見る)
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: provenance-add-gha=false
-
-      # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)。
-      # 引数は必須の 4 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
-      - name: Build without the optional args (load, no push)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: false
-        with:
-          context: ${{ env.CONTEXT }}
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.IMAGE }}
-          build-args: ${{ env.REQUIRED_BUILD_ARGS }}
-
-      # 起動の時の環境変数は CICD.md の「手元で試す」と同じダミー。health は外のサービスにも設定にも頼らずに答える (HC-02)
-      - name: Start the container and check /api/health
-        run: |
-          docker run -d --name build-check -p 127.0.0.1:3000:3000 \
-            -e R2_ACCOUNT_ID=dummy -e R2_ACCESS_KEY_ID=dummy -e R2_SECRET_ACCESS_KEY=dummy -e R2_BUCKET_NAME=dummy \
-            -e PASSCODE=dummy -e ADMIN_PASSWORD=dummy -e API_ADMIN_PASSCODE=dummy-passcode-for-ci-build-32chars \
-            "$IMAGE"
-          code=000
-          for i in $(seq 1 30); do
-            code=$(curl -s -o health.json -w '%{http_code}' http://127.0.0.1:3000/api/health || true)
-            [ "$code" = 200 ] && break
-            sleep 1
-          done
-          echo "GET /api/health -> $code (試した回: $i)"
-          [ "$code" = 200 ] || { docker logs build-check; exit 1; }
-          body=$(cat health.json)
-          echo "body: $body"
-          [ "$body" = '{"status":"ok"}' ] || { echo "::error::health の本文が違う"; exit 1; }
-          # platform への宣言は末尾の / 無しで書く (末尾に / を付けると 308 で、platform は 200 だけを成功とする)
-          slash=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health/ || true)
-          echo "GET /api/health/ -> $slash (308 のはず。宣言には使わない)"
-
-      - name: Check the package managers are removed (J37)
-        run: |
-          docker run --rm --entrypoint sh "$IMAGE" -c '
-            bad=0
-            for c in npm npx corepack yarn yarnpkg; do
-              if command -v "$c" >/dev/null 2>&1; then echo "残っている: $c"; bad=1; fi
-            done
-            for d in /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v*; do
-              if [ -e "$d" ]; then echo "残っている: $d"; bad=1; fi
-            done
-            node --version
-            exit "$bad"'
-          echo "npm・npx・corepack・yarn・yarnpkg は無い"
-
-      # 必須の引数が 1 つ欠けたら、Dockerfile の照らしで build が止まる (欠けた値のまま焼き込まない) ことを確かめる。
-      # 出力を指定しないので、結果は builder の cache に残るだけ
-      - name: Check a missing required arg stops the build
-        run: |
-          if docker buildx build --progress=plain \
-              --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-              --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-              --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
-              "$CONTEXT" > "$RUNNER_TEMP/missing-arg.log" 2>&1; then
-            echo "::error::必須の build の引数 (NEXT_PUBLIC_R2_PUBLIC_URL) が欠けても build が通った"
-            exit 1
-          fi
-          grep -F 'build arg NEXT_PUBLIC_R2_PUBLIC_URL is required' "$RUNNER_TEMP/missing-arg.log" \
-            || { tail -40 "$RUNNER_TEMP/missing-arg.log"; echo "::error::止まった理由が、必須の引数の照らしではない"; exit 1; }
-          echo "必須の引数が欠けると build は止まる"
-
-      # main の push と同じ形 (任意の 3 つを、variables が無いときと同じく空で渡す) で build が通ることを確かめる。
-      # 出力を指定しないので、結果は builder の cache に残るだけ
-      - name: Check the build passes with the optional args empty (main の形)
-        run: |
-          docker buildx build --progress=plain \
-            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-            --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
-            --build-arg NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost \
-            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG= \
-            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT= \
-            --build-arg NEXT_PUBLIC_DEFAULT_ZOOM= \
-            "$CONTEXT" > "$RUNNER_TEMP/empty-optional.log" 2>&1 \
-            || { tail -40 "$RUNNER_TEMP/empty-optional.log"; echo "::error::任意の 3 つを空で渡すと build が通らない"; exit 1; }
-          echo "任意の 3 つを空で渡しても build は通る"
-
-      # main と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
-      # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)。
-      # 引数は 7 つすべて (任意の 3 つの値も載らないことを見る)
-      - name: Build with all args to export provenance (mode=min)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: false
-        with:
-          context: ${{ env.CONTEXT }}
-          push: false
-          provenance: mode=min
-          outputs: type=local,dest=${{ runner.temp }}/export
-          build-args: ${{ env.ALL_BUILD_ARGS }}
-
-      # 来歴に、build の引数の名前と値と、GitHub の event の payload (builder の provenance-add-gha=false で足さない) が無いことを見る。
-      # payload が入ると、PR の本文などの文字が来歴に入り、この照らしも本文の字に引っかかる
-      - name: Check provenance has no build-arg values
-        env:
-          EXPORT_DIR: ${{ runner.temp }}/export
-        run: |
-          files=$(grep -l -s 'buildType' "$EXPORT_DIR"/*.json || true)
-          [ -n "$files" ] || { echo "::error::来歴の JSON が無い"; ls -la "$EXPORT_DIR"; exit 1; }
-          echo "来歴のファイル: $(basename -a $files | tr '\n' ' ')"
-          bad=0
-          for s in 'github_event_payload' 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
-            if grep -q -F -- "$s" $files; then echo "来歴に載っている: $s"; bad=1; fi
-          done
-          [ "$bad" = 0 ] || exit 1
-          echo "来歴に build の引数 (名前と値) と、GitHub の event の payload は無い"
-
-      - name: Stop the container
-        if: always()
-        run: docker rm -f build-check >/dev/null 2>&1 || true
-
   push:
     name: Build and push image
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

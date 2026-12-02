@@ -3,84 +3,109 @@ name: CI
 on:
   push:
     branches: [main]
+    # 判定の範囲 (下の changes の job の grep) と同じ 3 本 (#69)
     paths:
       - '10_speech_spot_app/02_value_creation/src/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/build.yml'
   pull_request:
     branches: [main]
+
+# 既定を空にし、job ごとに要るものだけを足す (#69。build.yml と同じ形)
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # PR が 10_speech_spot_app/02_value_creation/src/ に触れるかを決める (#52)。
+  # PR が判定の範囲に触れるかを決める (#52、#69)。範囲は次の 3 本 (on.push.paths と同じ):
+  #   - 10_speech_spot_app/02_value_creation/src/ の下 (アプリ。Dockerfile と .dockerignore を含む)
+  #   - .github/workflows/ci.yml (この workflow。CI の定義を変える PR でも、本物の段を走らせる)
+  #   - .github/workflows/build.yml (イメージの push の workflow。image の job が、同じ builder の指定で確かめる)
   # pull_request を paths で絞ると、飛ばされた PR で required check `ci` が Pending のまま残るので、絞りはここで行う。
   changes:
     name: Detect app changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      src: ${{ steps.filter.outputs.src }}
+      run: ${{ steps.filter.outputs.run }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
+          persist-credentials: false
 
-      - name: Detect changes under src/
+      - name: Detect changes in the judged paths
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # push は上の on.push.paths で src/** に絞り済み
+          # push は上の on.push.paths で、同じ 3 本に絞り済み
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "src=true" >> "$GITHUB_OUTPUT"
-            echo "src=true (event: $EVENT_NAME)"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "run=true (event: $EVENT_NAME)"
             exit 0
           fi
-          # HEAD は PR の merge commit (refs/pull/N/merge) のはず。2 番目の親が無ければ落とし、門 (ci) を閉じる
-          # (checkout に ref: を足すなどで HEAD が PR の最後の commit になると、下の差分がその commit だけになるため)。
-          git rev-parse -q --verify 'HEAD^2' >/dev/null || { echo "HEAD is not a merge commit"; exit 1; }
-          # merge commit と、その 1 番目の親 (base の先端) との差分。
-          # --no-renames: 改名を旧と新の両方のパスで出す (src/ から外へ移す PR も src に触れるとみなす)。
-          # git が失敗したら step が落ち、門 (ci) は閉じる。
-          files="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+          # HEAD は PR の merge commit (refs/pull/N/merge) で、その 2 番目の親は PR の head のはず。
+          # 2 番目の親が無いか、PR の head (event の pull_request.head.sha) と違えば落とし、門 (ci) を閉じる。
+          # checkout に ref: を足すなどで HEAD が別の commit になったとき (その commit が merge commit のときも) は、
+          # 2 番目の親が PR の head と合わないので、ここで止まる (下の差分が、PR の差分でなくなるため)。
+          head2="$(git rev-parse -q --verify 'HEAD^2')" || { echo "HEAD is not a merge commit"; exit 1; }
+          echo "HEAD^2=$head2 PR head=$PR_HEAD_SHA"
+          [ "$head2" = "$PR_HEAD_SHA" ] || { echo "HEAD^2 is not the PR head"; exit 1; }
+          # merge commit と、その 1 番目の親 (base の先端) との差分を、ファイルに書いてから読む (here-string を使わない)。
+          # 書けなければ -e で step が落ち、読めなければ下の grep が 2 を返して落ちる。どちらも門 (ci) は閉じる。
+          # --no-renames: 改名を旧と新の両方のパスで出す (範囲から外へ移す PR も、範囲に触れるとみなす)。
+          list="$RUNNER_TEMP/changed-files.txt"
+          git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$list"
           # ファイル名は PR から来る値。workflow のコマンドとして読まれないよう、一覧を出す間はコマンドの処理を止める
           # (runner は行頭の空白を除いてから :: を探し、##[ は行のどこでも探すので、行の頭に字を足すだけでは足りない)。
           stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           [ "${#stop_token}" -eq 32 ] || { echo "failed to make a stop token"; exit 1; }
           echo "::stop-commands::$stop_token"
-          sed 's/^/file: /' <<<"$files"
+          sed 's/^/file: /' "$list"
           echo "::$stop_token::"
           # パイプに頼らず、grep の終了コードを直に見る (pipefail の有無で結果が変わらない。grep の失敗は門を閉じる)。
-          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため。
+          # 先頭の " は、git が特殊な文字を含むパスを引用符で囲んだときのため。2 つの workflow は行の全体で当てる。
           rc=0
-          grep -E '^"?10_speech_spot_app/02_value_creation/src/' >/dev/null <<<"$files" || rc=$?
+          grep -E -e '^"?10_speech_spot_app/02_value_creation/src/' -e '^\.github/workflows/(ci|build)\.yml$' "$list" >/dev/null || rc=$?
           case "$rc" in
-            0) src=true ;;
-            1) src=false ;;
+            0) run=true ;;
+            1) run=false ;;
             *) echo "grep failed (exit $rc)"; exit 1 ;;
           esac
-          echo "src=$src" >> "$GITHUB_OUTPUT"
-          echo "src=$src"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run=$run"
 
   app:
     name: Lint, Type Check, Test & Build
     needs: changes
-    if: needs.changes.outputs.src == 'true'
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: 10_speech_spot_app/02_value_creation/src
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 10
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      # pnpm の版は、アプリの package.json の packageManager で決める (Dockerfile と同じ出どころ。#69)。
+      # version は書かない (packageManager と字が同じでないと、action が "Multiple versions of pnpm specified" で止まる)。
+      # このファイルが無いと、action は "No pnpm version is specified" で止まる (門は閉じる)
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: 10_speech_spot_app/02_value_creation/src/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: pnpm
@@ -116,12 +141,169 @@ jobs:
           ADMIN_PASSWORD: dummy
           API_ADMIN_PASSCODE: dummy-passcode-for-ci-build-32chars
 
+  # イメージを build して起動し、確かめる (#69 で build.yml の check から移した。門 ci に入る)。push も login もしない。
+  # secrets と variables を使わない (build の引数は、上の app の Build と同じダミー)。
+  # build.yml の push の job と同じ builder の指定 (provenance-add-gha=false) と来歴の指定 (mode=min) で確かめる。片方を変えるときは、もう片方も揃える。
+  # 確かめるもの: health と、外した package manager と、必須の build の引数の照らしと、任意の引数を空で渡す形と、来歴 (provenance)
+  image:
+    name: Check image (no push)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CONTEXT: 10_speech_spot_app/02_value_creation/src
+      IMAGE: build-check:pr
+      # build の引数は app の Build と同じダミー。必須の 4 つだけ (任意の 3 つを渡さなくても build が通ることを確かめる)
+      REQUIRED_BUILD_ARGS: |
+        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
+        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
+      # 7 つすべて。来歴に載らないことを確かめるのに、localhost:54321・139.7671・35.6812 の 3 つの値を使う
+      ALL_BUILD_ARGS: |
+        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
+        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671
+        NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812
+        NEXT_PUBLIC_DEFAULT_ZOOM=13
+        NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # build.yml の push の job と同じ builder の指定 (来歴に GitHub の event の payload を足さない。build.yml の push の job の同じ行を見る)
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: provenance-add-gha=false
+
+      # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)。
+      # 引数は必須の 4 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
+      - name: Build without the optional args (load, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: ${{ env.CONTEXT }}
+          load: true
+          push: false
+          provenance: false
+          tags: ${{ env.IMAGE }}
+          build-args: ${{ env.REQUIRED_BUILD_ARGS }}
+
+      # 起動の時の環境変数は CICD.md の「手元で試す」と同じダミー。health は外のサービスにも設定にも頼らずに答える (HC-02)
+      - name: Start the container and check /api/health
+        run: |
+          docker run -d --name build-check -p 127.0.0.1:3000:3000 \
+            -e R2_ACCOUNT_ID=dummy -e R2_ACCESS_KEY_ID=dummy -e R2_SECRET_ACCESS_KEY=dummy -e R2_BUCKET_NAME=dummy \
+            -e PASSCODE=dummy -e ADMIN_PASSWORD=dummy -e API_ADMIN_PASSCODE=dummy-passcode-for-ci-build-32chars \
+            "$IMAGE"
+          code=000
+          for i in $(seq 1 30); do
+            code=$(curl -s -o health.json -w '%{http_code}' http://127.0.0.1:3000/api/health || true)
+            [ "$code" = 200 ] && break
+            sleep 1
+          done
+          echo "GET /api/health -> $code (試した回: $i)"
+          [ "$code" = 200 ] || { docker logs build-check; exit 1; }
+          body=$(cat health.json)
+          echo "body: $body"
+          [ "$body" = '{"status":"ok"}' ] || { echo "::error::health の本文が違う"; exit 1; }
+          # platform への宣言は末尾の / 無しで書く (末尾に / を付けると 308 で、platform は 200 だけを成功とする)
+          slash=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health/ || true)
+          echo "GET /api/health/ -> $slash (308 のはず。宣言には使わない)"
+
+      - name: Check the package managers are removed (J37)
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE" -c '
+            bad=0
+            for c in npm npx corepack yarn yarnpkg; do
+              if command -v "$c" >/dev/null 2>&1; then echo "残っている: $c"; bad=1; fi
+            done
+            for d in /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v*; do
+              if [ -e "$d" ]; then echo "残っている: $d"; bad=1; fi
+            done
+            node --version
+            exit "$bad"'
+          echo "npm・npx・corepack・yarn・yarnpkg は無い"
+
+      # 必須の引数が 1 つ欠けたら、Dockerfile の照らしで build が止まる (欠けた値のまま焼き込まない) ことを確かめる。
+      # 出力を指定しないので、結果は builder の cache に残るだけ
+      - name: Check a missing required arg stops the build
+        run: |
+          if docker buildx build --progress=plain \
+              --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+              --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
+              --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+              "$CONTEXT" > "$RUNNER_TEMP/missing-arg.log" 2>&1; then
+            echo "::error::必須の build の引数 (NEXT_PUBLIC_R2_PUBLIC_URL) が欠けても build が通った"
+            exit 1
+          fi
+          grep -F 'build arg NEXT_PUBLIC_R2_PUBLIC_URL is required' "$RUNNER_TEMP/missing-arg.log" \
+            || { tail -40 "$RUNNER_TEMP/missing-arg.log"; echo "::error::止まった理由が、必須の引数の照らしではない"; exit 1; }
+          echo "必須の引数が欠けると build は止まる"
+
+      # build.yml の push の job と同じ形 (任意の 3 つを、variables が無いときと同じく空で渡す) で build が通ることを確かめる。
+      # 出力を指定しないので、結果は builder の cache に残るだけ
+      - name: Check the build passes with the optional args empty (main の形)
+        run: |
+          docker buildx build --progress=plain \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
+            --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+            --build-arg NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost \
+            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG= \
+            --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT= \
+            --build-arg NEXT_PUBLIC_DEFAULT_ZOOM= \
+            "$CONTEXT" > "$RUNNER_TEMP/empty-optional.log" 2>&1 \
+            || { tail -40 "$RUNNER_TEMP/empty-optional.log"; echo "::error::任意の 3 つを空で渡すと build が通らない"; exit 1; }
+          echo "任意の 3 つを空で渡しても build は通る"
+
+      # build.yml の push の job と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
+      # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)。
+      # 引数は 7 つすべて (任意の 3 つの値も載らないことを見る)
+      - name: Build with all args to export provenance (mode=min)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: ${{ env.CONTEXT }}
+          push: false
+          provenance: mode=min
+          outputs: type=local,dest=${{ runner.temp }}/export
+          build-args: ${{ env.ALL_BUILD_ARGS }}
+
+      # 来歴に、build の引数の名前と値と、GitHub の event の payload (builder の provenance-add-gha=false で足さない) が無いことを見る。
+      # payload が入ると、PR の本文などの文字が来歴に入り、この照らしも本文の字に引っかかる
+      - name: Check provenance has no build-arg values
+        env:
+          EXPORT_DIR: ${{ runner.temp }}/export
+        run: |
+          files=$(grep -l -s 'buildType' "$EXPORT_DIR"/*.json || true)
+          [ -n "$files" ] || { echo "::error::来歴の JSON が無い"; ls -la "$EXPORT_DIR"; exit 1; }
+          echo "来歴のファイル: $(basename -a $files | tr '\n' ' ')"
+          bad=0
+          for s in 'github_event_payload' 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
+            if grep -q -F -- "$s" $files; then echo "来歴に載っている: $s"; bad=1; fi
+          done
+          [ "$bad" = 0 ] || exit 1
+          echo "来歴に build の引数 (名前と値) と、GitHub の event の payload は無い"
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f build-check >/dev/null 2>&1 || true
+
   # required check `ci` (ruleset main-protection) を返す門。job の id と name を変えない。
-  # always(): changes か app が落ちても、取り消されても、この job は飛ばさずに走って失敗を返す
+  # always(): changes・app・image が落ちても、取り消されても、この job は飛ばさずに走って失敗を返す
   # (飛ばされた job は Success を返し、required check を満たしてしまうため)。
+  # 通すのは 2 つだけ: 範囲に触れる (run=true) なら app と image の成功、触れない (run=false) なら両方の skipped。
   ci:
     name: ci
-    needs: [changes, app]
+    needs: [changes, app, image]
     if: always()
     runs-on: ubuntu-latest
 
@@ -129,15 +311,18 @@ jobs:
       - name: Check results
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          SRC: ${{ needs.changes.outputs.src }}
+          RUN: ${{ needs.changes.outputs.run }}
           APP_RESULT: ${{ needs.app.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
         run: |
-          echo "changes=$CHANGES_RESULT src=$SRC app=$APP_RESULT"
+          echo "changes=$CHANGES_RESULT run=$RUN app=$APP_RESULT image=$IMAGE_RESULT"
           if [ "$CHANGES_RESULT" != "success" ]; then exit 1; fi
-          if [ "$SRC" = "true" ]; then
+          if [ "$RUN" = "true" ]; then
             [ "$APP_RESULT" = "success" ] || exit 1
-          elif [ "$SRC" = "false" ]; then
+            [ "$IMAGE_RESULT" = "success" ] || exit 1
+          elif [ "$RUN" = "false" ]; then
             [ "$APP_RESULT" = "skipped" ] || exit 1
+            [ "$IMAGE_RESULT" = "skipped" ] || exit 1
           else
             exit 1
           fi
