@@ -5,6 +5,8 @@
  * - import の時には DB の pool を作らない (build と health は DB に触れない)
  * - 3 つの口が、それぞれ正しいリポジトリを返す
  * - pool は、DB の接続の 5 つの環境変数の値で、最初の 1 回だけ作る (本数 5)
+ * - pool.ts のモジュールが 2 つあっても、pool はプロセスに 1 つ (Next の build は Route Handler と Server Action の組で、
+ *   モジュールを別々に持つ。組ごとに pool ができると、接続が 10 本まで開く。#77 のレビュー 1 回目の必須 1)
  * - 接続ごとの初めに、照合順序と時刻帯をそろえる問い合わせを流す。失敗したら、その接続を壊す
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -78,5 +80,15 @@ describe('リポジトリの取り出し口', () => {
     const sql = String((fakePool.query.mock.calls as unknown[][])[0]?.[0]);
     expect(sql).toContain('FROM spots');
     expect(sql).not.toContain('*');
+  });
+
+  // モジュールを読み直すので、最後に置く
+  it('pool.ts のモジュールが 2 つあっても (Next の build の組ごと)、pool はプロセスに 1 つ', async () => {
+    const first = (await import('@/infrastructure/db/pool')).getPool();
+    vi.resetModules();
+    const another = await import('@/infrastructure/db/pool');
+
+    expect(another.getPool()).toBe(first);
+    expect(createPool).toHaveBeenCalledTimes(1);
   });
 });

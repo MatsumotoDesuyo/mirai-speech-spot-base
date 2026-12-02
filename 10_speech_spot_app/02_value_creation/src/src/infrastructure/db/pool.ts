@@ -3,7 +3,10 @@
  *
  * - 接続の 5 つは、起動の時の環境変数 DB_HOST・DB_PORT・DB_USER・DB_PASSWORD・DB_NAME (#72。CICD.md の「DBの接続の5つ」)。
  *   どれかが無いときは、最初に使うときに、変数の名前 (値ではない) を出して止める。
- * - pool は最初に使うときに 1 つ作る (import の時には作らない)。build と health は DB に触れない。
+ * - pool は最初に使うときに作る (import の時には作らない)。build と health は DB に触れない。
+ * - pool はプロセスに 1 つ。globalThis に置く (POOL_GLOBAL_KEY)。Next の build は、Route Handler の組と Server Action の組で、
+ *   このモジュールを別々に持つ。モジュールの変数に置くと、組ごとに pool ができ、1 つのプロセスが 10 本まで開く
+ *   (#77 のレビュー 1 回目で見つかった。repositoriesEntry.test.ts が、モジュールが 2 つあっても pool が 1 つであることを確かめる)。
  * - 本数は 5 (platform の上限は、利用者ごとに同時 20 本。deploy の入れ替えの間に古いコンテナと並んでも 10 本)。
  * - 接続ごとの初めに、照合順序を utf8mb4_0900_bin に、時刻帯を +00:00 にそろえる (SESSION_SQL)。
  *   mysql2 は接続の始めの受け渡し (handshake) でこの照合順序を選べない (番号 309 が 1 バイトに入らない)。
@@ -57,20 +60,20 @@ export function buildPoolOptions(env: Record<string, string | undefined> = proce
   };
 }
 
-let pool: Pool | null = null;
-// next dev は module を作り直すので、pool をプロセスに 1 つだけ持つ (本番とテストでは module の中に持つ)
-const devHolder = globalThis as typeof globalThis & { __miraiDbPool?: Pool };
+/** pool を置く globalThis の名前。NODE_ENV によらず、プロセスに 1 つ (上の説明) */
+export const POOL_GLOBAL_KEY = '__miraiSpeechSpotDbPool';
+
+const holder = globalThis as typeof globalThis & { [POOL_GLOBAL_KEY]?: Pool };
 
 export function getPool(): Pool {
-  if (process.env.NODE_ENV === 'development' && devHolder.__miraiDbPool) return devHolder.__miraiDbPool;
-  if (!pool) {
-    pool = mysql.createPool(buildPoolOptions());
-    pool.pool.on('connection', (connection) => {
-      connection.query(SESSION_SQL, (err: unknown) => {
-        if (err) connection.destroy();
-      });
+  const existing = holder[POOL_GLOBAL_KEY];
+  if (existing) return existing;
+  const pool = mysql.createPool(buildPoolOptions());
+  pool.pool.on('connection', (connection) => {
+    connection.query(SESSION_SQL, (err: unknown) => {
+      if (err) connection.destroy();
     });
-    if (process.env.NODE_ENV === 'development') devHolder.__miraiDbPool = pool;
-  }
+  });
+  holder[POOL_GLOBAL_KEY] = pool;
   return pool;
 }

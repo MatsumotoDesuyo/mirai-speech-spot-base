@@ -143,7 +143,7 @@ platform（my-server）は、DBの接続の次の5つを、コンテナの起動
 
 - **アプリは、この5つを読む**（#73のPR-Cから。`src/infrastructure/db/pool.ts`）。読むのは、DBを最初に使うとき（起動の時ではない）
 - 5つのどれかが無いか、`DB_PORT` が口の番号でないと、DBを使う頼み（地図の一覧、投稿・編集・削除、APIキー、外部API）が500になり、サーバーの記録に変数の名前だけが出る（`DbConfigError`。値は出さない）。healthはDBに触れないので200のまま
-- 接続の形: poolは5本（platformの上限は、利用者ごとに同時20本。deployの入れ替えの間に古いコンテナと並んでも10本）。接続ごとの初めに、照合順序を `utf8mb4_0900_bin`、時刻帯を `+00:00` にそろえる（`mysql2` は接続の始めにこの照合順序を選べない）。TLSは使わない（platformの形）
+- 接続の形: poolはプロセスに1つで5本（Route HandlerとServer Actionで分け合う。platformの上限は、利用者ごとに同時20本。deployの入れ替えの間に古いコンテナと並んでも10本）。接続ごとの初めに、照合順序を `utf8mb4_0900_bin`、時刻帯を `+00:00` にそろえる（`mysql2` は接続の始めにこの照合順序を選べない）。TLSは使わない（platformの形）
 - mysqldが作り直された後の最初の接続は、サーバーのRSAの公開鍵を受け取って合言葉を送る。`mysql2` 3.24.xはこれを既定で行う。3.26以降に上げるときは、`allowPublicKeyRetrieval: true` を足す（足さないと、作り直しの後の最初の接続で止まる。`src/__tests__/infrastructure/dbPool.test.ts` が、上げたときに足したかを確かめる）
 - 上の「イメージの確かめ」と下の「手元で試す」のhealthには要らない。DBを使う道を手元で試すときは、手元の `mysql:8.4`（[docs/setup.md](../../../../docs/setup.md)）に向けて渡す
 - どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
