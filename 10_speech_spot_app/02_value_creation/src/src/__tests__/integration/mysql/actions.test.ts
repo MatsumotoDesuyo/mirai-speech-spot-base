@@ -1,0 +1,118 @@
+/**
+ * 結合テスト: Server Action と route を、本物の MySQL につないで呼ぶ (#73 の受け入れ条件 3)。TEST_DB_* があるときだけ走る (testDb.ts)。
+ *
+ * 一覧 (/api/spots)・投稿・編集・削除・履歴・API キー (作成・一覧・切り替え)・外部 API (/api/v1/spots) を、
+ * リポジトリの取り出し口の本物 (MySQL) で通す。R2 には繋がない (画像の URL は字として渡す)。
+ */
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { NextRequest } from 'next/server';
+import type { RowDataPacket } from 'mysql2/promise';
+import { hasTestDb, resetSchema } from './testDb';
+import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
+
+vi.stubEnv('PASSCODE', 'test-passcode');
+vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
+vi.stubEnv('API_ADMIN_PASSCODE', 'test-api-admin-passcode');
+vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+
+const { createSpot, updateSpot, deleteSpot } = await import('@/app/actions/spot');
+const { createApiKey, listApiKeys, toggleApiKey } = await import('@/app/actions/api-keys');
+const mapRoute = await import('@/app/api/spots/route');
+const apiRoute = await import('@/app/api/v1/spots/route');
+const { getPool } = await import('@/infrastructure/db/pool');
+
+async function rows<T extends RowDataPacket>(sql: string): Promise<T[]> {
+  const [r] = await getPool().query<T[]>(sql);
+  return r;
+}
+
+describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
+  beforeEach(async () => {
+    await resetSchema();
+  });
+
+  afterAll(async () => {
+    if (hasTestDb) await getPool().end();
+  });
+
+  it('投稿 → 地図の一覧 → 編集 → 削除。履歴は INSERT・UPDATE・DELETE の 3 行', async () => {
+    const created = await createSpot(buildSpotFormData({
+      ...VALID_SPOT_DATA,
+      imageUrls: ['https://r2.example.com/spots/1764400000000-a.jpg'],
+    }));
+    expect(created.success).toBe(true);
+    const id = created.data!.id;
+
+    const listed = await (await mapRoute.GET()).json();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ id, title: 'テスト演説スポット', best_time: [8, 10, 14], audience_attributes: ['主婦', '学生', 'ファミリー'] });
+
+    const updated = await updateSpot(buildSpotFormData({
+      ...VALID_SPOT_DATA,
+      spotId: id,
+      title: '更新後',
+      existingImages: ['https://r2.example.com/spots/1764400000000-a.jpg'],
+      imageUrls: ['https://r2.example.com/spots/1764400000001-b.jpg'],
+    }));
+    expect(updated).toEqual({ success: true, data: { id } });
+    const afterUpdate = await (await mapRoute.GET()).json();
+    expect(afterUpdate[0].title).toBe('更新後');
+    expect(afterUpdate[0].images).toHaveLength(2);
+
+    expect(await deleteSpot(id, 'wrong')).toMatchObject({ success: false });
+    expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
+    expect(await (await mapRoute.GET()).json()).toEqual([]);
+
+    const history = await rows<RowDataPacket>('SELECT operation FROM spot_history ORDER BY created_at, operation');
+    expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
+  });
+
+  it('画像の公開の URL の下に無い画像は、DB に届かずに拒まれる (R-SV-09)', async () => {
+    const result = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://images.example.org/x.jpg'] }));
+
+    expect(result).toEqual({ success: false, error: '画像の URL が正しくありません' });
+    expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
+    expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(0);
+  });
+
+  it('API キーを作り、一覧で見て、外部 API で使い、切り替える', async () => {
+    await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    const created = await createApiKey('外のアプリ', 'test-api-admin-passcode');
+    expect(created.success).toBe(true);
+    const rawKey = created.data!.api_key;
+
+    const ok = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', {
+      headers: { 'X-API-Key': rawKey, 'X-Forwarded-For': '203.0.113.7, 10.0.0.1' },
+    }));
+    expect(ok.status).toBe(200);
+    const body = await ok.json();
+    expect(body.type).toBe('FeatureCollection');
+    expect(body.features).toHaveLength(1);
+    expect(body.features[0].properties.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?\+00:00$/);
+
+    const logs = await rows<RowDataPacket>('SELECT response_status, ip_address FROM api_access_logs');
+    expect(logs).toEqual([expect.objectContaining({ response_status: 200, ip_address: '203.0.113.7' })]);
+
+    const listed = await listApiKeys('test-api-admin-passcode');
+    expect(listed.data).toHaveLength(1);
+    expect(listed.data![0]).toMatchObject({ app_name: '外のアプリ', is_active: true, today_access_count: 1 });
+
+    expect(await toggleApiKey(listed.data![0].id, false, 'test-api-admin-passcode')).toEqual({ success: true });
+    const disabled = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': rawKey } }));
+    expect(disabled.status).toBe(403);
+
+    const unknown = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': 'mssb_unknown' } }));
+    expect(unknown.status).toBe(401);
+  });
+
+  it('1 日の上限 (10 回) を超えると 429 で、超えた分も 429 として記録する', async () => {
+    const created = await createApiKey('上限', 'test-api-admin-passcode');
+    const headers = { 'X-API-Key': created.data!.api_key };
+    for (let i = 0; i < 10; i++) {
+      expect((await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers }))).status).toBe(200);
+    }
+    expect((await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers }))).status).toBe(429);
+    const counts = await rows<RowDataPacket>('SELECT response_status AS s, COUNT(*) AS n FROM api_access_logs GROUP BY response_status ORDER BY s');
+    expect(counts.map((r) => [r.s, Number(r.n)])).toEqual([[200, 10], [429, 1]]);
+  });
+});

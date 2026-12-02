@@ -1,0 +1,248 @@
+/**
+ * 結合テスト: MySQL のリポジトリ (#73)。TEST_DB_* があるときだけ走る (testDb.ts)。
+ *
+ * 留めるもの: migration が platform と同じ権限の利用者で当たる、接続の照合順序と時刻帯、
+ * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
+ */
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import type { RowDataPacket } from 'mysql2/promise';
+import { hasTestDb, resetSchema } from './testDb';
+import { getPool } from '@/infrastructure/db/pool';
+import { getSpotRepository, getApiKeyRepository, getApiAccessLogRepository } from '@/infrastructure/repositories';
+import { Spot } from '@/domain/models/spot/Spot';
+import { toDbDateTime, startOfTodayUtc } from '@/infrastructure/db/timestamps';
+
+const API_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?\+00:00$/;
+
+function newSpot(overrides: Partial<Parameters<typeof Spot.create>[0]> = {}): Spot {
+  return Spot.create({
+    title: '駅前 "広場"\n2 行目 \\ 😀',
+    description: null,
+    rating: 7,
+    lat: 35.68123456789012,
+    lng: 139.76712345678901,
+    carAccessibility: 'brief_stop',
+    bestTime: [14, 8, 10],
+    audienceAttributes: ['ファミリー', '主婦'],
+    imageUrls: ['https://r2.example.com/spots/1764400000000-a.jpg', 'https://r2.example.com/spots/1712345678901-写真 テスト.jpg'],
+    ...overrides,
+  });
+}
+
+async function rows<T extends RowDataPacket>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const [r] = await getPool().query<T[]>(sql, params);
+  return r;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
+  beforeEach(async () => {
+    await resetSchema();
+  });
+
+  afterAll(async () => {
+    if (hasTestDb) await getPool().end();
+  });
+
+  describe('migration と接続', () => {
+    it('0001 が当たり、表は 5 つとも utf8mb4_0900_bin', async () => {
+      const tables = await rows<RowDataPacket>(
+        "SELECT TABLE_NAME AS t, TABLE_COLLATION AS c FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME",
+      );
+      expect(tables.map((r) => r.t)).toEqual(['api_access_logs', 'api_keys', 'schema_migrations', 'spot_history', 'spots']);
+      expect(new Set(tables.map((r) => r.c))).toEqual(new Set(['utf8mb4_0900_bin']));
+      expect((await rows<RowDataPacket>('SELECT version FROM schema_migrations')).map((r) => r.version)).toEqual(['0001']);
+    });
+
+    it('接続の照合順序は utf8mb4_0900_bin (値どうしの比べも字のまま)、時刻帯は +00:00、sql_mode はサーバーの既定', async () => {
+      const [r] = await rows<RowDataPacket>(
+        "SELECT @@collation_connection AS coll, @@session.time_zone AS tz, @@session.sql_mode AS mode, 'は' = 'ば' AS ha_ba, 'a' = 'A' AS a_a",
+      );
+      expect(r.coll).toBe('utf8mb4_0900_bin');
+      expect(r.tz).toBe('+00:00');
+      expect(String(r.mode)).not.toContain('IGNORE_SPACE');
+      expect(String(r.mode)).toContain('STRICT_TRANS_TABLES');
+      expect(Number(r.ha_ba)).toBe(0);
+      expect(Number(r.a_a)).toBe(0);
+    });
+
+    it('trigger と関数は作れない (platform の利用者の権限)', async () => {
+      await expect(getPool().query('CREATE TRIGGER t_probe BEFORE UPDATE ON spots FOR EACH ROW SET NEW.title = NEW.title')).rejects.toThrow();
+      await expect(getPool().query('CREATE FUNCTION f_probe() RETURNS INT DETERMINISTIC RETURN 1')).rejects.toThrow();
+    });
+  });
+
+  describe('spots と履歴', () => {
+    it('作る: 行と、入れた行の写し (INSERT) を残す。読むと値が戻り、時刻は API の形', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+
+      const [item] = await repo.findAllForMap();
+      expect(item.id).toBe(id);
+      expect(item.title).toBe('駅前 "広場"\n2 行目 \\ 😀');
+      expect(item.best_time).toEqual([8, 10, 14]);
+      expect(item.audience_attributes).toEqual(['主婦', 'ファミリー']);
+      expect(item.images).toEqual(['https://r2.example.com/spots/1764400000000-a.jpg', 'https://r2.example.com/spots/1712345678901-写真 テスト.jpg']);
+      expect(item.lat).toBe(35.68123456789012);
+      expect(item.lng).toBe(139.76712345678901);
+      expect(item.created_at).toMatch(API_TIME);
+
+      const history = await rows<RowDataPacket>('SELECT spot_id, snapshot, operation FROM spot_history');
+      expect(history).toHaveLength(1);
+      expect(history[0].operation).toBe('INSERT');
+      expect(history[0].spot_id).toBe(id);
+      expect(history[0].snapshot).toEqual(item);
+    });
+
+    it('変える: 変える前の行の写し (UPDATE) を残し、updated_at を進める (値が変わらない更新でも)', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+      const [before] = await repo.findAllForMap();
+      await sleep(5);
+
+      const same = Spot.forUpdate(id, {
+        title: before.title, description: null, rating: 7, lat: before.lat, lng: before.lng, carAccessibility: 'brief_stop',
+        bestTime: before.best_time ?? [], audienceAttributes: before.audience_attributes ?? [], images: before.images,
+      });
+      await repo.update(same);
+
+      const [after] = await repo.findAllForMap();
+      expect(after.updated_at > before.updated_at).toBe(true);
+      expect(after.created_at).toBe(before.created_at);
+      const history = await rows<RowDataPacket>("SELECT snapshot FROM spot_history WHERE operation = 'UPDATE'");
+      expect(history).toHaveLength(1);
+      expect(history[0].snapshot).toEqual(before);
+    });
+
+    it('変える: 無い id と形の違う id は「データベースの更新に失敗しました」、履歴は残さない', async () => {
+      const repo = getSpotRepository();
+      const input = { title: 't', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [] };
+      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input))).rejects.toThrow('データベースの更新に失敗しました');
+      await expect(repo.update(Spot.forUpdate('not-a-uuid', input))).rejects.toThrow('データベースの更新に失敗しました');
+      expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(0);
+    });
+
+    it('変える: 途中で落ちたら ROLLBACK し、行も履歴も前のまま', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+      const [before] = await repo.findAllForMap();
+
+      const tooLong = Spot.forUpdate(id, {
+        title: 'あ'.repeat(70000), // TEXT (65,535 バイト) に入らない
+        description: null, rating: 7, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
+      });
+      await expect(repo.update(tooLong)).rejects.toThrow('データベースの更新に失敗しました');
+
+      const [after] = await repo.findAllForMap();
+      expect(after).toEqual(before);
+      expect(await rows<RowDataPacket>("SELECT id FROM spot_history WHERE operation = 'UPDATE'")).toHaveLength(0);
+    });
+
+    it('消す: 消す前の行の写し (DELETE) を残して消す。無い id は何もせず成功、形の違う id は「削除に失敗しました」', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+      const [before] = await repo.findAllForMap();
+
+      await repo.delete(id.toUpperCase());
+      expect(await repo.findAllForMap()).toEqual([]);
+      const history = await rows<RowDataPacket>("SELECT spot_id, snapshot FROM spot_history WHERE operation = 'DELETE'");
+      expect(history).toHaveLength(1);
+      expect(history[0].spot_id).toBe(id);
+      expect(history[0].snapshot).toEqual(before);
+
+      await expect(repo.delete('00000000-0000-4000-8000-000000000000')).resolves.toBeUndefined();
+      await expect(repo.delete('not-a-uuid')).rejects.toThrow('削除に失敗しました');
+      expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(2); // INSERT と DELETE だけ
+    });
+
+    it('一覧: 地図は created_at の新しい順、外の API は古い順。NULL の配列はそのまま (地図) と空 (ドメイン)', async () => {
+      const repo = getSpotRepository();
+      const first = await repo.insert(newSpot({ title: '一', bestTime: [], audienceAttributes: [], imageUrls: [] }));
+      await sleep(5);
+      const second = await repo.insert(newSpot({ title: '二' }));
+
+      const map = await repo.findAllForMap();
+      expect(map.map((s) => s.id)).toEqual([second.id, first.id]);
+      expect(map[1].best_time).toBeNull();
+      expect(map[1].audience_attributes).toBeNull();
+      expect(map[1].images).toEqual([]);
+
+      const domain = await repo.findAll();
+      expect(domain.map((s) => s.id)).toEqual([first.id, second.id]);
+      expect(domain[0].bestTime.toNullable()).toBeNull();
+      expect(domain[1].createdAt).toMatch(API_TIME);
+    });
+
+    it('表の CHECK と JSON の形 (DB の側の守り)', async () => {
+      await expect(getPool().query(
+        "INSERT INTO spots (id, title, rating, lat, lng, car_accessibility) VALUES ('00000000-0000-4000-8000-000000000001', 't', 11, 0, 0, 'allowed')",
+      )).rejects.toThrow();
+      await expect(getPool().query(
+        "INSERT INTO spots (id, title, rating, lat, lng, car_accessibility) VALUES ('00000000-0000-4000-8000-000000000001', 't', 5, 0, 0, 'Allowed')",
+      )).rejects.toThrow();
+      await expect(getPool().query(
+        "INSERT INTO spots (id, title, rating, lat, lng, car_accessibility, images) VALUES ('00000000-0000-4000-8000-000000000001', 't', 5, 0, 0, 'allowed', '{}')",
+      )).rejects.toThrow();
+    });
+  });
+
+  describe('API キーと利用の記録', () => {
+    it('作る・hash で引く・切り替える (updated_at を進める)', async () => {
+      const keys = getApiKeyRepository();
+      await keys.insert({ appName: 'アプリ', keyHash: 'a'.repeat(64), keyPrefix: 'mssb_aaaaaaaa' });
+
+      const found = await keys.findByHash('a'.repeat(64));
+      expect(found).toMatchObject({ appName: 'アプリ', isActive: true });
+      expect(await keys.findByHash('b'.repeat(64))).toBeNull();
+      expect(await keys.findByHash('A'.repeat(64))).toBeNull(); // 字のまま比べる
+
+      const [before] = await keys.findAllWithTodayUsage();
+      await sleep(5);
+      await keys.updateActiveStatus(found!.id, false);
+      const [after] = await keys.findAllWithTodayUsage();
+      expect(after.isActive).toBe(false);
+      expect(after.updatedAt > before.updatedAt).toBe(true);
+      expect(after.createdAt).toMatch(API_TIME);
+
+      await expect(keys.updateActiveStatus('not-a-uuid', true)).rejects.toThrow('APIキーの更新に失敗しました');
+      await expect(keys.insert({ appName: 'x', keyHash: 'a'.repeat(64), keyPrefix: 'p' })).rejects.toThrow('APIキーの作成に失敗しました');
+    });
+
+    it('今日 (UTC の 0 時から) の成功だけを数える。境の前は数えない', async () => {
+      const keys = getApiKeyRepository();
+      const logs = getApiAccessLogRepository();
+      await keys.insert({ appName: 'app', keyHash: 'c'.repeat(64), keyPrefix: 'mssb_cccccccc' });
+      const key = (await keys.findByHash('c'.repeat(64)))!;
+
+      await logs.insert({ apiKeyId: key.id, responseStatus: 200, ipAddress: '203.0.113.7' });
+      await logs.insert({ apiKeyId: key.id, responseStatus: 429, ipAddress: null });
+      const today = startOfTodayUtc();
+      const justBefore = new Date(today.getTime() - 1);
+      await getPool().execute(
+        "INSERT INTO api_access_logs (id, api_key_id, accessed_at, response_status) VALUES (UUID(), ?, ?, 200), (UUID(), ?, ?, 200)",
+        [key.id, `${toDbDateTime(justBefore).slice(0, 19)}.999999`, key.id, toDbDateTime(today)],
+      );
+
+      expect(await logs.countTodaySuccessful(key.id)).toBe(2); // 今の 200 と、0 時ちょうどの 200
+      const [withUsage] = await keys.findAllWithTodayUsage();
+      expect(withUsage.todayAccessCount).toBe(2);
+      const ips = await rows<RowDataPacket>('SELECT ip_address FROM api_access_logs WHERE response_status = 429');
+      expect(ips[0].ip_address).toBeNull();
+    });
+
+    it('無い鍵への記録は FK で入らないが、API の応答は変えない (記録の失敗は投げない)', async () => {
+      const logs = getApiAccessLogRepository();
+      const original = console.error;
+      const errors: string[] = [];
+      console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
+      try {
+        await expect(logs.insert({ apiKeyId: '00000000-0000-4000-8000-000000000000', responseStatus: 200, ipAddress: null })).resolves.toBeUndefined();
+      } finally {
+        console.error = original;
+      }
+      expect(errors.join('\n')).toContain('ER_NO_REFERENCED_ROW_2');
+      expect(await rows<RowDataPacket>('SELECT id FROM api_access_logs')).toHaveLength(0);
+    });
+  });
+});
