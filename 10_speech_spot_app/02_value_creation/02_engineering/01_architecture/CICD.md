@@ -126,6 +126,25 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 
 [Deployment.md](./Deployment.md) の環境変数一覧のうち、スコープが Server の7つ（`R2_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`R2_BUCKET_NAME`・`PASSCODE`・`ADMIN_PASSWORD`・`API_ADMIN_PASSCODE`）を、起動の時に環境変数で渡す。buildには要らないので、buildの引数にしない（イメージに入れない）。
 
+#### DBの接続の5つ（platformのMySQL。#72）
+
+platform（my-server）は、DBの接続の次の5つを、コンテナの起動の時に環境変数で渡す（渡し始めるのは、platformの側の変更 my-server#1188 から）。名前はこのアプリが決め、platformに知らせた（#72）。
+
+| 変数名 | 中身 | 秘密 |
+|:---|:---|:---|
+| `DB_HOST` | DBのホスト名（コードに書かず、環境から読む） | いいえ |
+| `DB_PORT` | DBのポート（`3306`） | いいえ |
+| `DB_USER` | DBの利用者の名前 | いいえ（ただし、公開の場には書かない） |
+| `DB_PASSWORD` | DBの利用者の合言葉 | **はい** |
+| `DB_NAME` | databaseの名前（`speech_spots`） | いいえ |
+
+- **今のアプリは、この5つを読まない。** 今のDBはSupabaseのまま（上の「buildの引数（公開の値）」の `NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）。5つが渡されても使わず、無くても動きは変わらない。だから、今の本番（Vercel）にも、上の「イメージの確かめ」と下の「手元で試す」にも要らない
+- アプリが5つを読み始めるのは、DBをplatformのMySQLに切り替える変更（#73のうち、MySQLに入れ替える分。mainに入るのは、本番を切り替える時）から。その変更で、この節も直す（読み方と、5つのどれかが無いときの動き）
+- どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
+- URLの1本（`DATABASE_URL` など）は使わない。要るときは、アプリの側で5つから組む
+- 値は、このrepo（public）に書かない。値の在処はplatform
+- 名前を変えるときは、platformに `to-platform` のIssueで知らせる（#72）
+
 ### healthのエンドポイント
 
 platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoの直下の `DEPLOYMENT.md` がその写し。写しはこのrepoのPR #53（platformの写しの同期）で入った）。
