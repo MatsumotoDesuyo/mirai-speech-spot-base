@@ -33,11 +33,12 @@ docker run -d --name mirai-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD='
 docker exec -i mirai-mysql mysql -uroot -p'<root の合言葉>' <<'SQL'
 CREATE DATABASE speech_spots CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 CREATE USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '<アプリの合言葉>' WITH MAX_USER_CONNECTIONS 20;
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON speech_spots.* TO 'app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON `speech\_spots`.* TO 'app'@'%';
 SQL
 cd 10_speech_spot_app/02_value_creation/src
 docker exec -i mirai-mysql mysql --default-character-set=utf8mb4 -uapp -p'<アプリの合言葉>' speech_spots < db/migrations/0001_init.sql
 ```
+権限の文の database の名前は `` `speech\_spots` `` と書きます (権限の文では `_` が任意の 1 字に当たるので `\_` にする。platform と同じ形)。
 `.env.local` に、DB の接続の 5 つを足します: `DB_HOST=127.0.0.1`、`DB_PORT=3306`、`DB_USER=app`、`DB_PASSWORD=<アプリの合言葉>`、`DB_NAME=speech_spots`。
 表の形と migration の当て方は [DatabaseSchema.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/DatabaseSchema.md)。MySQL の結合テストの走らせ方は [TestStrategy.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/TestStrategy.md) の「MySQL の結合テスト」。
 
