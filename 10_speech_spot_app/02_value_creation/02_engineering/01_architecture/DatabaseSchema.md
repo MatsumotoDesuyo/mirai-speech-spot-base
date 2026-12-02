@@ -1,58 +1,128 @@
-# Database Schema (Supabase)
+# Database Schema (platform の MySQL)
+
+DB は platform (my-server) の MySQL 8.4 の database `speech_spots` (既定の文字コード `utf8mb4`、照合順序 `utf8mb4_0900_bin`)。#73 で Supabase (Postgres) から入れ替えた。
+
+- **定義**: `src/db/migrations/` の素の SQL (今は `0001_init.sql`)。前の定義 (`src/supabase/schema.sql`・`migrations/**`) は、切り替えのデータの変換の元と戻すときのために、切り替えの後の片付け (#73 の計画の D) まで残す。
+- **届くのはサーバーだけ**。ブラウザは DB を直に読まず、サーバーの API (`GET /api/spots` など) から受ける。接続は `src/infrastructure/db/pool.ts` (環境変数 `DB_HOST`・`DB_PORT`・`DB_USER`・`DB_PASSWORD`・`DB_NAME`。[CICD.md](./CICD.md) の「DBの接続の5つ」)。
+- **権限**: platform の利用者は `speech_spots` だけに `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES` (9 種)。trigger と stored function は作れない (binlog が有効で、全体の権限が無いため)。
+- **許容範囲の外**: `src/db/**` と、履歴を残す働きを持つ `src/src/infrastructure/repositories/MySqlSpotRepository.ts` は、`.claude/irreversible-paths` の DB の区画 (全行 MO)。
 
 ## Table: `spots`（コアデータ）
 演説スポット情報を管理する。
 
-| Column | Type | Note |
-|:---|:---|:---|
-| `id` | `uuid` | PK, Default: `gen_random_uuid()` |
-| `title` | `text` | 必須。場所の名称。 |
-| `description` | `text` | 任意。補足情報。 |
-| `rating` | `int2` | 必須。演説効果のスコア (1-10)。 |
-| `best_time` | `int[]` | 任意。時間に対応するID（8-19）。保存時に昇順ソート。 |
-| `lat` | `float8` | 必須。緯度。 |
-| `lng` | `float8` | 必須。経度。 |
-| `audience_attributes` | `text[]` | 任意。聴衆の属性タグ。保存時に定義順でソート。 |
-| `car_accessibility` | `text` | 必須。`allowed` / `brief_stop` / `not_allowed`。 |
-| `images` | `text[]` | 任意。画像URLの配列。配列の順序＝表示順序。空配列も許容。 |
-| `created_at` | `timestamptz` | Default: `now()` |
-| `updated_at` | `timestamptz` | Default: `now()`、更新時自動更新 |
+| Column | Type (MySQL) | 前 (Postgres) | Note |
+|:---|:---|:---|:---|
+| `id` | `CHAR(36)` PK | `uuid` PK, Default `gen_random_uuid()` | アプリが入れる (`crypto.randomUUID()` の v4。前と同じ種類)。MySQL の `UUID()` は v1 なので既定にしない。前の id は字のまま移す |
+| `title` | `TEXT` NOT NULL | `text` NOT NULL | 必須。場所の名称。MySQL の TEXT は 65,535 バイトまで |
+| `description` | `TEXT` NULL | `text` | 任意。補足情報 |
+| `rating` | `SMALLINT` NOT NULL, CHECK 1〜10 | `int2` NOT NULL, CHECK 1〜10 | 必須。演説効果のスコア |
+| `best_time` | `JSON` NULL, CHECK (NULL か配列) | `int[]` | 任意。時間に対応する ID (8-19)。保存時に昇順ソート。空は NULL |
+| `lat` | `DOUBLE` NOT NULL | `float8` NOT NULL | 必須。緯度 |
+| `lng` | `DOUBLE` NOT NULL | `float8` NOT NULL | 必須。経度 |
+| `audience_attributes` | `JSON` NULL, CHECK (NULL か配列) | `text[]` | 任意。聴衆の属性タグ。保存時に定義順でソート。空は NULL |
+| `car_accessibility` | `VARCHAR(16)` NOT NULL, CHECK 3 値 | `text` NOT NULL, CHECK 3 値 | 必須。`allowed` / `brief_stop` / `not_allowed`。照合順序が bin なので、大文字と小文字を分ける (前と同じ) |
+| `images` | `JSON` NOT NULL, Default `(JSON_ARRAY())`, CHECK (配列) | `text[]` NOT NULL, Default `'{}'` | 画像 URL の配列。配列の順序＝表示順序。空配列も許容 |
+| `created_at` | `DATETIME(6)` NOT NULL, Default `CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` | UTC で持つ (接続ごとに `time_zone` を `+00:00` にそろえる)。NOT NULL に締めた (NULL の並びが Postgres と逆になるのを避ける) |
+| `updated_at` | `DATETIME(6)` NOT NULL, Default と `ON UPDATE CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` + trigger | 下の「trigger と関数の移し先」 |
+
+索引: `idx_spots_rating (rating)`、`idx_spots_location (lat, lng)` (前と同じ)。
 
 ## Table: `spot_history`（監査ログ）
-`spots` テーブルへの全変更（INSERT/UPDATE/DELETE）を自動記録。
+`spots` への全変更（INSERT/UPDATE/DELETE）を記録する。書くのはアプリの transaction (下の「trigger と関数の移し先」)。
 
-| Column | Type | Note |
-|:---|:---|:---|
-| `id` | `uuid` | PK |
-| `spot_id` | `uuid` | 対象のSpot ID |
-| `snapshot` | `jsonb` | その時点での `spots` 行データの完全コピー |
-| `operation` | `text` | `'INSERT'` / `'UPDATE'` / `'DELETE'` |
-| `created_at` | `timestamptz` | 履歴記録日時 |
+| Column | Type (MySQL) | 前 (Postgres) | Note |
+|:---|:---|:---|:---|
+| `id` | `CHAR(36)` PK | `uuid` PK | アプリの v4 |
+| `spot_id` | `CHAR(36)` NOT NULL | `uuid` NOT NULL | 対象の Spot ID。FK は付けない (消えた spot の履歴も残す。前と同じ) |
+| `snapshot` | `JSON` NOT NULL | `jsonb` NOT NULL | その時点の `spots` 行の写し (INSERT は入れた行、UPDATE・DELETE は変える前の行)。形は API の行と同じ (時刻は下の「時刻の形」) |
+| `operation` | `VARCHAR(6)` NOT NULL, CHECK 3 値 | `text` NOT NULL, CHECK 3 値 | `'INSERT'` / `'UPDATE'` / `'DELETE'` |
+| `created_at` | `DATETIME(6)` NOT NULL, Default `CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` | 履歴記録日時 |
+
+索引: `idx_spot_history_spot_id (spot_id)`。
 
 ## Table: `api_keys`（APIキー管理）
 外部APIアクセス用のAPIキーを管理する。
 
-| Column | Type | Note |
-|:---|:---|:---|
-| `id` | `uuid` | PK, Default: `gen_random_uuid()` |
-| `app_name` | `text` | 必須。利用アプリ名。 |
-| `api_key_hash` | `text` | 必須。UNIQUE。APIキーのSHA-256ハッシュ。 |
-| `api_key_prefix` | `text` | 必須。キーの先頭13文字（`mssb_` + 8文字）。一覧表示用。 |
-| `is_active` | `boolean` | 必須。Default: `true`。有効/無効フラグ。 |
-| `created_at` | `timestamptz` | Default: `now()` |
-| `updated_at` | `timestamptz` | Default: `now()`、更新時自動更新 |
+| Column | Type (MySQL) | 前 (Postgres) | Note |
+|:---|:---|:---|:---|
+| `id` | `CHAR(36)` PK | `uuid` PK, Default `gen_random_uuid()` | アプリの v4 |
+| `app_name` | `TEXT` NOT NULL | `text` NOT NULL | 必須。利用アプリ名 |
+| `api_key_hash` | `CHAR(64)` NOT NULL, UNIQUE | `text` NOT NULL, UNIQUE | APIキーの SHA-256 の 16 進。TEXT に長さ無しで UNIQUE を付けられないので CHAR(64) |
+| `api_key_prefix` | `VARCHAR(32)` NOT NULL | `text` NOT NULL | キーの先頭 13 文字（`mssb_` + 8 文字）。一覧表示用 |
+| `is_active` | `BOOLEAN` NOT NULL, Default `TRUE` | `boolean` NOT NULL, Default `true` | 中身は `TINYINT(1)`。リポジトリが真偽に直す |
+| `created_at` | `DATETIME(6)` NOT NULL, Default `CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` | |
+| `updated_at` | `DATETIME(6)` NOT NULL, Default と `ON UPDATE CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` + trigger | 下の「trigger と関数の移し先」 |
+
+索引: `idx_api_keys_active (is_active)`。前の `idx_api_keys_hash` は作らない (UNIQUE の索引と同じ列。働きは UNIQUE の索引が持つ)。
 
 ## Table: `api_access_logs`（API利用ログ・レート制限）
 APIアクセスをイベントログとして記録する。レート制限の集計元となる。
 
-| Column | Type | Note |
-|:---|:---|:---|
-| `id` | `uuid` | PK, Default: `gen_random_uuid()` |
-| `api_key_id` | `uuid` | 必須。FK → `api_keys.id`。 |
-| `accessed_at` | `timestamptz` | Default: `now()`。アクセス日時。 |
-| `response_status` | `int2` | 必須。HTTPレスポンスステータス。 |
-| `ip_address` | `text` | 任意。リクエスト元IPアドレス。 |
+| Column | Type (MySQL) | 前 (Postgres) | Note |
+|:---|:---|:---|:---|
+| `id` | `CHAR(36)` PK | `uuid` PK, Default `gen_random_uuid()` | アプリの v4 |
+| `api_key_id` | `CHAR(36)` NOT NULL, FK → `api_keys.id` | `uuid` NOT NULL, FK | |
+| `accessed_at` | `DATETIME(6)` NOT NULL, Default `CURRENT_TIMESTAMP(6)` | `timestamptz` Default `now()` | アクセス日時。1 日の数えは UTC の 0 時から (R-RL-02) |
+| `response_status` | `SMALLINT` NOT NULL | `int2` NOT NULL | HTTP レスポンスステータス |
+| `ip_address` | `TEXT` NULL | `text` | リクエスト元 IP アドレス (読み方は R-RL-03)。無いときは NULL |
 
-## Triggers
-- `trigger_spots_updated_at`: UPDATE時に`updated_at`を自動更新。
-- `trigger_spots_history`: INSERT/UPDATE/DELETE時に`spot_history`へスナップショットを自動保存。
+索引: `idx_api_access_logs_key_id`、`idx_api_access_logs_accessed_at`、`idx_api_access_logs_rate_limit (api_key_id, accessed_at, response_status)` (前と同じ)。
+
+## Table: `schema_migrations`（当てた migration の記録）
+`version` (`VARCHAR(32)` PK) と `applied_at` (`DATETIME(6)`)。各 migration のファイルが、最後に自分の版を書く。切り替えのデータの変換も、終わりに `import-supabase` を書く。
+
+## trigger と関数の移し先
+platform の利用者は trigger と stored function を作れないので、前の 3 つの trigger と 2 つの関数の働きを、列の定義とアプリへ移した。
+
+| 前 (Postgres) | 今 (MySQL) | 前との違い |
+|:---|:---|:---|
+| 関数 `update_updated_at_column()` + `trigger_spots_updated_at` (BEFORE UPDATE `spots`) | 列の `ON UPDATE CURRENT_TIMESTAMP(6)`、加えて、アプリの UPDATE 文で `updated_at = CURRENT_TIMESTAMP(6)` を明示 | `ON UPDATE` は値の変わらない UPDATE では動かない。前の trigger は毎回進めたので、明示で同じ動きにする |
+| `trigger_api_keys_updated_at` (BEFORE UPDATE `api_keys`) | 同上 (有効・無効の切り替えの UPDATE に明示) | 同上 |
+| 関数 `record_spot_history()` + `trigger_spot_history` (AFTER INSERT/UPDATE/DELETE `spots`) | `MySqlSpotRepository` の transaction。作るときは入れた行の写しを、変える・消すときは `SELECT … FOR UPDATE` で押さえた変える前の行の写しを、同じ transaction で `spot_history` に書く。どこかで落ちたら ROLLBACK | 前の trigger は、DB へのすべての書き込み (手の SQL を含む) で動いた。今はアプリの経路だけ。**手で `spots` を変えるときは、同じ transaction で `spot_history` にも書く** (下の「手で変えるとき」) |
+
+## 時刻の形
+- DB は UTC の `DATETIME(6)` で持つ。接続ごとに `time_zone` を `+00:00` にそろえる (`src/infrastructure/db/pool.ts`)。
+- API (`/api/spots`・`/api/v1/spots`) と画面に返す時刻と、履歴の写しの時刻は、前 (Postgres の JSON) と同じ形 `YYYY-MM-DDTHH:MM:SS[.小数]+00:00` (秒の小数は 6 桁まで、末尾の 0 は落とす。`src/infrastructure/db/timestamps.ts`)。
+
+## 照合順序
+- database の既定 `utf8mb4_0900_bin` を、表と列が受け継ぐ (列ごとには書かない)。等しいかどうかを字のまま比べる (前の Postgres と同じ結果)。
+- 接続の照合順序も、接続ごとの初めに `SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin` でそろえる (`mysql2` は接続の始めにこの照合順序を選べない)。SQL には値どうしの比べを書かない (比べはどれも列と値)。
+
+## migration の当て方
+- 人の手で当てる。merge やアプリの起動では当たらない。platform の利用者で、`mysql` の CLI から当てる (影の database は使わない)。
+  ```bash
+  mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < src/db/migrations/0001_init.sql
+  ```
+- DDL は transaction に入らない。途中で止まったら、`schema_migrations` と `SHOW TABLES` で、どこまで当たったかを読む。同じ版を 2 回当てると止まる (`CREATE TABLE` か、最後の `INSERT INTO schema_migrations`)。
+- 次の migration は `0002_<名前>.sql` の形で足し、最後に `INSERT INTO schema_migrations (version) VALUES ('0002');` を書く。`src/db/**` は全行 MO (`.claude/irreversible-paths`)。
+
+## 手で変えるとき
+`spots` を SQL で直に変える・消すときは、アプリと同じく、同じ transaction で変える前の行の写しを `spot_history` に書く。
+
+```sql
+START TRANSACTION;
+SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin; SET time_zone = '+00:00';
+SELECT id FROM spots WHERE id = '<id>' FOR UPDATE;
+INSERT INTO spot_history (id, spot_id, snapshot, operation)
+  SELECT UUID(), id, JSON_OBJECT('id', id, 'title', title, 'description', description, 'rating', rating,
+    'best_time', best_time, 'lat', lat, 'lng', lng, 'audience_attributes', audience_attributes,
+    'car_accessibility', car_accessibility, 'images', images,
+    'created_at', DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%f+00:00'),
+    'updated_at', DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.%f+00:00')), 'UPDATE'  -- 消すときは 'DELETE'
+  FROM spots WHERE id = '<id>';
+UPDATE spots SET …, updated_at = CURRENT_TIMESTAMP(6) WHERE id = '<id>';  -- 消すときは DELETE FROM spots WHERE id = '<id>'
+COMMIT;
+```
+(この写しの時刻は、秒の小数を 6 桁のまま書く。アプリの写しは末尾の 0 を落とす。どちらも同じ時刻として読める)
+
+## 切り替え (Supabase → MySQL) のデータの移し
+切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。
+1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
+2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。
+3. `0001_init.sql` を当てた空の `speech_spots` に、`mysql` の CLI で `import.sql` を流す。1 つの transaction で、最後に表ごとの行の数を書き出しの数と照らし、合わなければ止まって取り消される。
+- 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。
+- 履歴の写しの中の画像の URL を書き換えるか (`--history-images`) は、順 9 で MO が決める。
+
+## 戻すとき
+- 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
+- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。

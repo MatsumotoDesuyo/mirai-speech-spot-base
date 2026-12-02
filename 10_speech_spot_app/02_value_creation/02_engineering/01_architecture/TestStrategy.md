@@ -51,12 +51,18 @@ src/
 │   │       ├── Spot.test.ts
 │   │       ├── ImagePublicUrl.test.ts
 │   │       └── ApiKeyValue.test.ts
-│   ├── infrastructure/              # インフラのテスト（リポジトリの本物と取り出し口）
+│   ├── infrastructure/              # インフラのテスト（DBの pool・取り出し口・時刻の形）
+│   │   ├── dbPool.test.ts
 │   │   ├── repositoriesEntry.test.ts
-│   │   └── supabaseRepositories.test.ts
+│   │   └── timestamps.test.ts
+│   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
+│   │   └── mysql/
+│   │       ├── testDb.ts
+│   │       ├── repositories.test.ts
+│   │       └── actions.test.ts
 │   └── helpers/                     # テストヘルパー
 │       ├── inMemoryRepositories.ts
-│       ├── supabaseMock.ts
+│       ├── serverOnly.ts
 │       └── formDataHelper.ts
 ```
 
@@ -110,7 +116,7 @@ src/
 
 | 外部依存 | モック方法 | 備考 |
 |:---|:---|:---|
-| DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具（Supabase・MySQL）によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73） |
+| DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73）。DBを Supabase から platform の MySQL に替えたとき（#73 の PR-C）も、振る舞いテストは変えていない（health のテストだけ、触れないことを見る相手を `mysql2` に替えた） |
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 
@@ -159,14 +165,30 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 
 ### 3.3. インフラのテスト（Infrastructure Tests）
 
-リポジトリの取り出し口の後ろの本物（今は Supabase のリポジトリ）が、決めた問い合わせを投げ、DBの行とドメインのモデルを正しく写すことを留める。取り出し口そのもの（3つの口が正しいリポジトリを返す、clientは最初の1回だけ作る、importの時には作らない）も留める（#73）。
+DBの pool の設定、リポジトリの取り出し口、時刻の形を、DBに繋がずに留める（#73）。
 
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
-| `infrastructure/supabaseRepositories.test.ts` | `SupabaseSpotRepository`・`SupabaseApiKeyRepository`・`SupabaseApiAccessLogRepository` | `helpers/supabaseMock.ts`（Proxy + thenable パターンでクエリビルダーをモック） |
-| `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`） | `vi.mock('@supabase/supabase-js')` で `createClient` を偽物にする |
+| `infrastructure/dbPool.test.ts` | DBの pool の設定（`src/infrastructure/db/pool.ts` の `buildPoolOptions`）。本数 5、5つの環境変数、無いときは名前だけを出して止める、照合順序と時刻帯をそろえる問い合わせ、`mysql2` を 3.26 以降に上げたら `allowPublicKeyRetrieval` を明示しているか | 要らない（設定を作るだけ） |
+| `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
+| `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
 
-DBを platform の MySQL に替えるとき（#73 の PR-C）に、Supabase のリポジトリと一緒に `supabaseRepositories.test.ts` と `supabaseMock.ts` を消し、MySQL のリポジトリのテストに置き換える。`repositoriesEntry.test.ts` は、同じ3つを MySQL の pool で留め直す。
+### 3.4. MySQL の結合テスト（Integration Tests）
+
+MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MySQL につないで留める（#73）。
+
+- **走るとき**: 環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD`・`TEST_DB_NAME` が全部あるときだけ。無ければ skipped（**CIでは走らない**。CIで走らせるのは後の子。#48 §12）。
+- **宛先**: `127.0.0.1` か `localhost` だけ（テストが表を落として作り直すため。本番の `DB_*` とは名前を分けている）。テストのファイルは並べて走らせない（`vitest.config.ts` の `fileParallelism`）。
+- **用意**: [docs/setup.md](../../../../docs/setup.md) の Step 4 と同じ `mysql:8.4`（database `speech_spots` を `utf8mb4_0900_bin` で、利用者に platform と同じ9種の権限）。migration はテストが当て直す。
+- **留めるもの** (`integration/mysql/repositories.test.ts`):
+  - migration が platform と同じ権限の利用者で当たる。
+  - 接続の照合順序（`'は'='ば'` が 0）と時刻帯、trigger と関数が作れないこと。
+  - 履歴の写し（作るは入れた行、変える・消すは変える前の行）、値の変わらない更新でも `updated_at` が進む、途中で落ちたら ROLLBACK。
+  - 無い id・形の違う id の扱い、JSON の行き来（日本語・引用符・改行・`\`・絵文字）、浮動小数の値。
+  - UTC の0時の境の数え、FK、表の CHECK。
+- **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
+- **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
+- `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
 
 ## 4. テスト実行
 
@@ -181,6 +203,9 @@ pnpm test -- --dir src/__tests__/behavior
 
 # 構造テスト（ドメイン）のみ
 pnpm test -- --dir src/__tests__/domain
+
+# MySQL の結合テスト（手元の mysql:8.4 に向けて。上の 3.4）
+TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test -- --dir src/__tests__/integration
 
 # カバレッジレポート
 pnpm test:coverage
@@ -202,14 +227,15 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-03時点（#73 の PR-A。`pnpm test` の結果）。
+2026-12-03時点（#73 の PR-C。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
 | 振る舞いテスト | 9 | 93 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 2 | 19 |
-| **合計** | **19** | **182** |
+| インフラのテスト | 3 | 18 |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 17 |
+| **合計** | **22** | **198**（CIでは 181 が通り、17 が skipped） |
 
 ## 7. 関連ドキュメント
 

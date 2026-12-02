@@ -7,7 +7,7 @@
 - **フォーム:** react-dropzone（画像アップロード）
 
 ## バックエンド / データベース
-- **BaaS:** Supabase (PostgreSQL)
+- **DB:** platform (my-server) の MySQL 8.4 (database `speech_spots`、照合順序 `utf8mb4_0900_bin`)。driver は `mysql2`。DB に届くのはサーバーだけで、ブラウザはサーバーの API から受ける (#73。前は Supabase (PostgreSQL)。表の形は [DatabaseSchema.md](./DatabaseSchema.md))
 
 ## ストレージ
 - **画像保存:** Cloudflare R2 (@aws-sdk/client-s3)

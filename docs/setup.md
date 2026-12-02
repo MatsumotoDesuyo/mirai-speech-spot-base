@@ -1,6 +1,6 @@
 # 開発環境セットアップガイド (Setup)
 
-本プロジェクトは Next.js, Supabase, Mapbox, Cloudflare R2 を使用しています。このドキュメントでは、エンジニア向けのローカル開発環境構築手順（QuickStart）を説明します。
+本プロジェクトは Next.js, MySQL (本番は platform の MySQL 8.4), Mapbox, Cloudflare R2 を使用しています。このドキュメントでは、エンジニア向けのローカル開発環境構築手順（QuickStart）を説明します。
 
 ## Step 1: リポジトリのクローンと依存関係のインストール
 前提: Node.js 22（CIと同じ）と pnpm。
@@ -24,14 +24,22 @@ pnpm install
 先ほど取得したAPIキーなどの必要な環境変数を設定してください。
 画像の公開URLの `NEXT_PUBLIC_R2_PUBLIC_URL` が無いと、`pnpm dev` は始まりません（例: R2の公開URLが無ければ、`.env.local` に `NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost`）。
 
-## Step 4: Supabaseのローカル起動とスキーマ適用
-Dockerが起動していることを確認し、以下のコマンドを実行します。
+## Step 4: 手元の MySQL の起動とスキーマ適用
+Docker が起動していることを確認し、公式のイメージ `mysql:8.4` で、本番 (platform) と同じ照合順序と権限の database と利用者を作ります。合言葉は手元だけの使い捨ての値にし、どこにも書かないでください。口は `127.0.0.1` だけに開きます。
 
 ```bash
+docker run -d --name mirai-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD='<root の合言葉>' mysql:8.4
+# 起動を待ってから (数十秒)
+docker exec -i mirai-mysql mysql -uroot -p'<root の合言葉>' <<'SQL'
+CREATE DATABASE speech_spots CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '<アプリの合言葉>' WITH MAX_USER_CONNECTIONS 20;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON speech_spots.* TO 'app'@'%';
+SQL
 cd 10_speech_spot_app/02_value_creation/src
-npx supabase start
+docker exec -i mirai-mysql mysql --default-character-set=utf8mb4 -uapp -p'<アプリの合言葉>' speech_spots < db/migrations/0001_init.sql
 ```
-起動時、`supabase/migrations/` ディレクトリ内のSQLファイルが読み込まれ、自動的にデータベーススキーマが適用されます。
+`.env.local` に、DB の接続の 5 つを足します: `DB_HOST=127.0.0.1`、`DB_PORT=3306`、`DB_USER=app`、`DB_PASSWORD=<アプリの合言葉>`、`DB_NAME=speech_spots`。
+表の形と migration の当て方は [DatabaseSchema.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/DatabaseSchema.md)。MySQL の結合テストの走らせ方は [TestStrategy.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/TestStrategy.md) の「MySQL の結合テスト」。
 
 ## Step 5: 開発サーバーの起動
 
