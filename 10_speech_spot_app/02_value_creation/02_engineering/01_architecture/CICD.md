@@ -268,12 +268,12 @@ Vercelダッシュボードから、任意の過去デプロイメントへ即�
 
 ### mainの保護（ruleset `main-protection`）
 
-GitHubのruleset `main-protection`（既定のブランチ `main` に適用）で、CIを通過しないコードが本番デプロイされることを防止する。値は2026-12-02に読んだ設定。
+GitHubのruleset `main-protection`（既定のブランチ `main` に適用）で、CIを通過しないコードが本番デプロイされることを防止する。値は2026-12-02に読んだ設定（`ci` の出どころを足した後）。
 
 | 設定項目 | 値 |
 |:---|:---|
 | Require status checks to pass before merging | 有効 |
-| Required status checks | `ci` （`ci.yml` の門のジョブ。段とイメージの確かめの結果をまとめる。上の「ジョブ構成」） |
+| Required status checks | `ci` （`ci.yml` の門のジョブ。段とイメージの確かめの結果をまとめる。上の「ジョブ構成」）。GitHub Actionsが出した `ci` だけを数える（出どころ `integration_id: 15368`。2026-12-02にMOの依頼でPMが足した。記録は #48 の issuecomment-7331362182） |
 | Require branches to be up to date before merging | 有効 |
 | ブランチの削除・force push | 禁止 |
 
