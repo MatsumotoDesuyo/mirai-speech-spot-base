@@ -65,3 +65,8 @@ Campaign Staff (Supporter)
 - **Given:** 不正なパスコードでPresigned URLが要求される
 - **When:** Presigned URL取得リクエストが送信される
 - **Then:** 操作は拒否され、Presigned URLは発行されない
+
+### UC-CS-E05: 画像のURLが画像の公開のURLの下に無い場合は拒否される
+- **Given:** 画像の公開のURLの下に無い画像のURLを含む投稿が送信される（R-SV-09）
+- **When:** スポットが作成される
+- **Then:** 操作は拒否され、「画像の URL が正しくありません」と表示され、データは保存されない

@@ -33,7 +33,8 @@ src/
 │   │   │   ├── createSpot.test.ts
 │   │   │   ├── updateSpot.test.ts
 │   │   │   ├── deleteSpot.test.ts
-│   │   │   └── getUploadUrls.test.ts
+│   │   │   ├── getUploadUrls.test.ts
+│   │   │   └── listMapSpots.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -48,8 +49,12 @@ src/
 │   │       ├── BestTime.test.ts
 │   │       ├── AudienceAttributes.test.ts
 │   │       ├── Spot.test.ts
+│   │       ├── ImagePublicUrl.test.ts
 │   │       └── ApiKeyValue.test.ts
+│   ├── infrastructure/              # インフラのテスト（リポジトリの本物）
+│   │   └── supabaseRepositories.test.ts
 │   └── helpers/                     # テストヘルパー
+│       ├── inMemoryRepositories.ts
 │       ├── supabaseMock.ts
 │       └── formDataHelper.ts
 ```
@@ -83,6 +88,7 @@ src/
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
+| UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
@@ -94,7 +100,7 @@ src/
 
 | ID | ユースケース | 除外理由 |
 |:---|:---|:---|
-| UC-BM | BrowseMap | Mapbox/Geolocation API等のブラウザAPI依存。E2Eテストで担保。 |
+| UC-BM | BrowseMap（UC-BM-05 を除く） | Mapbox/Geolocation API等のブラウザAPI依存。E2Eテストで担保。 |
 | UC-VD | ViewSpotDetail | UIコンポーネントの表示ロジック。E2Eテストで担保。 |
 
 #### モック戦略
@@ -103,11 +109,13 @@ src/
 
 | 外部依存 | モック方法 | 備考 |
 |:---|:---|:---|
-| Supabase | `vi.mock('@supabase/supabase-js')` | Proxy + thenable パターンでクエリビルダーをモック |
+| DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具（Supabase・MySQL）によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73） |
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
+
+Server Action と route は、リポジトリを取り出し口（`src/infrastructure/repositories/index.ts`）から受け取る。DBの道具を替えるときは取り出し口の後ろだけを替え、振る舞いテストは変えない（#73）。
 
 ### 3.2. 構造テスト（Domain Tests）
 
@@ -132,6 +140,7 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 | `BestTime` | 9 | 8-19範囲制約、昇順ソート、不変性 | R-SV-05 |
 | `Location` | 9 | 緯度(-90~90)、経度(-180~180)、equals | R-SV-04 |
 | `ApiKeyValue` | 6 | mssb\_プレフィックス、SHA-256ハッシュ、一意性 | ApiKey Model |
+| `ImagePublicUrl` | 11 | 画像の公開のURLの下か（origin・path・利用者の名前と合言葉の有無） | R-SV-09 |
 
 #### テスト対象 Entity
 
@@ -146,6 +155,16 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 - **外部依存ゼロ：** ドメイン層は純粋なTypeScriptコードであり、モック不要で高速に実行できる。
 - **独立実行可能：** 各Value Object / Entity / Rule は他の層に依存せず単独でテスト可能。
 - **仕様との直接対応：** テストケースは `02_specifications` 配下のルール定義と1:1で対応する。
+
+### 3.3. インフラのテスト（Infrastructure Tests）
+
+リポジトリの取り出し口の後ろの本物（今は Supabase のリポジトリ）が、決めた問い合わせを投げ、DBの行とドメインのモデルを正しく写すことを留める（#73）。
+
+| テストファイル | 対象 | モック方法 |
+|:---|:---|:---|
+| `infrastructure/supabaseRepositories.test.ts` | `SupabaseSpotRepository`・`SupabaseApiKeyRepository`・`SupabaseApiAccessLogRepository` | `helpers/supabaseMock.ts`（Proxy + thenable パターンでクエリビルダーをモック） |
+
+DBを platform の MySQL に替えるとき（#73 の PR-C）に、Supabase のリポジトリと一緒にこのテストと `supabaseMock.ts` を消し、MySQL のリポジトリのテストに置き換える。
 
 ## 4. テスト実行
 
@@ -181,13 +200,14 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-01時点（#61。`pnpm test` の結果）。
+2026-12-03時点（#73 の PR-A。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 8 | 71 |
-| 構造テスト | 7 | 54 |
-| **合計** | **15** | **125** |
+| 振る舞いテスト | 9 | 83 |
+| 構造テスト | 8 | 65 |
+| インフラのテスト | 1 | 15 |
+| **合計** | **18** | **163** |
 
 ## 7. 関連ドキュメント
 

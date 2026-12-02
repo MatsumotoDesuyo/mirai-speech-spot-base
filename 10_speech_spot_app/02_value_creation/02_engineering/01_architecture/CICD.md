@@ -95,6 +95,7 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
+`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY` は、#73 の PR-A から**サーバーだけ**が使う（ブラウザは DB を直に読まず、`GET /api/spots` から一覧を受ける。ブラウザに配るJSには入らない）。DBを platform の MySQL に替えるとき（#73 の PR-C）に外す。
 
 | 変数名 | 必須 | 説明 |
 |:---|:---|:---|
@@ -108,9 +109,10 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 ### 画像の公開のURL
 
-`NEXT_PUBLIC_R2_PUBLIC_URL` は、次の2つを決める（#61）。
+`NEXT_PUBLIC_R2_PUBLIC_URL` は、次の3つを決める（#61、#73）。
 - 上がる画像のURL（`src/lib/r2/client.ts` の `getPublicUrl`）
 - 画像の最適化（`next/image` の `/_next/image`）が取りに行ってよいhost（`next.config.ts` の `images.remotePatterns`）
+- 投稿と編集で受ける画像のURL。この値の下にあるものだけを受ける（R-SV-09。`02_specifications` の SpotValidation）
 
 Vercelのbuildも同じ。値はbuildの時に固まるので、替えるときは値を替えてbuildし直す。
 
@@ -120,7 +122,7 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 | IMG-02 | ほかのhost・protocol・portの画像は取りに行かない（本番では `/_next/image` が400を返し、その画像だけが出ない）。hostに `*` を使わない |
 | IMG-03 | 値が無いか、http・httpsのURLでないか、hostに `*` などのglobの字があるときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
 
-- DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなる。hostを移すときは、DBのURLのhostも合わせて替える
+- DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなり、その画像を持つスポットは編集で拒まれる（R-SV-09）。hostを移すときは、DBのURLのhostも合わせて替える
 
 ### 起動の時の環境変数（秘密）
 
