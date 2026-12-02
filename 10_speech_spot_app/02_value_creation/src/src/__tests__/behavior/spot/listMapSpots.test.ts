@@ -128,4 +128,19 @@ describe('ListMapSpots (GET /api/spots)', () => {
     expect(logged).not.toContain('10.0.0.5');
     consoleError.mockRestore();
   });
+
+  it('UC-BM-05: host の形の code と、決めた形でない誤りの名前は出さない (名前は Error、code は なし)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    repos.spot.findAllForMap = async () => {
+      throw Object.assign(new Error('x'), { name: 'Error at db.internal.example', code: 'db.internal.example' });
+    };
+
+    await GET();
+
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    const logged = consoleError.mock.calls[0].join(' ');
+    expect(logged).toContain('Error (code: なし)');
+    expect(logged).not.toContain('db.internal.example');
+    consoleError.mockRestore();
+  });
 });

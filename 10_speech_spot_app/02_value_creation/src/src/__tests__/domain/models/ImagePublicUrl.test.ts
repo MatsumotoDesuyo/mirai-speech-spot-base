@@ -104,6 +104,15 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       }
     });
 
+    it('制御文字の端の値 (NUL・0x08・0x1f・DEL) を含む', () => {
+      for (const ch of ['\u0000', '\u0008', '\u001f', '\u007f']) {
+        expect(base.contains(`https://r2.example.com/spots/a${ch}.jpg`)).toBe(false);
+      }
+      // 制御文字の外のすぐ隣 (空白 0x20 と ~ 0x7e) は、名前の中なら受ける
+      expect(base.contains('https://r2.example.com/spots/a .jpg')).toBe(true);
+      expect(base.contains('https://r2.example.com/spots/a~.jpg')).toBe(true);
+    });
+
     it('host の大文字と小文字の違いも、字のまま比べて拒む (今ある画像の URL は、公開の URL と同じ字で作られる)', () => {
       expect(base.contains('https://R2.Example.com/spots/a.jpg')).toBe(false);
     });
