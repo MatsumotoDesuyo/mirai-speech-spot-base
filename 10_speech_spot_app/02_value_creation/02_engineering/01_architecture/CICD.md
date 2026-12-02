@@ -26,11 +26,12 @@
 | パス | 入れる理由 |
 |:---|:---|
 | `10_speech_spot_app/02_value_creation/src/` 配下 | アプリケーションコード（`Dockerfile`・`.dockerignore` を含む） |
-| `.github/workflows/ci.yml` | CIの定義そのもの。CIを変えるPRでも、本物の段を走らせる |
+| `.github/workflows/ci.yml` | CIの定義そのもの。CIを変えるPRでも、本物の段を走らせる（届く範囲は下の「届く範囲」） |
 | `.github/workflows/build.yml` | イメージのpushの定義。イメージの確かめが、`build.yml` のpushと同じbuilderの指定で確かめる |
 
 - 2つのworkflowは、パスの全体で当てる（`ci.yml.bak` やほかのworkflowは当たらない）
 - 改名は、旧と新の両方のパスで見る（範囲から外へ移すPRも、範囲に触れるとみなす）
+- **届く範囲:** PRのworkflowは、そのPRのmerge commitの `ci.yml` で走る。だから機械が守るのは、判定と門を保ったまま `ci.yml`・`build.yml` を変えるPRだけ。判定と門そのものを書き換えるPRは、書き換えた後の版で判定される（例: この形の前に戻すただのrevertのPRは、古い `ci.yml` で、段を走らせずに通る）。そこを守るのは、`.github/**` のMOの承認とレビュー（platformの `ops/ai/envelope.md` の「AIを縛る仕組み」の区画）
 
 ### ジョブ構成
 
@@ -63,7 +64,7 @@
 ### 環境
 
 - **Node.js:** 22.x
-- **パッケージマネージャー:** pnpm 10。`pnpm/action-setup` は `version: 10` でpnpm 10を入れ、実際に走る版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）にpnpmが切り替える。lockは `pnpm-lock.yaml` だけ
+- **パッケージマネージャー:** pnpm 10。版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）で決まる。`pnpm/action-setup` は、その `package.json` を読んで（`package_json_file`）その版を入れる。イメージの `Dockerfile` も同じ `packageManager` を読むので、版の出どころは1つ（#69。前は `version: 10` でその時のpnpm 10の最新を入れ、pnpmが自分で `packageManager` の版に切り替えていた）。`version` は書かない（`packageManager` と字が同じでないと、actionが止まる）。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
 - **権限:** ワークフローの既定は `{}`。checkoutするジョブ（`Detect app changes`・`Lint, Type Check, Test & Build`・`Check image (no push)`）だけ `contents: read`。checkoutは `persist-credentials: false`（#69。`build.yml` と同じ形）
 - **actionの版:** `uses:` は、tagの指すcommitのSHA（40桁）で固め、行の末尾に版を書く（`# vX.Y.Z`。`build.yml` と同じ形。#69）。版を上げるときは、platformの `ops/ai/dependency-trust.md` の基準（3つの問い、公開から7日）に照らす
@@ -127,7 +128,7 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 
 ### healthのエンドポイント
 
-platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoの直下の `DEPLOYMENT.md` がその写し。写しはplatformのPR #53で入った）。
+platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoの直下の `DEPLOYMENT.md` がその写し。写しはこのrepoのPR #53（platformの写しの同期）で入った）。
 
 | 項目 | 内容 |
 |:---|:---|
