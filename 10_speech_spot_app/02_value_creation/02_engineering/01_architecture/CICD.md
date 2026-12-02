@@ -128,7 +128,7 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 
 #### DBの接続の5つ（platformのMySQL。#72）
 
-platform（my-server）は、DBの接続の次の5つを、コンテナの起動の時に環境変数で渡す。名前はこのアプリが決め、platformに知らせた（#72）。
+platform（my-server）は、DBの接続の次の5つを、コンテナの起動の時に環境変数で渡す（渡し始めるのは、platformの側の変更 my-server#1188 から）。名前はこのアプリが決め、platformに知らせた（#72）。
 
 | 変数名 | 中身 | 秘密 |
 |:---|:---|:---|
@@ -139,7 +139,7 @@ platform（my-server）は、DBの接続の次の5つを、コンテナの起動
 | `DB_NAME` | databaseの名前（`speech_spots`） | いいえ |
 
 - **今のアプリは、この5つを読まない。** 今のDBはSupabaseのまま（上の「buildの引数（公開の値）」の `NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）。5つが渡されても使わず、無くても動きは変わらない。だから、今の本番（Vercel）にも、上の「イメージの確かめ」と下の「手元で試す」にも要らない
-- アプリが5つを読み始めるのは、DBをplatformのMySQLに切り替える変更（#73。mainに入るのは、本番を切り替える時）から。その変更で、この節も直す（読み方と、5つのどれかが無いときの動き）
+- アプリが5つを読み始めるのは、DBをplatformのMySQLに切り替える変更（#73のうち、MySQLに入れ替える分。mainに入るのは、本番を切り替える時）から。その変更で、この節も直す（読み方と、5つのどれかが無いときの動き）
 - どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
 - URLの1本（`DATABASE_URL` など）は使わない。要るときは、アプリの側で5つから組む
 - 値は、このrepo（public）に書かない。値の在処はplatform
