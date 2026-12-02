@@ -2,15 +2,21 @@
 # 書式は gitignore と同じ glob。platform 共通の分は platform (my-server) の ops/ai/envelope.md。
 # 各区画のコメントに、害の種類・予算・戻しの前提・承認の形を 1 行で書く。
 # 害の種類と予算: この repo のプロジェクト憲章 (.claude/upper-docs) には、まだ定義が無い。platform との契約 (my-server の docs/deployment-contract.md の「アプリの義務」。
-# この repo への写し DEPLOYMENT.md は my-server#1104 で届く) のとおり、アプリの側にまだ宣言の無い値は、my-server の 01_Vision/05_RiskBudget.md の §B を使う (撤退基準 T1〜T5)。§B に値の無い種類は予算 0。
+# この repo への写しは直下の DEPLOYMENT.md (PR #53 で入った)) のとおり、アプリの側にまだ宣言の無い値は、my-server の 01_Vision/05_RiskBudget.md の §B を使う (撤退基準 T1〜T5)。
+# §B に値の無い種類は予算 0 (同じ文書の「止まる線」。予算 0 の種類に触れる判断は MO)。
 # 承認の形は害の種類と予算と変更の向きで決める。予算 0 の種類に触れる行と、ハーネスを弱める行は MO。
 # それ以外は、害の見積もり・検知の手段・戻す手順を計画に書き、独立した AI が動かして確かめ、AI が merge か適用まで行い、1 行で記録する。
 # 向きの判定は解釈。2 通りに読めるものと、弱める向きのものは、MO に戻る。この宣言そのものは定義そのもので、PR ごとに MO。
 
-# DB の定義 (表・列・関数・trigger・RLS の方針)。本番の DB には人が手で当てる (repo の中に、merge で当てる仕組みは無い。2026-11-29 に読んだ)。
-# 害の種類: T1 (利用者のデータを失う。表・列を落とす、削除の前の行を spot_history に残す trigger を外す) と T2 (秘密・個人情報が漏れる。RLS の読める範囲)。予算: 0。
-# 戻し: ファイルは revert。当てた後の DB は逆向きの変更を当て直す。失ったデータは backup のある分しか戻らない。自己検証: 手元の Supabase に当ててテスト。
-# 承認の形: 全行 MO。DB の置き場が変わるとき (#48 の順 3。platform の MySQL に合わせる) は、その PR で新しい置き場をこの区画に足す。
+# DB の定義と、削除の前の行を残す働き。本番の DB には人が手で当てる (repo の中に、merge やアプリの起動で当てる仕組みは無い)。
+# - db/** は、platform の MySQL の定義 (migration) と、切り替えのデータの変換の道具 (#73)。
+# - MySqlSpotRepository.ts は、spots を変える・消す前の行を spot_history に残す働きを持つ (前は DB の trigger と関数。platform の利用者は trigger を作れないので、アプリの transaction に移した。#73)。
+# - supabase/** は、前の DB (Supabase) の定義。切り替え (my-server#1101 の順 9) のデータの変換の元で、戻すときの定義。切り替えの後の片付け (#73 の計画の D) で消す。
+# 害の種類: T1 (利用者のデータを失う。表・列を落とす、変える・消す前の行を spot_history に残す働きを外す) と T2 (秘密・個人情報が漏れる。DB に届く者と読める範囲)。予算: 0。
+# 戻し: ファイルは revert。当てた後の DB は逆向きの変更を当て直す。失ったデータは backup のある分しか戻らない。自己検証: 手元の mysql:8.4 (platform と同じ照合順序と権限) に当てて、結合テスト (TEST_DB_*) を走らせる。
+# 承認の形: 全行 MO。
+10_speech_spot_app/02_value_creation/src/db/**
+10_speech_spot_app/02_value_creation/src/src/infrastructure/repositories/MySqlSpotRepository.ts
 10_speech_spot_app/02_value_creation/src/supabase/schema.sql
 10_speech_spot_app/02_value_creation/src/supabase/migrations/**
 
