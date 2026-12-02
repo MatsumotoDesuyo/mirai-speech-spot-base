@@ -1,24 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import {
   GetSpotsApiUseCase,
   InvalidApiKeyError,
   ApiKeyDisabledError,
   RateLimitExceededError,
 } from '@/application/usecases/GetSpotsApiUseCase';
-import { SupabaseApiKeyRepository } from '@/infrastructure/repositories/SupabaseApiKeyRepository';
-import { SupabaseApiAccessLogRepository } from '@/infrastructure/repositories/SupabaseApiAccessLogRepository';
-import { SupabaseSpotRepository } from '@/infrastructure/repositories/SupabaseSpotRepository';
+import {
+  getApiKeyRepository,
+  getApiAccessLogRepository,
+  getSpotRepository,
+} from '@/infrastructure/repositories';
 import type { GeoJsonFeatureCollection } from '@/types/spot';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-const apiKeyRepository = new SupabaseApiKeyRepository(supabase);
-const accessLogRepository = new SupabaseApiAccessLogRepository(supabase);
-const spotRepository = new SupabaseSpotRepository(supabase);
 
 function errorResponse(status: number, code: string, message: string) {
   return NextResponse.json(
@@ -33,9 +25,14 @@ function errorResponse(status: number, code: string, message: string) {
 export async function GET(request: NextRequest) {
   try {
     const apiKey = request.headers.get('X-API-Key');
+    // R-RL-03: 利用者の IP は X-Forwarded-For の先頭だけを読む。空か無ければ「IP なし」(null)。ほかの header は読まない
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
 
-    const useCase = new GetSpotsApiUseCase(apiKeyRepository, accessLogRepository, spotRepository);
+    const useCase = new GetSpotsApiUseCase(
+      getApiKeyRepository(),
+      getApiAccessLogRepository(),
+      getSpotRepository(),
+    );
     const { spots } = await useCase.execute(apiKey, ip);
 
     // GeoJSON レスポンス構築

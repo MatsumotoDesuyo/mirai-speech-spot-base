@@ -26,7 +26,7 @@ APIキーごとのアクセスをイベントログとして記録する。レ�
 | `apiKeyId` | UUID | ✅ | 対象の ApiKey ID |
 | `accessedAt` | datetime | ✅ | 自動設定。アクセス日時。 |
 | `responseStatus` | integer | ✅ | HTTPレスポンスステータス（200, 401, 429 等） |
-| `ipAddress` | string | - | リクエスト元IPアドレス |
+| `ipAddress` | string | - | リクエスト元IPアドレス（読み方は R-RL-03。無いときは null） |
 
 ## キー生成ルール
 - フォーマット: `mssb_` + 64文字のランダム hex（`randomBytes(32)`）

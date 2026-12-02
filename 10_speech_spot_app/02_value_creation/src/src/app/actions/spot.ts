@@ -1,22 +1,13 @@
 'use server';
 
-import { createClient } from '@supabase/supabase-js';
 import { CreateSpotUseCase, AuthenticationError } from '@/application/usecases/CreateSpotUseCase';
 import { UpdateSpotUseCase } from '@/application/usecases/UpdateSpotUseCase';
 import { DeleteSpotUseCase, AdminAuthenticationError } from '@/application/usecases/DeleteSpotUseCase';
-import { SupabaseSpotRepository } from '@/infrastructure/repositories/SupabaseSpotRepository';
+import { getSpotRepository } from '@/infrastructure/repositories';
 import { generatePresignedUploadUrl } from '@/lib/r2/client';
 import { ApiResponse } from '@/types/spot';
 
 const MAX_IMAGES = 10;
-
-// サーバーサイド用のSupabaseクライアント
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-const spotRepository = new SupabaseSpotRepository(supabase);
 
 export async function getUploadUrls(
   passcode: string,
@@ -70,7 +61,11 @@ export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: 
     const carAccessibility = formData.get('carAccessibility') as string;
     const imageUrls = JSON.parse(formData.get('imageUrls') as string || '[]') as string[];
 
-    const useCase = new CreateSpotUseCase(spotRepository, process.env.PASSCODE!);
+    const useCase = new CreateSpotUseCase(
+      getSpotRepository(),
+      process.env.PASSCODE!,
+      process.env.NEXT_PUBLIC_R2_PUBLIC_URL,
+    );
     const result = await useCase.execute({
       passcode, title, description, rating, lat, lng,
       bestTime, audienceAttributes, carAccessibility, imageUrls,
@@ -93,7 +88,7 @@ export async function deleteSpot(
   adminPassword: string
 ): Promise<ApiResponse> {
   try {
-    const useCase = new DeleteSpotUseCase(spotRepository, process.env.ADMIN_PASSWORD!);
+    const useCase = new DeleteSpotUseCase(getSpotRepository(), process.env.ADMIN_PASSWORD!);
     await useCase.execute(spotId, adminPassword);
     return { success: true };
   } catch (err) {
@@ -122,7 +117,11 @@ export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: 
     const existingImages = JSON.parse(formData.get('existingImages') as string || '[]') as string[];
     const imageUrls = JSON.parse(formData.get('imageUrls') as string || '[]') as string[];
 
-    const useCase = new UpdateSpotUseCase(spotRepository, process.env.PASSCODE!);
+    const useCase = new UpdateSpotUseCase(
+      getSpotRepository(),
+      process.env.PASSCODE!,
+      process.env.NEXT_PUBLIC_R2_PUBLIC_URL,
+    );
     const result = await useCase.execute({
       passcode, spotId, title, description, rating, lat, lng,
       bestTime, audienceAttributes, carAccessibility, existingImages, newImageUrls: imageUrls,

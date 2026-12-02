@@ -1,21 +1,14 @@
 // ===========================================
-// Database Types (Supabase)
+// Database Types
 // ===========================================
 
-export interface Spot {
-  id: string;
-  title: string;
-  description: string | null;
-  rating: number;
-  best_time: number[] | null;
-  lat: number;
-  lng: number;
-  audience_attributes: string[] | null;
-  car_accessibility: 'allowed' | 'brief_stop' | 'not_allowed';
-  images: string[];
-  created_at: string;
-  updated_at: string;
-}
+import type { SpotListItem } from '@/domain/repositories/ISpotRepository';
+
+/**
+ * 画面が扱うスポットの行 (DB の列名のまま)。地図の一覧の API (GET /api/spots) が返す形と同じ型にする (#73)。
+ * 形を変えるときは、ISpotRepository.ts の SpotListItem を変える (2 つが食い違わないよう、ここでは定義しない)
+ */
+export type Spot = SpotListItem;
 
 export interface SpotHistory {
   id: string;

@@ -1,6 +1,11 @@
 import { Spot } from '@/domain/models/spot/Spot';
 import type { ISpotRepository } from '@/domain/repositories/ISpotRepository';
-import { AuthenticationError, ImageLimitError } from './CreateSpotUseCase';
+import {
+  AuthenticationError,
+  ImageLimitError,
+  assertImageUrlList,
+  assertImageUrlsUnderPublicUrl,
+} from './CreateSpotUseCase';
 
 const MAX_IMAGES = 10;
 
@@ -23,6 +28,8 @@ export class UpdateSpotUseCase {
   constructor(
     private readonly spotRepository: ISpotRepository,
     private readonly passcode: string,
+    /** 画像の公開の URL (NEXT_PUBLIC_R2_PUBLIC_URL)。R-SV-09 */
+    private readonly imagePublicUrl: string | undefined,
   ) {}
 
   async execute(command: UpdateSpotCommand): Promise<{ id: string }> {
@@ -35,12 +42,19 @@ export class UpdateSpotUseCase {
       throw new Error('スポットIDが指定されていません');
     }
 
+    // R-SV-09: 画像の URL は字の配列 (今ある画像も、新しい画像も。Server Action は受けた JSON をそのまま渡すので、形から確かめる)
+    assertImageUrlList(command.existingImages);
+    assertImageUrlList(command.newImageUrls);
+
     const allImages = [...command.existingImages, ...command.newImageUrls];
 
     // R-SV-07: 画像枚数制限
     if (allImages.length > MAX_IMAGES) {
       throw new ImageLimitError(`画像は最大${MAX_IMAGES}枚までです`);
     }
+
+    // R-SV-09: 画像の URL は、画像の公開の URL の下にあるものだけ (今ある画像も、新しい画像も)
+    assertImageUrlsUnderPublicUrl(allImages, this.imagePublicUrl);
 
     // ドメインモデルでバリデーション + ソート適用
     const spot = Spot.forUpdate(command.spotId, {

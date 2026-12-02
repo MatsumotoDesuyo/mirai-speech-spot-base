@@ -1,11 +1,12 @@
 /**
  * Supabase モックヘルパー
  *
- * Server Action / API Route が使用する Supabase クライアントのメソッドチェーンをモックする。
+ * Supabase のリポジトリ (src/infrastructure/repositories/Supabase*.ts) が使う Supabase クライアントのメソッドチェーンをモックする。
+ * 使うのは `__tests__/infrastructure/supabaseRepositories.test.ts` だけ (#73。振る舞いのテストは、リポジトリの取り出し口を
+ * `inMemoryRepositories.ts` の偽物に差し替える)。DB を MySQL に替えるとき (#73 の PR-C) に一緒に消す。
  *
  * 設計上の注意:
- *   - spot.ts / api-keys.ts / route.ts は module scope で `createClient()` を1回だけ呼ぶ。
- *     `createClient()` が返すオブジェクトの `.from()` は、常に最新のモック状態に
+ *   - `getMockClient()` が返すオブジェクトの `.from()` は、常に最新のモック状態に
  *     動的に委譲する Proxy として構築する（beforeEach で差し替え可能にする）。
  *   - Supabase のクエリビルダーは「チェーン可能」かつ「thenable」（await 可能）。
  *     例: `await supabase.from('spots').delete().eq('id', x)` — eq() が最終呼び出し。

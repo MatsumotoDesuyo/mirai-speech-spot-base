@@ -5,6 +5,7 @@ export type { CarAccessibilityValue } from './spot/CarAccessibility';
 export { BestTime } from './spot/BestTime';
 export { AudienceAttributes } from './spot/AudienceAttributes';
 export type { AudienceAttributeValue } from './spot/AudienceAttributes';
+export { ImagePublicUrl } from './spot/ImagePublicUrl';
 export { Spot } from './spot/Spot';
 export type { CreateSpotInput, UpdateSpotInput } from './spot/Spot';
 export { ApiKeyValue } from './api-key/ApiKeyValue';

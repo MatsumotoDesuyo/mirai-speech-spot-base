@@ -32,12 +32,9 @@ vi.stubEnv('R2_BUCKET_NAME', 'test-bucket');
 vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 vi.stubEnv('PASSCODE', 'test-passcode');
 
-// Supabase mock (spot.ts で import される)
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => ({ from: () => ({}) }),
-}));
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://test.supabase.co');
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'test-anon-key');
+// リポジトリの取り出し口 (spot.ts で import される) は、メモリの上の偽物に差し替える (DB の道具によらない)
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
 
 const { getUploadUrls } = await import('@/app/actions/spot');
 
