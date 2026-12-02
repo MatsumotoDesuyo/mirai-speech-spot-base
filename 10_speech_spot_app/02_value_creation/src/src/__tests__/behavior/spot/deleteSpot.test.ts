@@ -6,35 +6,25 @@
  *   - Rule: Authentication (R-AU-02)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  createMockSupabaseClient,
-  mockSupabaseResponse,
-  getMockCreateClient,
-  getMockQueryBuilder,
-} from '../../helpers/supabaseMock';
+import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 
 // --- Mocks ---
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => getMockCreateClient()(),
-}));
+// リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
 
 vi.mock('@/lib/r2/client', () => ({
   uploadImage: vi.fn(),
 }));
 
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://test.supabase.co');
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'test-anon-key');
 vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
 
 const { deleteSpot } = await import('@/app/actions/spot');
 
 describe('DeleteSpot', () => {
-  let queryBuilder: ReturnType<typeof getMockQueryBuilder>;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    const mock = createMockSupabaseClient();
-    queryBuilder = mock.queryBuilder;
+    resetRepositories();
   });
 
   // ===========================================
@@ -43,13 +33,10 @@ describe('DeleteSpot', () => {
 
   describe('正常系', () => {
     it('UC-DS-01: 正しい管理者パスワードでSpotが削除される', async () => {
-      mockSupabaseResponse({ data: null, error: null });
-
       const result = await deleteSpot('spot-id-to-delete', 'test-admin-password');
 
       expect(result.success).toBe(true);
-      expect(queryBuilder.delete).toHaveBeenCalled();
-      expect(queryBuilder.eq).toHaveBeenCalledWith('id', 'spot-id-to-delete');
+      expect(repos.spot.deleted).toEqual(['spot-id-to-delete']);
     });
   });
 
@@ -63,11 +50,11 @@ describe('DeleteSpot', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('管理者パスワード');
-      expect(queryBuilder.delete).not.toHaveBeenCalled();
+      expect(repos.spot.deleted).toHaveLength(0);
     });
 
     it('データベースエラーの場合はエラーが返される', async () => {
-      mockSupabaseResponse({ error: { message: 'DB error' } });
+      repos.spot.failing = true;
 
       const result = await deleteSpot('spot-id', 'test-admin-password');
 

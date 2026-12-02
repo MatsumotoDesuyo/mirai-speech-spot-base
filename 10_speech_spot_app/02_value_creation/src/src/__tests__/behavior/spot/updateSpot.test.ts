@@ -2,40 +2,31 @@
  * 振る舞いテスト: UpdateSpot
  *
  * 仕様根拠:
- *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E02)
- *   - Rule: SpotValidation (R-SV-01 ~ R-SV-06)
+ *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E03)
+ *   - Rule: SpotValidation (R-SV-01 ~ R-SV-07, R-SV-09)
  *   - Rule: Authentication (R-AU-01)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  createMockSupabaseClient,
-  mockSupabaseResponse,
-  getMockCreateClient,
-  getMockQueryBuilder,
-} from '../../helpers/supabaseMock';
+import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 import {
   buildSpotFormData,
   VALID_SPOT_DATA,
 } from '../../helpers/formDataHelper';
 
 // --- Mocks ---
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => getMockCreateClient()(),
-}));
+// リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
 
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://test.supabase.co');
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'test-anon-key');
 vi.stubEnv('PASSCODE', 'test-passcode');
+vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
 const { updateSpot } = await import('@/app/actions/spot');
 
 describe('UpdateSpot', () => {
-  let queryBuilder: ReturnType<typeof getMockQueryBuilder>;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    const mock = createMockSupabaseClient();
-    queryBuilder = mock.queryBuilder;
+    resetRepositories();
   });
 
   // ===========================================
@@ -44,8 +35,6 @@ describe('UpdateSpot', () => {
 
   describe('正常系', () => {
     it('UC-US-01: スポットの全項目を更新できる', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -58,14 +47,13 @@ describe('UpdateSpot', () => {
       expect(result.success).toBe(true);
       expect(result.data?.id).toBe('existing-spot-id');
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.title).toBe('更新後のタイトル');
-      expect(updateCall.rating).toBe(9);
+      expect(repos.spot.updated[0]?.id).toBe('existing-spot-id');
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.title).toBe('更新後のタイトル');
+      expect(updateCall?.rating).toBe(9);
     });
 
     it('UC-US-01: 更新時にbestTimeが昇順ソートされる', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -74,13 +62,11 @@ describe('UpdateSpot', () => {
       });
       await updateSpot(formData);
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.best_time).toEqual([8, 12, 19]);
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.best_time).toEqual([8, 12, 19]);
     });
 
     it('UC-US-01: 更新時にaudienceAttributesが定義順でソートされる', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -89,13 +75,11 @@ describe('UpdateSpot', () => {
       });
       await updateSpot(formData);
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.audience_attributes).toEqual(['主婦', '学生', '高齢者']);
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.audience_attributes).toEqual(['主婦', '学生', '高齢者']);
     });
 
     it('UC-US-02: ピン位置（緯度・経度）を更新できる', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -105,14 +89,12 @@ describe('UpdateSpot', () => {
       });
       await updateSpot(formData);
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.lat).toBe(34.6937);
-      expect(updateCall.lng).toBe(135.5023);
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.lat).toBe(34.6937);
+      expect(updateCall?.lng).toBe(135.5023);
     });
 
     it('UC-US-03: 既存画像を維持しつつ新規画像URLを追加できる', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -121,16 +103,14 @@ describe('UpdateSpot', () => {
       });
       await updateSpot(formData);
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.images).toEqual([
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.images).toEqual([
         'https://r2.example.com/spots/old-image.jpg',
         'https://r2.example.com/spots/new-image.jpg',
       ]);
     });
 
     it('UC-US-01: updatedAtが更新される', async () => {
-      mockSupabaseResponse({ data: { id: 'existing-spot-id' } });
-
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: 'existing-spot-id',
@@ -138,8 +118,8 @@ describe('UpdateSpot', () => {
       });
       await updateSpot(formData);
 
-      const updateCall = queryBuilder.update.mock.calls[0]?.[0];
-      expect(updateCall.updated_at).toBeDefined();
+      const updateCall = repos.spot.updated[0]?.record;
+      expect(updateCall?.updated_at).toBeDefined();
     });
   });
 
@@ -159,7 +139,7 @@ describe('UpdateSpot', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('パスコード');
-      expect(queryBuilder.update).not.toHaveBeenCalled();
+      expect(repos.spot.updated).toHaveLength(0);
     });
 
     it('UC-US-E02: スポットIDが未指定の場合はエラーが返される', async () => {
@@ -171,7 +151,7 @@ describe('UpdateSpot', () => {
       const result = await updateSpot(formData);
 
       expect(result.success).toBe(false);
-      expect(queryBuilder.update).not.toHaveBeenCalled();
+      expect(repos.spot.updated).toHaveLength(0);
     });
 
     it('R-SV-01: タイトルが空の場合は拒否される', async () => {
@@ -184,7 +164,7 @@ describe('UpdateSpot', () => {
       const result = await updateSpot(formData);
 
       expect(result.success).toBe(false);
-      expect(queryBuilder.update).not.toHaveBeenCalled();
+      expect(repos.spot.updated).toHaveLength(0);
     });
 
     it('R-SV-03: carAccessibilityが不正値の場合は拒否される', async () => {
@@ -197,7 +177,7 @@ describe('UpdateSpot', () => {
       const result = await updateSpot(formData);
 
       expect(result.success).toBe(false);
-      expect(queryBuilder.update).not.toHaveBeenCalled();
+      expect(repos.spot.updated).toHaveLength(0);
     });
 
     it('画像が合計10枚を超える場合は拒否される', async () => {
@@ -213,11 +193,39 @@ describe('UpdateSpot', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('10');
-      expect(queryBuilder.update).not.toHaveBeenCalled();
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E03 / R-SV-09: 新しい画像の URL が画像の公開の URL の下に無ければ拒否される', async () => {
+      const formData = buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: 'existing-spot-id',
+        existingImages: ['https://r2.example.com/spots/old-image.jpg'],
+        imageUrls: ['https://images.example.org/spots/new-image.jpg'],
+      });
+      const result = await updateSpot(formData);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('画像の URL が正しくありません');
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E03 / R-SV-09: 今ある画像として送られた URL も、画像の公開の URL の下に無ければ拒否される', async () => {
+      const formData = buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: 'existing-spot-id',
+        existingImages: ['https://images.example.org/spots/old-image.jpg'],
+        imageUrls: [],
+      });
+      const result = await updateSpot(formData);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('画像の URL が正しくありません');
+      expect(repos.spot.updated).toHaveLength(0);
     });
 
     it('データベースエラーの場合はエラーが返される', async () => {
-      mockSupabaseResponse({ error: { message: 'DB error' } });
+      repos.spot.failing = true;
 
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,

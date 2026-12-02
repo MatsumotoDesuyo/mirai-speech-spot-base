@@ -5,7 +5,7 @@ import { Location } from '../../domain/models/spot/Location';
 import { CarAccessibility } from '../../domain/models/spot/CarAccessibility';
 import { BestTime } from '../../domain/models/spot/BestTime';
 import { AudienceAttributes } from '../../domain/models/spot/AudienceAttributes';
-import type { ISpotRepository } from '../../domain/repositories/ISpotRepository';
+import type { ISpotRepository, SpotListItem } from '../../domain/repositories/ISpotRepository';
 
 export class SupabaseSpotRepository implements ISpotRepository {
   constructor(private readonly supabase: SupabaseClient) {}
@@ -77,5 +77,19 @@ export class SupabaseSpotRepository implements ISpotRepository {
         updatedAt: row.updated_at,
       }),
     );
+  }
+
+  /** 地図の頁のための一覧 (#73)。ブラウザの MapView が直に投げていた問い合わせと同じ (全列、created_at の降順) */
+  async findAllForMap(): Promise<SpotListItem[]> {
+    const { data, error } = await this.supabase
+      .from('spots')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new Error('Failed to fetch spots data.');
+    }
+
+    return (data || []) as SpotListItem[];
   }
 }

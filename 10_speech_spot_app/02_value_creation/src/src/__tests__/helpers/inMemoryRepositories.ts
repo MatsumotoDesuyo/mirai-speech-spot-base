@@ -1,0 +1,135 @@
+/**
+ * メモリの上の偽のリポジトリ (#73)
+ *
+ * 振る舞いのテストは、リポジトリの取り出し口 (`@/infrastructure/repositories`) をこれに差し替える。
+ * DB の道具 (Supabase・MySQL) によらず、Server Action と route が「何を保存しようとしたか」「何を返したか」を見る。
+ *
+ * 使い方 (テストのファイルの先頭):
+ *   vi.mock('@/infrastructure/repositories', async () =>
+ *     (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+ *   beforeEach(() => { resetRepositories(); });
+ *   // 見るもの: repos.spot.inserted など
+ *
+ * 失敗の文言は、本物のリポジトリ (src/infrastructure/repositories/) が投げる文言と同じにしている。
+ */
+import type { Spot } from '@/domain/models/spot/Spot';
+import type { ISpotRepository, SpotListItem } from '@/domain/repositories/ISpotRepository';
+import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
+import type { IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
+
+export class InMemorySpotRepository implements ISpotRepository {
+  /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
+  readonly inserted: Record<string, unknown>[] = [];
+  /** update に渡された Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`) */
+  readonly updated: { id: string; record: Record<string, unknown> }[] = [];
+  /** delete に渡された id */
+  readonly deleted: string[] = [];
+  /** findAll が返すもの */
+  spots: Spot[] = [];
+  /** findAllForMap が返すもの */
+  mapItems: SpotListItem[] = [];
+  /** insert が返す id */
+  nextId = 'new-spot-id';
+  /** true なら、どの操作も DB の失敗として投げる */
+  failing = false;
+
+  async insert(spot: Spot): Promise<{ id: string }> {
+    if (this.failing) throw new Error('データベースへの保存に失敗しました');
+    this.inserted.push(spot.toInsertRecord());
+    return { id: this.nextId };
+  }
+
+  async update(spot: Spot): Promise<{ id: string }> {
+    if (this.failing) throw new Error('データベースの更新に失敗しました');
+    this.updated.push({ id: spot.id, record: spot.toUpdateRecord() });
+    return { id: spot.id };
+  }
+
+  async delete(spotId: string): Promise<void> {
+    if (this.failing) throw new Error('削除に失敗しました');
+    this.deleted.push(spotId);
+  }
+
+  async findAll(): Promise<Spot[]> {
+    if (this.failing) throw new Error('Failed to fetch spots data.');
+    return this.spots;
+  }
+
+  async findAllForMap(): Promise<SpotListItem[]> {
+    if (this.failing) throw new Error('Failed to fetch spots data.');
+    return this.mapItems;
+  }
+}
+
+export class InMemoryApiKeyRepository implements IApiKeyRepository {
+  /** insert に渡されたもの */
+  readonly inserted: { appName: string; keyHash: string; keyPrefix: string }[] = [];
+  /** updateActiveStatus に渡されたもの */
+  readonly statusUpdates: { keyId: string; isActive: boolean }[] = [];
+  /** findByHash が引くもの (hash ごと) */
+  readonly keysByHash = new Map<string, { id: string; appName: string; isActive: boolean }>();
+  /** findAllWithTodayUsage が返すもの */
+  keysWithUsage: ApiKeyWithUsage[] = [];
+  /** true なら、どの操作も DB の失敗として扱う (findByHash は本物と同じく null を返す) */
+  failing = false;
+
+  async insert(data: { appName: string; keyHash: string; keyPrefix: string }): Promise<void> {
+    if (this.failing) throw new Error('APIキーの作成に失敗しました');
+    this.inserted.push(data);
+  }
+
+  async findByHash(keyHash: string): Promise<{ id: string; appName: string; isActive: boolean } | null> {
+    if (this.failing) return null;
+    return this.keysByHash.get(keyHash) ?? null;
+  }
+
+  async findAllWithTodayUsage(): Promise<ApiKeyWithUsage[]> {
+    if (this.failing) throw new Error('APIキー一覧の取得に失敗しました');
+    return this.keysWithUsage;
+  }
+
+  async updateActiveStatus(keyId: string, isActive: boolean): Promise<void> {
+    if (this.failing) throw new Error('APIキーの更新に失敗しました');
+    this.statusUpdates.push({ keyId, isActive });
+  }
+}
+
+export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
+  /** insert に渡されたもの */
+  readonly inserted: { apiKeyId: string; responseStatus: number; ipAddress: string | null }[] = [];
+  /** countTodaySuccessful が返す数 */
+  todayCount = 0;
+  /** true なら、数えるときに DB の失敗として投げる */
+  failing = false;
+
+  async countTodaySuccessful(): Promise<number> {
+    if (this.failing) throw new Error('An internal error occurred.');
+    return this.todayCount;
+  }
+
+  async insert(data: { apiKeyId: string; responseStatus: number; ipAddress: string | null }): Promise<void> {
+    this.inserted.push(data);
+  }
+}
+
+/** 今のテストが使う偽物。resetRepositories() で、テストごとに新しくする */
+export const repos = {
+  spot: new InMemorySpotRepository(),
+  apiKey: new InMemoryApiKeyRepository(),
+  accessLog: new InMemoryApiAccessLogRepository(),
+};
+
+export function resetRepositories(): void {
+  repos.spot = new InMemorySpotRepository();
+  repos.apiKey = new InMemoryApiKeyRepository();
+  repos.accessLog = new InMemoryApiAccessLogRepository();
+}
+
+/** `vi.mock('@/infrastructure/repositories', ...)` の factory が返すもの。呼ばれるたびに今の偽物を渡す */
+export function repositoriesModuleMock() {
+  return {
+    getSpotRepository: () => repos.spot,
+    getApiKeyRepository: () => repos.apiKey,
+    getApiAccessLogRepository: () => repos.accessLog,
+  };
+}

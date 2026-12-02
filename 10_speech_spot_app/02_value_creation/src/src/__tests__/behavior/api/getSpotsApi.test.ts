@@ -4,44 +4,44 @@
  * 仕様根拠:
  *   - UseCase: GetSpotsApi (UC-GA-01, UC-GA-E01 ~ UC-GA-E04)
  *   - Rule: Authentication (R-AU-04)
- *   - Rule: RateLimit (R-RL-01, R-RL-02)
+ *   - Rule: RateLimit (R-RL-01, R-RL-02, R-RL-03)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import {
-  createMockSupabaseClient,
-  getMockCreateClient,
-  setFromImplementation,
-  type MockQueryBuilder,
-} from '../../helpers/supabaseMock';
+import { Spot } from '@/domain/models/spot/Spot';
+import { Rating } from '@/domain/models/spot/Rating';
+import { Location } from '@/domain/models/spot/Location';
+import { CarAccessibility } from '@/domain/models/spot/CarAccessibility';
+import { BestTime } from '@/domain/models/spot/BestTime';
+import { AudienceAttributes } from '@/domain/models/spot/AudienceAttributes';
+import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
+import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 
 // --- Mocks ---
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => getMockCreateClient()(),
-}));
-
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://test.supabase.co');
-vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'test-anon-key');
+// リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
 
 const { GET } = await import('@/app/api/v1/spots/route');
 
-// テスト用のスポットデータ
-const MOCK_SPOTS = [
-  {
-    id: 'spot-1',
-    title: 'テストスポット1',
-    description: 'テスト説明',
-    rating: 8,
-    best_time: [10, 14],
-    lat: 35.6762,
-    lng: 139.7447,
-    audience_attributes: ['主婦', '学生'],
-    car_accessibility: 'allowed',
-    images: ['https://r2.example.com/image1.jpg'],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-  },
-];
+// テスト用のスポットデータ (リポジトリが DB から読んで返す形)
+function mockSpots(): Spot[] {
+  return [
+    Spot.reconstruct({
+      id: 'spot-1',
+      title: 'テストスポット1',
+      description: 'テスト説明',
+      rating: Rating.create(8),
+      location: Location.create(35.6762, 139.7447),
+      carAccessibility: CarAccessibility.create('allowed'),
+      bestTime: BestTime.create([10, 14]),
+      audienceAttributes: AudienceAttributes.create(['主婦', '学生']),
+      images: ['https://r2.example.com/image1.jpg'],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }),
+  ];
+}
 
 const VALID_API_KEY = 'valid-api-key';
 
@@ -54,57 +54,16 @@ function createRequest(headers: Record<string, string> = {}): NextRequest {
 }
 
 describe('GetSpotsApi', () => {
-  let queryBuilder: MockQueryBuilder;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    const mock = createMockSupabaseClient();
-    queryBuilder = mock.queryBuilder;
-
-    // from() の呼び出しをテーブル名で区別してレスポンスを返す
-    setFromImplementation((table: string) => {
-      if (table === 'api_keys') {
-        return {
-          select: vi.fn().mockReturnThis(),
-          eq: vi.fn().mockReturnThis(),
-          single: vi.fn().mockResolvedValue({
-            data: {
-              id: 'key-id-1',
-              app_name: 'Test App',
-              is_active: true,
-            },
-            error: null,
-          }),
-        };
-      }
-
-      if (table === 'api_access_logs') {
-        const logsBuilder = {
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              gte: vi.fn().mockReturnValue({
-                eq: vi.fn().mockResolvedValue({ count: 0, error: null }),
-              }),
-            }),
-          }),
-          insert: vi.fn().mockResolvedValue({ error: null }),
-        };
-        return logsBuilder;
-      }
-
-      if (table === 'spots') {
-        return {
-          select: vi.fn().mockReturnValue({
-            order: vi.fn().mockResolvedValue({
-              data: MOCK_SPOTS,
-              error: null,
-            }),
-          }),
-        };
-      }
-
-      return queryBuilder;
+    resetRepositories();
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(VALID_API_KEY), {
+      id: 'key-id-1',
+      appName: 'Test App',
+      isActive: true,
     });
+    repos.accessLog.todayCount = 0;
+    repos.spot.spots = mockSpots();
   });
 
   // ===========================================
@@ -163,20 +122,6 @@ describe('GetSpotsApi', () => {
     });
 
     it('UC-GA-E02 / R-AU-04: 存在しないAPIキーの場合は401が返却される', async () => {
-      setFromImplementation((table: string) => {
-        if (table === 'api_keys') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            eq: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({
-              data: null,
-              error: { message: 'Not found' },
-            }),
-          };
-        }
-        return queryBuilder;
-      });
-
       const request = createRequest({ 'X-API-Key': 'non-existent-key' });
       const response = await GET(request);
       const body = await response.json();
@@ -186,22 +131,10 @@ describe('GetSpotsApi', () => {
     });
 
     it('UC-GA-E03: APIキーが無効化されている場合は403が返却される', async () => {
-      setFromImplementation((table: string) => {
-        if (table === 'api_keys') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            eq: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({
-              data: {
-                id: 'key-id-1',
-                app_name: 'Test App',
-                is_active: false, // 無効化
-              },
-              error: null,
-            }),
-          };
-        }
-        return queryBuilder;
+      repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(VALID_API_KEY), {
+        id: 'key-id-1',
+        appName: 'Test App',
+        isActive: false, // 無効化
       });
 
       const request = createRequest({ 'X-API-Key': VALID_API_KEY });
@@ -213,35 +146,7 @@ describe('GetSpotsApi', () => {
     });
 
     it('UC-GA-E04 / R-RL-01: 日次リクエスト上限（10回）を超過した場合は429が返却される', async () => {
-      setFromImplementation((table: string) => {
-        if (table === 'api_keys') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            eq: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({
-              data: {
-                id: 'key-id-1',
-                app_name: 'Test App',
-                is_active: true,
-              },
-              error: null,
-            }),
-          };
-        }
-        if (table === 'api_access_logs') {
-          return {
-            select: vi.fn().mockReturnValue({
-              eq: vi.fn().mockReturnValue({
-                gte: vi.fn().mockReturnValue({
-                  eq: vi.fn().mockResolvedValue({ count: 10, error: null }),
-                }),
-              }),
-            }),
-            insert: vi.fn().mockResolvedValue({ error: null }),
-          };
-        }
-        return queryBuilder;
-      });
+      repos.accessLog.todayCount = 10;
 
       const request = createRequest({ 'X-API-Key': VALID_API_KEY });
       const response = await GET(request);
@@ -252,51 +157,77 @@ describe('GetSpotsApi', () => {
     });
 
     it('R-RL-01: レート制限超過時もアクセスログにステータス429として記録される', async () => {
-      let logInsertCalled = false;
-      let logInsertArgs: unknown = null;
-
-      setFromImplementation((table: string) => {
-        if (table === 'api_keys') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            eq: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({
-              data: {
-                id: 'key-id-1',
-                app_name: 'Test App',
-                is_active: true,
-              },
-              error: null,
-            }),
-          };
-        }
-        if (table === 'api_access_logs') {
-          return {
-            select: vi.fn().mockReturnValue({
-              eq: vi.fn().mockReturnValue({
-                gte: vi.fn().mockReturnValue({
-                  eq: vi.fn().mockResolvedValue({ count: 10, error: null }),
-                }),
-              }),
-            }),
-            insert: vi.fn().mockImplementation((args: unknown) => {
-              logInsertCalled = true;
-              logInsertArgs = args;
-              return Promise.resolve({ error: null });
-            }),
-          };
-        }
-        return queryBuilder;
-      });
+      repos.accessLog.todayCount = 10;
 
       const request = createRequest({ 'X-API-Key': VALID_API_KEY });
       await GET(request);
 
-      expect(logInsertCalled).toBe(true);
-      expect(logInsertArgs).toMatchObject({
-        api_key_id: 'key-id-1',
-        response_status: 429,
+      expect(repos.accessLog.inserted).toHaveLength(1);
+      expect(repos.accessLog.inserted[0]).toMatchObject({
+        apiKeyId: 'key-id-1',
+        responseStatus: 429,
       });
+    });
+  });
+
+  // ===========================================
+  // 利用者の IP の記録 (R-RL-03)
+  // ===========================================
+
+  describe('利用者の IP の記録', () => {
+    it('R-RL-03: X-Forwarded-For の先頭の値だけを、前後の空白を除いて記録する', async () => {
+      const request = createRequest({
+        'X-API-Key': VALID_API_KEY,
+        'X-Forwarded-For': ' 203.0.113.7 , 198.51.100.2, 10.0.0.1',
+      });
+      const response = await GET(request);
+
+      expect(response.status).toBe(200);
+      expect(repos.accessLog.inserted).toEqual([
+        { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: '203.0.113.7' },
+      ]);
+    });
+
+    it('R-RL-03: X-Forwarded-For が空なら「IP なし」(null) として記録する', async () => {
+      for (const value of ['', '   ', ' , 203.0.113.7']) {
+        resetRepositories();
+        repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(VALID_API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+
+        await GET(createRequest({ 'X-API-Key': VALID_API_KEY, 'X-Forwarded-For': value }));
+
+        expect(repos.accessLog.inserted).toEqual([
+          { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null },
+        ]);
+      }
+    });
+
+    it('R-RL-03: X-Forwarded-For が無いときは「IP なし」(null)。X-Real-IP・Forwarded・True-Client-IP は読まない', async () => {
+      const request = createRequest({
+        'X-API-Key': VALID_API_KEY,
+        'X-Real-IP': '192.0.2.10',
+        Forwarded: 'for=192.0.2.11',
+        'True-Client-IP': '192.0.2.12',
+      });
+      await GET(request);
+
+      expect(repos.accessLog.inserted).toEqual([
+        { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null },
+      ]);
+    });
+
+    it('R-RL-03: X-Forwarded-For とほかの header が両方あるときも、X-Forwarded-For の先頭だけを記録する', async () => {
+      const request = createRequest({
+        'X-API-Key': VALID_API_KEY,
+        'X-Forwarded-For': '203.0.113.7',
+        'X-Real-IP': '192.0.2.10',
+        Forwarded: 'for=192.0.2.11',
+        'True-Client-IP': '192.0.2.12',
+      });
+      await GET(request);
+
+      expect(repos.accessLog.inserted).toEqual([
+        { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: '203.0.113.7' },
+      ]);
     });
   });
 });

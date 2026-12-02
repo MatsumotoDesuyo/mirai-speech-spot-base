@@ -1,28 +1,20 @@
 'use server';
 
-import { createClient } from '@supabase/supabase-js';
 import {
   CreateApiKeyUseCase,
   ListApiKeysUseCase,
   ToggleApiKeyUseCase,
   ApiAdminAuthError,
 } from '@/application/usecases/ApiKeyUseCases';
-import { SupabaseApiKeyRepository } from '@/infrastructure/repositories/SupabaseApiKeyRepository';
+import { getApiKeyRepository } from '@/infrastructure/repositories';
 import type { ApiResponse, ApiKeyWithUsage } from '@/types/spot';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-const apiKeyRepository = new SupabaseApiKeyRepository(supabase);
 
 export async function createApiKey(
   appName: string,
   passcode: string
 ): Promise<ApiResponse<{ api_key: string; prefix: string }>> {
   try {
-    const useCase = new CreateApiKeyUseCase(apiKeyRepository, process.env.API_ADMIN_PASSCODE!);
+    const useCase = new CreateApiKeyUseCase(getApiKeyRepository(), process.env.API_ADMIN_PASSCODE!);
     const result = await useCase.execute(appName, passcode);
     return { success: true, data: { api_key: result.apiKey, prefix: result.prefix } };
   } catch (err) {
@@ -40,7 +32,7 @@ export async function listApiKeys(
   passcode: string
 ): Promise<ApiResponse<ApiKeyWithUsage[]>> {
   try {
-    const useCase = new ListApiKeysUseCase(apiKeyRepository, process.env.API_ADMIN_PASSCODE!);
+    const useCase = new ListApiKeysUseCase(getApiKeyRepository(), process.env.API_ADMIN_PASSCODE!);
     const keys = await useCase.execute(passcode);
 
     // ドメイン型 → API型に変換 (camelCase → snake_case)
@@ -73,7 +65,7 @@ export async function toggleApiKey(
   passcode: string
 ): Promise<ApiResponse> {
   try {
-    const useCase = new ToggleApiKeyUseCase(apiKeyRepository, process.env.API_ADMIN_PASSCODE!);
+    const useCase = new ToggleApiKeyUseCase(getApiKeyRepository(), process.env.API_ADMIN_PASSCODE!);
     await useCase.execute(keyId, isActive, passcode);
     return { success: true };
   } catch (err) {

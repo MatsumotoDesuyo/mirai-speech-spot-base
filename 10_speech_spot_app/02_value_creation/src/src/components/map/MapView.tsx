@@ -8,7 +8,6 @@ import { MapPin, Locate, X, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MAP_DEFAULTS, getPinColor } from '@/lib/constants';
 import { Spot } from '@/types/spot';
-import { supabase } from '@/lib/supabase/client';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
 import 'mapbox-gl/dist/mapbox-gl.css';
@@ -16,6 +15,20 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
 const LONG_PRESS_DURATION = 500; // ミリ秒
 const FLY_TO_DURATION = 1500; // flyToアニメーションの時間（ミリ秒）
+
+// スポット一覧を、サーバーの API (GET /api/spots) から読む (#73。ブラウザは DB を直に読まない)。
+// 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)
+async function fetchSpotList(): Promise<{ data: Spot[] | null; error: unknown }> {
+  try {
+    const res = await fetch('/api/spots', { cache: 'no-store' });
+    if (!res.ok) {
+      return { data: null, error: { status: res.status } };
+    }
+    return { data: (await res.json()) as Spot[], error: null };
+  } catch (err) {
+    return { data: null, error: { message: err instanceof Error ? err.message : String(err) } };
+  }
+}
 
 interface MapViewProps {
   initialSpotId?: string | null;
@@ -64,10 +77,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // スポット一覧を取得
   const fetchSpots = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('spots')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const { data, error } = await fetchSpotList();
 
     if (error) {
       console.error('Error fetching spots:', JSON.stringify(error, null, 2));
@@ -81,10 +91,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     let isMounted = true;
     
     const loadSpots = async () => {
-      const { data, error } = await supabase
-        .from('spots')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data, error } = await fetchSpotList();
 
       if (error) {
         console.error('Error fetching spots:', JSON.stringify(error, null, 2));
