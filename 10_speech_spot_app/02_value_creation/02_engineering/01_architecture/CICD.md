@@ -14,18 +14,32 @@
 
 | イベント | 対象ブランチ | 実行条件 |
 |:---|:---|:---|
-| `push` | `main` | mainへのpush時。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）に変更があった場合のみ実行する（`paths`フィルター） |
-| `pull_request` | `main` | mainへのPR作成・更新時。すべてのPRで実行する（アプリケーションコードに触れるかは、下の「ジョブ構成」の判定ジョブで決める） |
+| `push` | `main` | mainへのpush時。下の「判定の範囲」の3つに変更があった場合のみ実行する（`paths`フィルター） |
+| `pull_request` | `main` | mainへのPR作成・更新時。すべてのPRで実行する（判定の範囲に触れるかは、下の「ジョブ構成」の判定ジョブで決める） |
 
 `pull_request` を `paths` で絞らないのは、絞りで飛ばされたPRではrequired check `ci` がPendingのまま残り、mergeできなくなるため（#52）。
+
+### 判定の範囲
+
+次の3つのどれかに触れるとき、段（下の「実行ステップ」）とイメージの確かめ（下の「イメージの確かめ」）を走らせる（#69）。判定ジョブのgrepと、`push` の `paths` は、同じ3つ。
+
+| パス | 入れる理由 |
+|:---|:---|
+| `10_speech_spot_app/02_value_creation/src/` 配下 | アプリケーションコード（`Dockerfile`・`.dockerignore` を含む） |
+| `.github/workflows/ci.yml` | CIの定義そのもの。CIを変えるPRでも、本物の段を走らせる |
+| `.github/workflows/build.yml` | イメージのpushの定義。イメージの確かめが、`build.yml` のpushと同じbuilderの指定で確かめる |
+
+- 2つのworkflowは、パスの全体で当てる（`ci.yml.bak` やほかのworkflowは当たらない）
+- 改名は、旧と新の両方のパスで見る（範囲から外へ移すPRも、範囲に触れるとみなす）
 
 ### ジョブ構成
 
 | ジョブ（checkの名前） | 実行条件 | 内容 |
 |:---|:---|:---|
-| `Detect app changes` | 常に | PRがアプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）に触れるかを判定する（PRのmerge commitと、その1番目の親との差分）。`push`では判定せず、触れるとみなす |
+| `Detect app changes` | 常に | PRが判定の範囲に触れるかを判定する（PRのmerge commitと、その1番目の親との差分）。merge commitの2番目の親がPRのhead（eventの `pull_request.head.sha`）と違うとき、または差分の一覧を書けない・読めないときは失敗にする（門を閉じる）。`push`では判定せず、触れるとみなす |
 | `Lint, Type Check, Test & Build` | 判定が「触れる」のとき | 下の「実行ステップ」を実行する |
-| `ci` | 常に（`if: always()`） | 上の2つのジョブの結果をまとめる門。required check（下の「mainの保護」）。触れるPRでは `Lint, Type Check, Test & Build` の成功を、触れないPRではそのスキップを求め、それ以外（判定の失敗・取り消しなど）は失敗にする |
+| `Check image (no push)` | 判定が「触れる」のとき | イメージをbuildして起動し、確かめる（下の「イメージの確かめ」。#69で `build.yml` の `check` から移した） |
+| `ci` | 常に（`if: always()`） | 上の3つのジョブの結果をまとめる門。required check（下の「mainの保護」）。触れるPRでは `Lint, Type Check, Test & Build` と `Check image (no push)` の両方の成功を、触れないPRでは両方のスキップを求め、それ以外（判定の失敗・取り消しなど）は失敗にする |
 
 ### 実行ステップ
 
@@ -37,11 +51,22 @@
 | 4 | テスト | `pnpm test` | Vitestの全テスト実行（15ファイル、125件。2026-12-01時点） |
 | 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
 
+### イメージの確かめ（`Check image (no push)`）
+
+任意の3つのbuildの引数を渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、任意の3つを空で渡す形（`build.yml` のpushの形）でもbuildが通ること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。
+
+- **pushも、loginも、知らせもしない**。buildの引数は上の「ビルド検証」と同じダミーで、secretsとvariablesを使わない
+- `build.yml` の `Build and push image` と同じbuilderの指定（`provenance-add-gha=false`）と来歴の指定（`mode=min`）で確かめる。片方を変えるときは、もう片方も揃える
+- PRでも `push`（main）でも、判定が「触れる」ときに走る
+- #69までは `build.yml` の `check`（`Check image (PR, no push)`）として門の外にあった。#69で `ci.yml` に移し、門 `ci` に入れた（rulesetは変えていない）
+
 ### 環境
 
 - **Node.js:** 22.x
 - **パッケージマネージャー:** pnpm 10。`pnpm/action-setup` は `version: 10` でpnpm 10を入れ、実際に走る版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）にpnpmが切り替える。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
+- **権限:** ワークフローの既定は `{}`。checkoutするジョブ（`Detect app changes`・`Lint, Type Check, Test & Build`・`Check image (no push)`）だけ `contents: read`。checkoutは `persist-credentials: false`（#69。`build.yml` と同じ形）
+- **actionの版:** `uses:` は、tagの指すcommitのSHA（40桁）で固め、行の末尾に版を書く（`# vX.Y.Z`。`build.yml` と同じ形。#69）。版を上げるときは、platformの `ops/ai/dependency-trust.md` の基準（3つの問い、公開から7日）に照らす
 
 ### 環境変数（CI用）
 
@@ -50,12 +75,12 @@
 
 ### ワークフローファイル
 
-- `/.github/workflows/ci.yml`（CI。門 `ci`）
-- `/.github/workflows/build.yml`（イメージのbuild・GHCRへのpush・platformへの知らせ。下の「イメージのrelease」）
+- `/.github/workflows/ci.yml`（CI。門 `ci`。イメージの確かめを含む）
+- `/.github/workflows/build.yml`（イメージのbuild・GHCRへのpush・platformへの知らせ。PRでは走らない。下の「イメージのrelease」）
 
 ## コンテナのイメージ（platformへの移設の準備）
 
-platform（my-server）の上で動かすためのイメージ（#60）。PRでは `build.yml` がbuildと起動を確かめ、mainへのmergeで不変のタグのイメージをGHCRにpushする（#66。下の「イメージのrelease」）。
+platform（my-server）の上で動かすためのイメージ（#60）。PRでは `ci.yml` の `Check image (no push)` がbuildと起動を確かめ（門 `ci` の内。#69）、mainへのmergeで `build.yml` が不変のタグのイメージをGHCRにpushする（#66。下の「イメージのrelease」）。
 
 ### 形
 
@@ -102,7 +127,7 @@ Vercelのbuildも同じ。値はbuildの時に固まるので、替えるとき�
 
 ### healthのエンドポイント
 
-platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoへの写し `DEPLOYMENT.md` はplatformのPR #53で届く）。
+platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoの直下の `DEPLOYMENT.md` がその写し。写しはplatformのPR #53で入った）。
 
 | 項目 | 内容 |
 |:---|:---|
@@ -145,11 +170,11 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 | イベント | ジョブ（checkの名前） | 内容 |
 |:---|:---|:---|
-| `pull_request`（`main` 宛て。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるPRだけ） | `Check image (PR, no push)` | 任意の3つを渡さずにイメージをbuildして起動し、`GET /api/health` が200を返すこと、npm・npx・corepack・yarn・yarnpkgが無いことを確かめる。必須の引数が1つ欠けるとbuildが止まること、任意の3つを空で渡す形（mainの形）でもbuildが通ること、来歴（provenance）にbuildの引数とGitHubのeventのpayloadが載らないことも確かめる。**pushも知らせもしない**。buildの引数はCIと同じダミーで、secretsとvariablesを使わない |
-| `push`（`main`。pathsは上と同じ） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
+| `push`（`main`。アプリケーションコード（`10_speech_spot_app/02_value_creation/src/`配下）か `build.yml` に触れるとき） | `Build and push image` → `Notify platform` | 不変のタグでGHCRにpushし、platformに知らせる |
 | `workflow_dispatch`（`main` だけ） | 同上 | mainの今の先端を、タグが無ければbuildしてpushし、知らせる（知らせ直すとき） |
 
-- 門（required check）は `ci.yml` の `ci` だけ。`build.yml` のジョブは門に入らない。mergeの前に、`gh pr checks` がすべて成功であることを見る
+- `build.yml` はPRでは走らない。PRでのイメージの確かめは、`ci.yml` の `Check image (no push)`（上の「イメージの確かめ」。門 `ci` の内）が行う（#69）
+- 門（required check）は `ci.yml` の `ci` だけ。`build.yml` のジョブは門に入らない。mergeの前に、`gh pr checks` がすべて成功であることも見る
 - runはrefごとに1本ずつ走る。mainのrunは1本ずつで、知らせの順をmergeの順に保つ（待ちのrunは新しいrunに置き換わるが、新しいrunが前の変更を含む）。main以外のbranchの `workflow_dispatch` は、mainの待ちのrunを取り消さない。mainの `ci` の成功は待たない（mergeの条件で、同じ中身が `ci` を通っている）
 - **古いrunを再実行しない。** platformが古いタグとして拒み、deployの失敗のrunになる。知らせ直すときは、mainで `workflow_dispatch` を使う
 - **知らせがwarning（受け付けられたが、platformのrunのidを読めない）で終わったrunも、再実行しない。** 知らせは届いていて、再実行すると同じ `(service, tag)` を二重に送る。platformの側のrunを確かめる。知らせが失敗（4xx・5xx。届いていない）で終わったときは、そのrunがmainの最新なら再実行してよい。statusの出ていない失敗（時間切れ・接続の切れ）は、届いていることがあるので、再実行の前にplatformの側のrunを見る
@@ -160,7 +185,6 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 | ジョブ | `permissions` |
 |:---|:---|
 | （ワークフローの既定） | なし（`{}`） |
-| `Check image (PR, no push)` | `contents: read` |
 | `Build and push image` | `contents: read`、`packages: write`（GHCRへのpush。既定より広げるのはこれだけ） |
 | `Notify platform` | なし（GitHub Appのtokenだけを使う） |
 
@@ -243,12 +267,12 @@ Vercelダッシュボードから、任意の過去デプロイメントへ即�
 
 ### mainの保護（ruleset `main-protection`）
 
-GitHubのruleset `main-protection`（既定のブランチ `main` に適用）で、CIを通過しないコードが本番デプロイされることを防止する。値は2026-11-29に読んだ設定。
+GitHubのruleset `main-protection`（既定のブランチ `main` に適用）で、CIを通過しないコードが本番デプロイされることを防止する。値は2026-12-02に読んだ設定。
 
 | 設定項目 | 値 |
 |:---|:---|
 | Require status checks to pass before merging | 有効 |
-| Required status checks | `ci` （`ci.yml` の門のジョブ。上の「ジョブ構成」） |
+| Required status checks | `ci` （`ci.yml` の門のジョブ。段とイメージの確かめの結果をまとめる。上の「ジョブ構成」） |
 | Require branches to be up to date before merging | 有効 |
 | ブランチの削除・force push | 禁止 |
 
@@ -257,16 +281,17 @@ GitHubのruleset `main-protection`（既定のブランチ `main` に適用）�
 ```
 PR作成/更新
     ├─→ GitHub Actions (CI): Detect app changes
-    │        ├─→ src/ に触れるとき: lint → type-check → test → build
+    │        ├─→ 判定の範囲（src/・ci.yml・build.yml）に触れるとき（2つは並んで走る）:
+    │        │        ├─→ lint → type-check → test → build
+    │        │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
     │        └─→ ci（結果をまとめる門）
-    ├─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
-    │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
     └─→ Vercel: Preview Deploy
          │
     ci 成功（と gh pr checks がすべて成功）→ PRマージ可能に
          │
     main マージ
     ├─→ Vercel: Production Deploy
+    ├─→ GitHub Actions (CI): 判定の範囲に触れるとき、PRと同じジョブ
     └─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
              └─→ Build and push image（GHCR、server-<SHA7>）→ Notify platform（受け口ができるまでは知らせない）
 ```
