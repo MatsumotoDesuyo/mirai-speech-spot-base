@@ -116,10 +116,28 @@ COMMIT;
 (この写しの時刻は、秒の小数を 6 桁のまま書く。アプリの写しは末尾の 0 を落とす。どちらも同じ時刻として読める)
 
 ## 切り替え (Supabase → MySQL) のデータの移し
-切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。
+切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
 1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
-2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。
-3. `0001_init.sql` を当てた空の `speech_spots` に、`mysql` の CLI で `import.sql` を流す。1 つの transaction で、最後に表ごとの行の数を書き出しの数と照らし、合わなければ止まって取り消される。
+2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。`--history-images` は `--image-base-*` と一緒に使う。
+3. `0001_init.sql` を当てた空の `speech_spots` に、`mysql` の CLI で `import.sql` を流す。
+   - 頭で、接続の `sql_mode` を MySQL 8.4 の既定に決める。サーバーの `sql_mode` (`NO_BACKSLASH_ESCAPES` の有無) によらず、字の中の `\` が同じに読まれる。
+   - 1 つの transaction で、最後に表ごとの行の数を書き出しの数と照らし、合わなければ止まって取り消される。
+4. アプリが書き始める前に、`compare-with-mysql.mjs` で、書き出しと MySQL の行を 4 表の全行・全列で比べる。旗は 2 と同じにする。「違い: 0 件」と「前の公開の URL の頭が残った画像: 0 件」を確かめる。違いがあれば、表と id と列の名前だけを出して 1 で終わる (値は出さない)。
+   ```bash
+   read -rs DB_PASSWORD && export DB_PASSWORD
+   DB_HOST=<…> DB_PORT=<…> DB_USER=<…> DB_NAME=<…> node src/db/convert/compare-with-mysql.mjs export.jsonl \
+     --image-base-from <前の公開の URL> --image-base-to <新しい公開の URL> [--history-images]
+   ```
+5. 道具と別の道で、画像の URL を SQL で数える (`mysql` の CLI)。前の頭が 0 件、新しい頭が画像の数と同じであること。
+   ```sql
+   SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;
+   SELECT SUM(JSON_LENGTH(images)) AS images_total FROM spots;
+   SELECT COUNT(*) AS old_base FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j
+     WHERE LEFT(j.url, CHAR_LENGTH('<前の公開の URL>/')) = '<前の公開の URL>/';
+   SELECT COUNT(*) AS new_base FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j
+     WHERE LEFT(j.url, CHAR_LENGTH('<新しい公開の URL>/')) = '<新しい公開の URL>/';
+   ```
+   `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
 - 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。
 - 履歴の写しの中の画像の URL を書き換えるか (`--history-images`) は、順 9 で MO が決める。
 

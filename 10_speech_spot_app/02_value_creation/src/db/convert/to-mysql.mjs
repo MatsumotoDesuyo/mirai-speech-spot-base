@@ -1,14 +1,18 @@
 // ===========================================
 // 切り替え (my-server#1101 §12 の順 9) のデータの変換: export-from-postgres.sql の書き出し (JSONL) を、MySQL に入れる SQL にする (#73)
 // ===========================================
-// 使い方 (このフォルダの上の src で `pnpm install` した後。mysql2 の escape を使う):
+// 使い方 (このフォルダの上の src で `pnpm install` した後。mysql2 の escape を使う。bash で流す。Windows PowerShell 5.1 の > は、
+// 頭に BOM を付け、改行を CRLF にする):
 //   node db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql
 //   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < import.sql
 // - id・時刻・配列・履歴の写しは、値のまま移す (時刻は UTC の DATETIME(6) の字に直す)。
 // - --image-base-from/--image-base-to: spots.images の各要素の頭 (前の公開の URL + /) を、新しい公開の URL + / に替える。
 //   頭が前の公開の URL でない要素があれば止める。--history-images を付けたときだけ、spot_history の写しの images も替える (MO が決める)。
+//   --history-images は --image-base-from/--image-base-to と一緒に使う (それだけでは何も替えないので止める)。
 // - 値の形が違う行 (時刻の NULL、+00:00 でない時刻、64 字でない api_key_hash、TEXT に入らない長さ など) があれば、
 //   表と id と列だけを出して止める (値は出さない)。
+// - 出す SQL は、頭で接続の sql_mode を MySQL 8.4 の既定 (strict) に決める。字の中の \ の逃がし (mysql2 の escape) が、
+//   サーバーの sql_mode (NO_BACKSLASH_ESCAPES の有無) によらず同じに読まれるように。
 // - 出す SQL は 1 つの transaction。最後に表ごとの行の数を、書き出しの数 (_counts) と照らし、合わなければ
 //   schema_migrations に NULL を入れて止める (mysql の CLI は誤りで止まり、transaction は取り消される)。
 // - 出力 (import.sql) は利用者の IP と API キーの hash を含む。repo に入れない。扱いは platform の dump と同じ。
@@ -37,6 +41,7 @@ for (let i = 0; i < args.length; i++) {
 }
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
 if (Boolean(imageBaseFrom) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は 2 つ一緒に指定してください');
+if (historyImages && !imageBaseFrom) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 const trimBase = (v) => (v ? v.replace(/\/+$/, '') : v);
 const fromPrefix = imageBaseFrom ? `${trimBase(imageBaseFrom)}/` : null;
 const toPrefix = imageBaseTo ? `${trimBase(imageBaseTo)}/` : null;
@@ -206,6 +211,8 @@ const e = (v) => mysql.escape(v);
 const json = (v) => (v === null || v === undefined ? 'NULL' : e(JSON.stringify(v)));
 const out = [];
 out.push('-- #73 の to-mysql.mjs が作った。利用者の IP と API キーの hash を含む。repo に入れない');
+// mysql2 の escape は \ で逃がす。NO_BACKSLASH_ESCAPES のサーバーでも同じに読まれるよう、この接続の sql_mode を決める (\ を含まない文)
+out.push("SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';");
 out.push("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;");
 out.push("SET time_zone = '+00:00';");
 out.push('START TRANSACTION;');
