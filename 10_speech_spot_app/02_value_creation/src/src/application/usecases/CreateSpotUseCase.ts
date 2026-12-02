@@ -31,6 +31,9 @@ export class CreateSpotUseCase {
       throw new AuthenticationError('パスコードが正しくありません');
     }
 
+    // R-SV-09: 画像の URL は字の配列 (Server Action は受けた JSON をそのまま渡すので、形から確かめる)
+    assertImageUrlList(command.imageUrls);
+
     // R-SV-07: 画像枚数制限
     if (command.imageUrls.length > MAX_IMAGES) {
       throw new ImageLimitError(`画像は最大${MAX_IMAGES}枚までです`);
@@ -56,8 +59,16 @@ export class CreateSpotUseCase {
   }
 }
 
+/** R-SV-09: 画像の URL の並びは、字だけの配列でなければ止める (配列でない値、字でない要素 (入れ子の配列を含む) を拒む) */
+export function assertImageUrlList(value: unknown): asserts value is string[] {
+  if (!Array.isArray(value) || value.some((url) => typeof url !== 'string')) {
+    throw new InvalidImageUrlError('画像の URL が正しくありません');
+  }
+}
+
 /** R-SV-09: どれか 1 つでも、画像の公開の URL の下に無ければ止める (公開の URL が読めないときも止める) */
-export function assertImageUrlsUnderPublicUrl(imageUrls: readonly string[], imagePublicUrl: string | undefined): void {
+export function assertImageUrlsUnderPublicUrl(imageUrls: readonly unknown[], imagePublicUrl: string | undefined): void {
+  assertImageUrlList(imageUrls);
   if (imageUrls.length === 0) return;
   const base = ImagePublicUrl.parse(imagePublicUrl);
   if (!base || imageUrls.some((url) => !base.contains(url))) {

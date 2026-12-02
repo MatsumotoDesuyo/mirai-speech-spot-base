@@ -87,7 +87,8 @@ export class SupabaseSpotRepository implements ISpotRepository {
       .order('created_at', { ascending: false });
 
     if (error) {
-      throw new Error('Failed to fetch spots data.');
+      // 元の誤りを cause に残す (GET /api/spots が、誤りの種類 (code) だけをサーバーの記録に出す)
+      throw new Error('Failed to fetch spots data.', { cause: error });
     }
 
     return (data || []) as SpotListItem[];

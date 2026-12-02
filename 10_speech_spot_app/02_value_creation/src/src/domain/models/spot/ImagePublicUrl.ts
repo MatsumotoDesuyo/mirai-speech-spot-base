@@ -4,25 +4,37 @@
  * 値は NEXT_PUBLIC_R2_PUBLIC_URL (上がる画像の URL も src/lib/r2/client.ts の getPublicUrl がこの値で作る)。
  *
  * 「下にある」とは、次のすべてを満たすこと。
- * - http か https の URL で、利用者の名前と合言葉を持たない
- * - origin (protocol・host・port) が公開の URL と同じ
- * - path が公開の URL の path の下 (末尾の / の有無は問わない。getPublicUrl は `${公開の URL}/${key}` を作る)
+ * - 字 (string) である
+ * - 字のままで、公開の URL の字 + `/` で始まる (末尾の / の有無は問わない。getPublicUrl は `${公開の URL}/${key}` を作る)。
+ *   host を字で固めるので、読み手 (ブラウザの URL の読み方か、RFC 3986 の読み方か) によって host が変わる字を通さない
+ * - 制御文字と `\` を含まない (読み手によって、捨てる・`/` と読む、が分かれる字)
+ * - http か https の URL として読め、利用者の名前と合言葉を持たず、origin (protocol・host・port) が公開の URL と同じで、
+ *   path が公開の URL の path の下にある
+ *
+ * 空白・日本語・`#`・`?`・`%`・`@` などは、公開の URL + `/` の後ろにあるなら受ける (host は前の字で決まる)。
+ * 昔の上げ方 (src/lib/r2/client.ts の uploadImage) は、ファイルの名前をそのまま key にしていたので、今ある画像の URL がこれらを含みうる。
  */
 export class ImagePublicUrl {
   private constructor(
+    /** 公開の URL の字 (末尾の / を除いたもの) */
+    private readonly baseText: string,
     private readonly origin: string,
     private readonly basePath: string,
   ) {}
 
   /** 公開の URL を読む。無いか、http・https の URL でないときは null */
   static parse(value: string | undefined | null): ImagePublicUrl | null {
+    if (typeof value !== 'string' || hasUnsafeChar(value)) return null;
     const url = parseHttpUrl(value);
     if (!url) return null;
-    return new ImagePublicUrl(url.origin, url.pathname.replace(/\/+$/, ''));
+    return new ImagePublicUrl(value.replace(/\/+$/, ''), url.origin, url.pathname.replace(/\/+$/, ''));
   }
 
-  /** 画像の URL が、この公開の URL の下にあるか */
-  contains(imageUrl: string): boolean {
+  /** 画像の URL が、この公開の URL の下にあるか (字でない値は、下に無いとみなす) */
+  contains(imageUrl: unknown): boolean {
+    if (typeof imageUrl !== 'string') return false;
+    if (hasUnsafeChar(imageUrl)) return false;
+    if (!imageUrl.startsWith(`${this.baseText}/`)) return false;
     const url = parseHttpUrl(imageUrl);
     if (!url || url.username || url.password) return false;
     if (url.origin !== this.origin) return false;
@@ -31,7 +43,16 @@ export class ImagePublicUrl {
   }
 }
 
-function parseHttpUrl(value: string | undefined | null): URL | null {
+// 制御文字 (C0 と DEL) と \ 。ブラウザの URL の読み方はタブ・改行を捨て、\ を / と読む。ほかの読み方はそうしない
+function hasUnsafeChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
+function parseHttpUrl(value: string): URL | null {
   if (!value) return null;
   let url: URL;
   try {

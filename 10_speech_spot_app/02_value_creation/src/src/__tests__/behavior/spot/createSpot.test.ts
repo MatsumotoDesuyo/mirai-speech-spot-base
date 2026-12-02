@@ -28,6 +28,7 @@ describe('CreateSpot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetRepositories();
+    vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
   });
 
   // ===========================================
@@ -183,6 +184,62 @@ describe('CreateSpot', () => {
         expect(result.error).toBe('画像の URL が正しくありません');
       }
       expect(repos.spot.inserted).toHaveLength(0);
+    });
+
+    it('R-SV-09: 画像の URL の要素が字でなければ拒否される (入れ子の配列に外の URL を混ぜたものを含む)', async () => {
+      const values = [
+        [['https://r2.example.com/spots/a.jpg', 'https://evil.example/x.png']],
+        ['https://r2.example.com/spots/a.jpg', ['https://r2.example.com/spots/b.jpg']],
+        [1],
+        [null],
+        [{ url: 'https://r2.example.com/spots/a.jpg' }],
+      ];
+      for (const value of values) {
+        const formData = buildSpotFormData(VALID_SPOT_DATA);
+        formData.set('imageUrls', JSON.stringify(value));
+        const result = await createSpot(formData);
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('画像の URL が正しくありません');
+      }
+      expect(repos.spot.inserted).toHaveLength(0);
+    });
+
+    it('R-SV-09: 画像の URL の並びが配列でなければ、同じ文言で拒否される', async () => {
+      for (const value of ['"https://r2.example.com/spots/a.jpg"', '{"0":"https://r2.example.com/spots/a.jpg","length":1}', 'null', '1']) {
+        const formData = buildSpotFormData(VALID_SPOT_DATA);
+        formData.set('imageUrls', value);
+        const result = await createSpot(formData);
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('画像の URL が正しくありません');
+      }
+      expect(repos.spot.inserted).toHaveLength(0);
+    });
+
+    it('R-SV-09: 画像の公開の URL が無いか URL でないときは、画像つきの投稿を拒否する', async () => {
+      for (const publicUrl of ['', 'not a url', 'ftp://r2.example.com']) {
+        vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', publicUrl);
+        const result = await createSpot(buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          imageUrls: ['https://r2.example.com/spots/image1.jpg'],
+        }));
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('画像の URL が正しくありません');
+      }
+      vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+      expect(repos.spot.inserted).toHaveLength(0);
+    });
+
+    it('R-SV-09: 画像の公開の URL が無くても、画像なしの投稿は受ける', async () => {
+      vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', '');
+      const result = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: [] }));
+      vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+
+      expect(result.success).toBe(true);
+      expect(repos.spot.inserted).toHaveLength(1);
+      expect(repos.spot.inserted[0].images).toEqual([]);
     });
 
     it('データベースエラーの場合はエラーが返される', async () => {

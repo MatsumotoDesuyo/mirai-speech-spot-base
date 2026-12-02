@@ -81,6 +81,7 @@ describe('ListMapSpots (GET /api/spots)', () => {
   });
 
   it('UC-BM-05: DB から読めないときは 500 を返し、中身を出さない', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     repos.spot.failing = true;
 
     const response = await GET();
@@ -90,5 +91,41 @@ describe('ListMapSpots (GET /api/spots)', () => {
     expect(await response.json()).toEqual({
       error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
     });
+    consoleError.mockRestore();
+  });
+
+  it('UC-BM-05: 読めなかった理由は、誤りの種類と code だけをサーバーの記録に 1 行残す (文言は出さない)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    repos.spot.findAllForMap = async () => {
+      throw new Error('Failed to fetch spots data.', {
+        cause: { code: 'PGRST301', message: 'connect to db.internal.example:5432 failed (key=secret-value)' },
+      });
+    };
+
+    const response = await GET();
+
+    expect(response.status).toBe(500);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    const logged = consoleError.mock.calls[0].join(' ');
+    expect(logged).toContain('/api/spots');
+    expect(logged).toContain('PGRST301');
+    expect(logged).not.toContain('db.internal.example');
+    expect(logged).not.toContain('secret-value');
+    consoleError.mockRestore();
+  });
+
+  it('UC-BM-05: code が無いか、決めた形でない誤りでも、文言を出さずに 1 行残す', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    repos.spot.findAllForMap = async () => {
+      throw Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:3306'), { code: 'bad code with spaces 10.0.0.5' });
+    };
+
+    await GET();
+
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    const logged = consoleError.mock.calls[0].join(' ');
+    expect(logged).toContain('code: なし');
+    expect(logged).not.toContain('10.0.0.5');
+    consoleError.mockRestore();
   });
 });

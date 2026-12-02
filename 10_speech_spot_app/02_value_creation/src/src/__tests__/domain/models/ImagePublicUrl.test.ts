@@ -8,8 +8,8 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       expect(ImagePublicUrl.parse('http://localhost')).not.toBeNull();
     });
 
-    it('無い値・URL でない値・http と https 以外は null', () => {
-      for (const value of [undefined, null, '', 'not a url', 'ftp://r2.example.com', 'data:image/png;base64,AAAA']) {
+    it('無い値・URL でない値・http と https 以外・制御文字や \\ を含む値は null', () => {
+      for (const value of [undefined, null, '', 'not a url', 'ftp://r2.example.com', 'data:image/png;base64,AAAA', 'https://r2.exa\tmple.com', 'https://r2.example.com\\x']) {
         expect(ImagePublicUrl.parse(value)).toBeNull();
       }
     });
@@ -34,9 +34,29 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       expect(base.contains('https://cdn.example.com/imagesX/spots/a.jpg')).toBe(false);
     });
 
-    it('host の大文字と小文字は問わない (URL として同じ)', () => {
+    it('今ある画像の URL の形を受ける: 今の上げ方 (getUploadUrls。名前の英数字と . - のほかは _ に替わる)', () => {
       const base = ImagePublicUrl.parse('https://r2.example.com')!;
-      expect(base.contains('https://R2.Example.com/spots/a.jpg')).toBe(true);
+      for (const url of [
+        'https://r2.example.com/spots/1764400000000-IMG_1234.jpg',
+        'https://r2.example.com/spots/1764400000000-___-___.png',
+        'https://r2.example.com/spots/1764400000000-photo.heic.jpg',
+      ]) {
+        expect(base.contains(url)).toBe(true);
+      }
+    });
+
+    it('今ある画像の URL の形を受ける: 昔の上げ方 (uploadImage。ファイルの名前のまま。日本語・空白・# ? % @ を含みうる)', () => {
+      const base = ImagePublicUrl.parse('https://r2.example.com')!;
+      for (const url of [
+        'https://r2.example.com/spots/1712345678901-写真 テスト.jpg',
+        'https://r2.example.com/spots/1712345678901-スクリーンショット 2026-04-05 10.20.30.png',
+        'https://r2.example.com/spots/1712345678901-a#1.jpg',
+        'https://r2.example.com/spots/1712345678901-a?.jpg',
+        'https://r2.example.com/spots/1712345678901-100%.jpg',
+        'https://r2.example.com/spots/1712345678901-photo@2x.png',
+      ]) {
+        expect(base.contains(url)).toBe(true);
+      }
     });
   });
 
@@ -65,6 +85,31 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
 
     it('URL でない値と、http と https 以外', () => {
       for (const value of ['', 'spots/a.jpg', '/spots/a.jpg', 'javascript:alert(1)', 'data:image/png;base64,AAAA']) {
+        expect(base.contains(value)).toBe(false);
+      }
+    });
+
+    it('読み手によって host が変わる字 (ブラウザの読み方では公開の URL の host、ほかの読み方では別の host になりうる)', () => {
+      for (const value of [
+        'https://r2.example.com\\@evil.example/x.png',
+        'https://r2.example.com\\spots\\a.jpg',
+        'https://r2.exa\tmple.com/spots/a.jpg',
+        'https://r2.example.com/spots/a\n.jpg',
+        ' https://r2.example.com/spots/a.jpg',
+        'https://ｒ2.example.com/spots/a.jpg',
+        'https:r2.example.com/spots/a.jpg',
+        'https:/r2.example.com/spots/a.jpg',
+      ]) {
+        expect(base.contains(value)).toBe(false);
+      }
+    });
+
+    it('host の大文字と小文字の違いも、字のまま比べて拒む (今ある画像の URL は、公開の URL と同じ字で作られる)', () => {
+      expect(base.contains('https://R2.Example.com/spots/a.jpg')).toBe(false);
+    });
+
+    it('字でない値 (入れ子の配列・数・null・オブジェクト)', () => {
+      for (const value of [['https://r2.example.com/spots/a.jpg', 'https://evil.example/x.png'], ['https://r2.example.com/spots/a.jpg'], 1, null, undefined, { toString: () => 'https://r2.example.com/spots/a.jpg' }]) {
         expect(base.contains(value)).toBe(false);
       }
     });

@@ -165,8 +165,13 @@ describe('Supabase のリポジトリ', () => {
       setFromImplementation(() => ({ select: () => ({ order: () => Promise.resolve({ data: null, error: null }) }) }));
       expect(await new SupabaseSpotRepository(client()).findAllForMap()).toEqual([]);
 
-      setFromImplementation(() => ({ select: () => ({ order: () => Promise.resolve({ data: null, error: { message: 'x' } }) }) }));
-      await expect(new SupabaseSpotRepository(client()).findAllForMap()).rejects.toThrow('Failed to fetch spots data.');
+      const dbError = { message: 'x', code: 'PGRST301' };
+      setFromImplementation(() => ({ select: () => ({ order: () => Promise.resolve({ data: null, error: dbError }) }) }));
+      const failed = await new SupabaseSpotRepository(client()).findAllForMap().catch((e: unknown) => e);
+      expect(failed).toBeInstanceOf(Error);
+      expect((failed as Error).message).toBe('Failed to fetch spots data.');
+      // 元の誤りを cause に残す (GET /api/spots が code だけを記録に出す)
+      expect((failed as Error & { cause?: unknown }).cause).toBe(dbError);
     });
   });
 

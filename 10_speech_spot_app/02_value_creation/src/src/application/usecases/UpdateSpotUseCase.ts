@@ -1,6 +1,11 @@
 import { Spot } from '@/domain/models/spot/Spot';
 import type { ISpotRepository } from '@/domain/repositories/ISpotRepository';
-import { AuthenticationError, ImageLimitError, assertImageUrlsUnderPublicUrl } from './CreateSpotUseCase';
+import {
+  AuthenticationError,
+  ImageLimitError,
+  assertImageUrlList,
+  assertImageUrlsUnderPublicUrl,
+} from './CreateSpotUseCase';
 
 const MAX_IMAGES = 10;
 
@@ -36,6 +41,10 @@ export class UpdateSpotUseCase {
     if (!command.spotId) {
       throw new Error('スポットIDが指定されていません');
     }
+
+    // R-SV-09: 画像の URL は字の配列 (今ある画像も、新しい画像も。Server Action は受けた JSON をそのまま渡すので、形から確かめる)
+    assertImageUrlList(command.existingImages);
+    assertImageUrlList(command.newImageUrls);
 
     const allImages = [...command.existingImages, ...command.newImageUrls];
 

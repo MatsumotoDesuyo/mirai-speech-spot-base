@@ -27,6 +27,7 @@ describe('UpdateSpot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetRepositories();
+    vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
   });
 
   // ===========================================
@@ -222,6 +223,65 @@ describe('UpdateSpot', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe('画像の URL が正しくありません');
       expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('R-SV-09: 今ある画像と新しい画像の要素が字でなければ拒否される (入れ子の配列に外の URL を混ぜたものを含む)', async () => {
+      const nested = JSON.stringify([['https://r2.example.com/spots/a.jpg', 'https://evil.example/x.png']]);
+      for (const field of ['existingImages', 'imageUrls']) {
+        const formData = buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: 'existing-spot-id',
+          existingImages: [],
+          imageUrls: [],
+        });
+        formData.set(field, nested);
+        const result = await updateSpot(formData);
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('画像の URL が正しくありません');
+      }
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('R-SV-09: 今ある画像と新しい画像の並びが配列でなければ、同じ文言で拒否される', async () => {
+      for (const field of ['existingImages', 'imageUrls']) {
+        for (const value of ['"https://r2.example.com/spots/a.jpg"', '{"length":1}', 'null']) {
+          const formData = buildSpotFormData({
+            ...VALID_SPOT_DATA,
+            spotId: 'existing-spot-id',
+            existingImages: [],
+            imageUrls: [],
+          });
+          formData.set(field, value);
+          const result = await updateSpot(formData);
+
+          expect(result.success).toBe(false);
+          expect(result.error).toBe('画像の URL が正しくありません');
+        }
+      }
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('R-SV-09: 画像の公開の URL が無いときは、画像つきの編集を拒否し、画像なしの編集は受ける', async () => {
+      vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', '');
+      const withImage = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: 'existing-spot-id',
+        existingImages: ['https://r2.example.com/spots/old-image.jpg'],
+        imageUrls: [],
+      }));
+      const withoutImage = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: 'existing-spot-id',
+        existingImages: [],
+        imageUrls: [],
+      }));
+      vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+
+      expect(withImage.success).toBe(false);
+      expect(withImage.error).toBe('画像の URL が正しくありません');
+      expect(withoutImage.success).toBe(true);
+      expect(repos.spot.updated).toHaveLength(1);
     });
 
     it('データベースエラーの場合はエラーが返される', async () => {
