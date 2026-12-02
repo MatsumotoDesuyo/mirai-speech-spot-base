@@ -14,4 +14,3 @@ next-env.d.ts
 supabase
 Dockerfile
 .dockerignore
-package.json
