@@ -170,7 +170,7 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形を、DB�
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
 | `infrastructure/dbPool.test.ts` | DBの pool の設定（`src/infrastructure/db/pool.ts` の `buildPoolOptions`）。本数 5、5つの環境変数、無いときは名前だけを出して止める、照合順序と時刻帯をそろえる問い合わせ、`mysql2` を 3.26 以降に上げたら `allowPublicKeyRetrieval` を明示しているか | 要らない（設定を作るだけ） |
-| `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
+| `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、pool.ts のモジュールが2つあっても pool はプロセスに1つ（Next の build は Route Handler と Server Action の組でモジュールを別々に持つ。#77 のレビュー1回目）、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
 | `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
 
 ### 3.4. MySQL の結合テスト（Integration Tests）
@@ -233,9 +233,9 @@ pnpm test:coverage
 |:---|:---|:---|
 | 振る舞いテスト | 9 | 93 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 3 | 18 |
+| インフラのテスト | 3 | 19 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 17 |
-| **合計** | **22** | **198**（CIでは 181 が通り、17 が skipped） |
+| **合計** | **22** | **199**（CIでは 182 が通り、17 が skipped） |
 
 ## 7. 関連ドキュメント
 
