@@ -63,7 +63,8 @@
 
 ### 環境
 
-- **Node.js:** 22.x
+- **Node.js:** 24.x（`node-version: 24`。majorだけを書くので、patchはrunnerが持つ版になる。イメージの土台（`Dockerfile`）とVercel（アプリの `package.json` の `engines`）も24。#80）
+- **runner:** `ubuntu-26.04`（`runs-on` を版で固める。`ci.yml`・`build.yml` のどのジョブも同じ。platformのworkflowと同じ形。#80）
 - **パッケージマネージャー:** pnpm 10。版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）で決まる。`pnpm/action-setup` は、その `package.json` を読んで（`package_json_file`）その版を入れる。イメージの `Dockerfile` も同じ `packageManager` を読むので、版の出どころは1つ（#69。前は `version: 10` でその時のpnpm 10の最新を入れ、pnpmが自分で `packageManager` の版に切り替えていた）。`version` は書かない（`packageManager` と字が同じでないと、actionが止まる）。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
 - **権限:** ワークフローの既定は `{}`。checkoutするジョブ（`Detect app changes`・`Lint, Type Check, Test & Build`・`Check image (no push)`）だけ `contents: read`。checkoutは `persist-credentials: false`（#69。`build.yml` と同じ形）
@@ -88,7 +89,7 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 - **Dockerfile:** `10_speech_spot_app/02_value_creation/src/Dockerfile`。buildのcontextはこのフォルダ。`.dockerignore` が、どの深さの `.env*`・`*.pem` も外し、`node_modules`・`.next` なども外す
 - **build:** `next.config.ts` の `output: 'standalone'` で、`.next/standalone/server.js` と要るファイルだけを作る。依存は `pnpm install --frozen-lockfile`（pnpmの版は `packageManager`）
-- **走らせる段:** Docker Official Imageの `node`（Node 22、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmと開発用の依存（eslint・vitest・typescriptなど）は入らない。土台のイメージに付いているnpm・npx・corepack・yarn・yarnpkgは、この段で外す（#66。`node server.js` は使わない）
+- **走らせる段:** Docker Official Imageの `node`（Node 24、Debian trixieのslim。tagとdigestで固める）の上で、`node` の身元（uid 1000）で `node server.js` を走らせる。pnpmと開発用の依存（eslint・vitest・typescriptなど）は入らない。土台のイメージに付いているnpm・npx・corepack・yarn・yarnpkgは、この段で外す（#66。`node server.js` は使わない）
 - **口:** 3000（環境変数 `PORT`）。`HOSTNAME` は `0.0.0.0`
 - **ログ:** stdout
 
@@ -288,6 +289,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 - **Root Directory:** `10_speech_spot_app/02_value_creation/src`
 - **Framework Preset:** Next.js（自動検出）
+- **Node.js:** 24.x（アプリの `package.json` の `engines.node`。Project SettingsのNode.js Versionより先に効く。Settingsの値が24.x以外なら、buildのlogに `Warning: Due to "engines": { "node": "24.x" } in your package.json file, …` の行が出る。#80）
 - **環境変数:** Vercelダッシュボードで設定（[Deployment.md](./Deployment.md) の環境変数一覧を参照）
 
 ### ロールバック
