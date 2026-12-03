@@ -13,6 +13,7 @@
 // - 画像の URL の頭を替えたときは、spots.images (--history-images のときは履歴の写しの images も) に残った前の頭の数を出す (0 のはず)。
 // - 出すのは、表と id と列の名前と数だけ (値は出さない。利用者の IP と API キーの hash を含むため)。違いが 1 つでもあれば 1 で終わる。
 // - 読むだけ (SELECT のほかの文を流さない)。
+// - DB に繋げない・読めないときは、誤りの名前と code だけを出して 2 で終わる (利用者の名前と番地を出さない)。
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
@@ -111,18 +112,32 @@ const actualRow = (table, row) => {
 };
 
 // --- MySQL を読む
-const connection = await mysql.createConnection({
-  host: process.env.DB_HOST,
-  port: Number(process.env.DB_PORT),
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  dateStrings: true,
-  flags: ['-IGNORE_SPACE'],
-});
+// 繋ぐ・読む所の誤りは、名前と code だけを出して止める。mysql2 の文言は、DB の利用者の名前と番地を含むことがある
+// (アプリの記録の 1 行 src/lib/describeError.ts と同じ形。#77 のレビュー 2 回目)
+const describeError = (err) => {
+  const name = typeof err?.name === 'string' && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : 'Error';
+  const rawCode = err?.code ?? err?.cause?.code;
+  const code = typeof rawCode === 'string' && /^[A-Z0-9_]{1,40}$/.test(rawCode) ? rawCode : 'なし';
+  return `${name} (code: ${code})`;
+};
+let connection;
+try {
+  connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT),
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+    dateStrings: true,
+    flags: ['-IGNORE_SPACE'],
+  });
+} catch (err) {
+  fail(`DB に繋げない: ${describeError(err)}`);
+}
 const problems = [];
 const summary = [];
 let oldPrefixLeft = 0;
+let readError = null;
 try {
   await connection.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin, time_zone = '+00:00'");
   for (const table of TABLES) {
@@ -157,9 +172,12 @@ try {
     if (table === 'spot_history' && historyImages) for (const row of mysqlRows) oldPrefixLeft += oldPrefixCount(row.snapshot?.images);
     summary.push(`${table}: 書き出し ${exported[table].length} 行、MySQL ${mysqlRows.length} 行、違う行 ${differing}`);
   }
+} catch (err) {
+  readError = err;
 } finally {
-  await connection.end();
+  await connection.end().catch(() => {});
 }
+if (readError) fail(`DB を読めない: ${describeError(readError)}`);
 if (fromPrefix) {
   summary.push(`前の公開の URL の頭が残った画像: ${oldPrefixLeft} 件 (spots.images${historyImages ? ' と履歴の写し' : ''})`);
   if (oldPrefixLeft > 0) problems.push(`前の公開の URL の頭が ${oldPrefixLeft} 件残っている`);
