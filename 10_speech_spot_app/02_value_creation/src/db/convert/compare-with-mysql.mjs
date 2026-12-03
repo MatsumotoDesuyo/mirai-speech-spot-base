@@ -7,7 +7,7 @@
 //   DB_HOST=<…> DB_PORT=<…> DB_USER=<…> DB_NAME=<…> node db/convert/compare-with-mysql.mjs export.jsonl \
 //     [--image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL>] [--history-images]
 //   旗は to-mysql.mjs に渡したものと同じにする。流すのは import.sql を流した後、アプリが書き始める前。
-//   --image-base-from は繰り返して、前の頭を複数渡せる (to-mysql.mjs と同じく、長い頭から当てる。#77)。頭の値は repo に書かない。
+//   --image-base-from は繰り返して、前の頭を複数渡せる (to-mysql.mjs と同じく、頭どうしが重なると止める。#77)。頭の値は repo に書かない。
 // - 書き出しの各行から、MySQL に入っているはずの行を作り (画像の URL の頭の付け替えは、to-mysql.mjs とは別に書いた)、
 //   MySQL の行と、列ごとに値で比べる。時刻は秒の小数を 6 桁にそろえて比べる。真偽は MySQL の 0/1 を直す。JSON の列は値で比べる。
 // - 書き出しに無い行、MySQL に無い行、列の集まりの違い、書き出しの行の数 (_counts) との違いも数える。
@@ -47,11 +47,13 @@ if (imageBasesFrom.some((v) => !v || v.startsWith('--'))) fail('--image-base-fro
 if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 // 履歴の写しの中の画像の URL も替えた見込みで比べる (MO の決め。my-server#1214)。旗が無くても同じ
 if (imageBasesFrom.length > 0) historyImages = true;
-// 前の頭 (渡した順の番号を持つ)。当てるのは長い頭から
+// 前の頭 (渡した順の番号を持つ)
 const fromPrefixes = imageBasesFrom.map((v, i) => ({ no: i + 1, prefix: `${v.replace(/\/+$/, '')}/`, left: 0 }));
-const fromByLength = [...fromPrefixes].sort((a, b) => b.prefix.length - a.prefix.length);
 const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${imageBaseTo.replace(/\/+$/, '')}/` : null;
+// 頭どうし (前の頭と新しい頭も) が重なる (同じか、片方がもう片方の頭) ときは止める。どの頭に当たるかが 1 つに決まるように
+const allPrefixes = [...fromPrefixes.map((f) => f.prefix), ...(toPrefix ? [toPrefix] : [])];
+if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b)))) fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
 
 const ENV_NAMES = ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'];
 const missing = ENV_NAMES.filter((name) => !process.env[name]);
@@ -89,7 +91,7 @@ const time = (pattern, side) => (value) => {
 };
 const pgTime = time(PG_TIME, '書き出し');
 const myTime = time(MY_TIME, 'MySQL');
-const fromOf = (url) => (typeof url === 'string' ? fromByLength.find((f) => url.startsWith(f.prefix)) : undefined);
+const fromOf = (url) => (typeof url === 'string' ? fromPrefixes.find((f) => url.startsWith(f.prefix)) : undefined);
 const rewrite = (images) => (fromPrefix && Array.isArray(images)
   ? images.map((url) => { const f = fromOf(url); return f ? toPrefix + url.slice(f.prefix.length) : url; })
   : images);

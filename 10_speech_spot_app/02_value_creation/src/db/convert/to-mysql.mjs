@@ -7,7 +7,7 @@
 //   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < import.sql
 // - id・時刻・配列・履歴の写しは、値のまま移す (時刻は UTC の DATETIME(6) の字に直す)。
 // - --image-base-from/--image-base-to: spots.images の各要素の頭 (前の頭 + /) を、新しい公開の URL + / に替える。
-//   --image-base-from は繰り返して、前の頭を複数渡せる (どれも --image-base-to に替える。長い頭から当てる。#77)。
+//   --image-base-from は繰り返して、前の頭を複数渡せる (どれも --image-base-to に替える。#77)。頭どうしが重なる (同じか、片方がもう片方の頭) と止める。
 //   渡したどの頭でもない要素があれば止める。spot_history の写しの images も替える (MO の決め。my-server#1214。#77)。
 //   頭の値 (ホストの名前) は repo に書かない。当日に命令の引数で渡す。出力には頭の番号 (渡した順) と数だけを出す。
 //   --history-images は、前の命令のために同じ意味で受ける。--image-base-from/--image-base-to と一緒に使う (それだけでは止める)。
@@ -50,11 +50,13 @@ if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --i
 // 履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。旗が無くても替える
 if (imageBasesFrom.length > 0) historyImages = true;
 const trimBase = (v) => (v ? v.replace(/\/+$/, '') : v);
-// 前の頭 (渡した順の番号を持つ)。当てるのは長い頭から
+// 前の頭 (渡した順の番号を持つ)
 const fromPrefixes = imageBasesFrom.map((v, i) => ({ no: i + 1, prefix: `${trimBase(v)}/`, spots: 0, history: 0 }));
-const fromByLength = [...fromPrefixes].sort((a, b) => b.prefix.length - a.prefix.length);
 const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${trimBase(imageBaseTo)}/` : null;
+// 頭どうし (前の頭と新しい頭も) が重なる (同じか、片方がもう片方の頭) ときは止める。どの頭に当たるかが 1 つに決まるように
+const allPrefixes = [...fromPrefixes.map((f) => f.prefix), ...(toPrefix ? [toPrefix] : [])];
+if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b)))) fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PG_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,6})?\+00:00$/;
@@ -104,7 +106,7 @@ const stringArray = (table, id, column, value, { nullable }) => {
 const rewriteImages = (table, id, column, images) => {
   if (!fromPrefix || !Array.isArray(images)) return images;
   return images.map((url) => {
-    const from = typeof url === 'string' ? fromByLength.find((f) => url.startsWith(f.prefix)) : undefined;
+    const from = typeof url === 'string' ? fromPrefixes.find((f) => url.startsWith(f.prefix)) : undefined;
     if (!from) {
       problem(table, id, column, '渡した前の頭のどれの下にも無い画像の URL がある');
       return url;
