@@ -18,7 +18,6 @@
 // - 読むだけ (SELECT のほかの文を流さない)。
 // - DB に繋げない・読めないときは、誤りの名前と code だけを出して 2 で終わる (利用者の名前と番地を出さない)。
 import fs from 'node:fs';
-import readline from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
 import mysql from 'mysql2/promise';
 
@@ -63,9 +62,10 @@ if (missing.length > 0) fail(`DB の接続の環境変数がありません: ${m
 const TABLES = ['spots', 'spot_history', 'api_keys', 'api_access_logs'];
 const exported = Object.fromEntries(TABLES.map((t) => [t, []]));
 const counts = {};
-const lines = readline.createInterface({ input: fs.createReadStream(input, 'utf8'), crlfDelay: Infinity });
+// 行は \n だけで分ける。Node 24 の readline は、字の中の U+2028・U+2029 でも行を分ける (Postgres の JSON は、この 2 つの字を逃がさない。#77)
 let lineNo = 0;
-for await (const line of lines) {
+for (const rawLine of fs.readFileSync(input, 'utf8').split('\n')) {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
   lineNo++;
   if (!line.trim()) continue;
   let rec;

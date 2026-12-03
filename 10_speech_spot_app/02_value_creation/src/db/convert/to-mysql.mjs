@@ -12,7 +12,8 @@
 //   頭の値 (ホストの名前) は repo に書かない。当日に命令の引数で渡す。出力には頭の番号 (渡した順) と数だけを出す。
 //   --history-images は、前の命令のために同じ意味で受ける。--image-base-from/--image-base-to と一緒に使う (それだけでは止める)。
 // - JSON の列の中の小数 (履歴の写しの lat・lng など) は、double のまま入れる。MySQL 8.4 は JSON の字を読むとき、17 桁の小数を
-//   1 ulp ずらして保存することがある (#77)。整数でない数は、JSON_SET で double の literal (指数の形。SQL の読みは正しく丸める) から入れ直す。
+//   1 ulp ずらして保存することがある (#77)。安全な整数でない数 (小数と、絶対値が 2^53 以上の数) は、JSON_SET で double の literal
+//   (指数の形。SQL の読みは正しく丸める) から入れ直す。
 // - 値の形が違う行 (時刻の NULL、+00:00 でない時刻、64 字でない api_key_hash、TEXT に入らない長さ など) があれば、
 //   表と id と列だけを出して止める (値は出さない)。
 // - 出す SQL は、頭で接続の sql_mode を MySQL 8.4 の既定 (strict) に決める。字の中の \ の逃がし (mysql2 の escape) が、
@@ -21,7 +22,6 @@
 //   schema_migrations に NULL を入れて止める (mysql の CLI は誤りで止まり、transaction は取り消される)。
 // - 出力 (import.sql) は利用者の IP と API キーの hash を含む。repo に入れない。扱いは platform の dump と同じ。
 import fs from 'node:fs';
-import readline from 'node:readline';
 import mysql from 'mysql2';
 
 const fail = (message) => {
@@ -119,9 +119,10 @@ const rewriteImages = (table, id, column, images) => {
 const rows = { spots: [], spot_history: [], api_keys: [], api_access_logs: [] };
 const counts = {};
 
-const lines = readline.createInterface({ input: fs.createReadStream(input, 'utf8'), crlfDelay: Infinity });
+// 行は \n だけで分ける。Node 24 の readline は、字の中の U+2028・U+2029 でも行を分ける (Postgres の JSON は、この 2 つの字を逃がさない。#77)
 let lineNo = 0;
-for await (const line of lines) {
+for (const rawLine of fs.readFileSync(input, 'utf8').split('\n')) {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
   lineNo++;
   if (!line.trim()) continue;
   let rec;
@@ -222,11 +223,12 @@ if (problems.length > 0) {
 
 // --- SQL を出す
 const e = (v) => mysql.escape(v);
-// JSON の字の中の整数でない数を、JSON の path と値の組にして集める
+// JSON の字の中の、安全な整数 (絶対値が 2^53 未満の整数) でない数を、JSON の path と値の組にして集める。
+// 小数のほか、2^64 を超える整数の値も、MySQL が JSON の字を読むときにずらすことがある (#77 のレビュー 3 回目の任意 1)
 const jsonPath = (keys) => `$${keys.map((k) => (typeof k === 'number' ? `[${k}]` : `.${JSON.stringify(k)}`)).join('')}`;
 const nonIntegerNumbers = (value, keys = [], found = []) => {
   if (typeof value === 'number') {
-    if (!Number.isInteger(value)) found.push([jsonPath(keys), value]);
+    if (!Number.isSafeInteger(value)) found.push([jsonPath(keys), value]);
   } else if (Array.isArray(value)) {
     value.forEach((v, i) => nonIntegerNumbers(v, [...keys, i], found));
   } else if (value && typeof value === 'object') {
@@ -235,7 +237,7 @@ const nonIntegerNumbers = (value, keys = [], found = []) => {
   return found;
 };
 let exactDoubles = 0;
-// JSON の列の値。整数でない数は、MySQL が JSON の字を読むときにずらさないよう、double の literal から JSON_SET で入れ直す
+// JSON の列の値。安全な整数でない数は、MySQL が JSON の字を読むときにずらさないよう、double の literal から JSON_SET で入れ直す
 const json = (v) => {
   if (v === null || v === undefined) return 'NULL';
   const text = e(JSON.stringify(v));

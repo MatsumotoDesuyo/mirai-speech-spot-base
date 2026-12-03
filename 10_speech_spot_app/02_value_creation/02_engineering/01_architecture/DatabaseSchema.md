@@ -86,7 +86,7 @@ platform の利用者は trigger と stored function を作れないので、前
 
 ## JSON の中の小数
 - MySQL 8.4 (8.4.13 で確かめた) は、JSON の字を JSON の値に読むとき、17 桁の小数 (地図で選んだ緯度・経度など) を 1 ulp ずらして保存することがある。手元の数え: 全部の桁の緯度 (20〜46) で 2 万のうち 1,487、経度 (122〜154) で 2 万のうち 1,937。6 桁までの小数と整数はずれない。DOUBLE の列 (`spots.lat`・`lng`) と、SQL の double の値から入れた JSON の値はずれない (#77)。
-- だから、JSON の列に小数を入れるときは、double のまま `JSON_SET` で入れ直す。アプリの履歴の写し (`MySqlSpotRepository.ts` の `lat`・`lng`) と、切り替えの変換 (`to-mysql.mjs`。JSON の列の中の整数でない数を全部) がそうしている。下の「手で変えるとき」の SQL は、`JSON_OBJECT` に列の値をそのまま渡すので当たらない。
+- だから、JSON の列に小数を入れるときは、double のまま `JSON_SET` で入れ直す。アプリの履歴の写し (`MySqlSpotRepository.ts` の `lat`・`lng`) と、切り替えの変換 (`to-mysql.mjs`。JSON の列の中の安全な整数でない数 (小数と、絶対値が 2^53 以上の数) を全部) がそうしている。下の「手で変えるとき」の SQL は、`JSON_OBJECT` に列の値をそのまま渡すので当たらない。
 
 ## 照合順序
 - database の既定 `utf8mb4_0900_bin` を、表と列が受け継ぐ (列ごとには書かない)。等しいかどうかを字のまま比べる (前の Postgres と同じ結果)。
@@ -143,14 +143,7 @@ COMMIT;
      WHERE LEFT(j.url, CHAR_LENGTH('<前の頭>/')) = '<前の頭>/';
    SELECT COUNT(*) AS new_base FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j
      WHERE LEFT(j.url, CHAR_LENGTH('<新しい公開の URL>/')) = '<新しい公開の URL>/';
-   SELECT COUNT(*) AS history_old_base FROM spot_history, JSON_TABLE(spot_history.snapshot, '$.images[*]' COLUMNS (url TEXT PATH '   `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
-- 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。
-- 履歴の写しの中の画像の URL は、書き換えると MO が決めた (my-server#1214。このアプリの #48 の issuecomment-7362527602 の 2)。2 と 4 の道具は、旗が無くても履歴の中も替える (替えた見込みで比べる)。
-
-## 戻すとき
-- 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
-- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。
-)) AS j
+   SELECT COUNT(*) AS history_old_base FROM spot_history, JSON_TABLE(spot_history.snapshot, '$.images[*]' COLUMNS (url TEXT PATH '$')) AS j
      WHERE LEFT(j.url, CHAR_LENGTH('<前の頭>/')) = '<前の頭>/';
    ```
    `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
