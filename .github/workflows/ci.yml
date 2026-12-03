@@ -26,7 +26,7 @@ jobs:
   # pull_request を paths で絞ると、飛ばされた PR で required check `ci` が Pending のまま残るので、絞りはここで行う。
   changes:
     name: Detect app changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
@@ -86,7 +86,7 @@ jobs:
     name: Lint, Type Check, Test & Build
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     defaults:
@@ -105,9 +105,10 @@ jobs:
         with:
           package_json_file: 10_speech_spot_app/02_value_creation/src/package.json
 
+      # Node の major は、イメージの土台 (Dockerfile) と Vercel (アプリの package.json の engines) と同じ 24 (#80)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: 10_speech_spot_app/02_value_creation/src/pnpm-lock.yaml
 
@@ -149,7 +150,7 @@ jobs:
     name: Check image (no push)
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -305,7 +306,7 @@ jobs:
     name: ci
     needs: [changes, app, image]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Check results
