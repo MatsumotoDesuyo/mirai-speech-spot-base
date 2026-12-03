@@ -3,11 +3,13 @@
 // ===========================================
 // 使い方 (このフォルダの上の src で `pnpm install` した後。mysql2 の escape を使う。bash で流す。Windows PowerShell 5.1 の > は、
 // 頭に BOM を付け、改行を CRLF にする):
-//   node db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql
+//   node db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL>] [--history-images] > import.sql
 //   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < import.sql
 // - id・時刻・配列・履歴の写しは、値のまま移す (時刻は UTC の DATETIME(6) の字に直す)。
-// - --image-base-from/--image-base-to: spots.images の各要素の頭 (前の公開の URL + /) を、新しい公開の URL + / に替える。
-//   頭が前の公開の URL でない要素があれば止める。spot_history の写しの images も替える (MO の決め。my-server#1214。#77)。
+// - --image-base-from/--image-base-to: spots.images の各要素の頭 (前の頭 + /) を、新しい公開の URL + / に替える。
+//   --image-base-from は繰り返して、前の頭を複数渡せる (どれも --image-base-to に替える。長い頭から当てる。#77)。
+//   渡したどの頭でもない要素があれば止める。spot_history の写しの images も替える (MO の決め。my-server#1214。#77)。
+//   頭の値 (ホストの名前) は repo に書かない。当日に命令の引数で渡す。出力には頭の番号 (渡した順) と数だけを出す。
 //   --history-images は、前の命令のために同じ意味で受ける。--image-base-from/--image-base-to と一緒に使う (それだけでは止める)。
 // - JSON の列の中の小数 (履歴の写しの lat・lng など) は、double のまま入れる。MySQL 8.4 は JSON の字を読むとき、17 桁の小数を
 //   1 ulp ずらして保存することがある (#77)。整数でない数は、JSON_SET で double の literal (指数の形。SQL の読みは正しく丸める) から入れ直す。
@@ -29,12 +31,12 @@ const fail = (message) => {
 
 const args = process.argv.slice(2);
 let input;
-let imageBaseFrom;
+const imageBasesFrom = [];
 let imageBaseTo;
 let historyImages = false;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
-  if (arg === '--image-base-from') imageBaseFrom = args[++i];
+  if (arg === '--image-base-from') imageBasesFrom.push(args[++i]);
   else if (arg === '--image-base-to') imageBaseTo = args[++i];
   else if (arg === '--history-images') historyImages = true;
   else if (arg.startsWith('--')) fail(`知らない旗: ${arg}`);
@@ -42,12 +44,16 @@ for (let i = 0; i < args.length; i++) {
   else fail('書き出しのファイルは 1 つだけ指定してください');
 }
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
-if (Boolean(imageBaseFrom) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は 2 つ一緒に指定してください');
-if (historyImages && !imageBaseFrom) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+if ((imageBasesFrom.length > 0) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は一緒に指定してください');
+if (imageBasesFrom.some((v) => !v || v.startsWith('--'))) fail('--image-base-from の値がありません');
+if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 // 履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。旗が無くても替える
-if (imageBaseFrom) historyImages = true;
+if (imageBasesFrom.length > 0) historyImages = true;
 const trimBase = (v) => (v ? v.replace(/\/+$/, '') : v);
-const fromPrefix = imageBaseFrom ? `${trimBase(imageBaseFrom)}/` : null;
+// 前の頭 (渡した順の番号を持つ)。当てるのは長い頭から
+const fromPrefixes = imageBasesFrom.map((v, i) => ({ no: i + 1, prefix: `${trimBase(v)}/`, spots: 0, history: 0 }));
+const fromByLength = [...fromPrefixes].sort((a, b) => b.prefix.length - a.prefix.length);
+const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${trimBase(imageBaseTo)}/` : null;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -98,11 +104,13 @@ const stringArray = (table, id, column, value, { nullable }) => {
 const rewriteImages = (table, id, column, images) => {
   if (!fromPrefix || !Array.isArray(images)) return images;
   return images.map((url) => {
-    if (typeof url !== 'string' || !url.startsWith(fromPrefix)) {
-      problem(table, id, column, '前の公開の URL の下に無い画像の URL がある');
+    const from = typeof url === 'string' ? fromByLength.find((f) => url.startsWith(f.prefix)) : undefined;
+    if (!from) {
+      problem(table, id, column, '渡した前の頭のどれの下にも無い画像の URL がある');
       return url;
     }
-    return toPrefix + url.slice(fromPrefix.length);
+    from[table === 'spots' ? 'spots' : 'history']++;
+    return toPrefix + url.slice(from.prefix.length);
   });
 };
 
@@ -268,6 +276,7 @@ out.push("SELECT 'spots' AS t, COUNT(*) AS n FROM spots UNION ALL SELECT 'spot_h
 process.stdout.write(`${out.join('\n')}\n`);
 process.stderr.write(
   `作った: spots ${spots.length}、spot_history ${history.length}、api_keys ${keys.length}、api_access_logs ${logs.length}` +
-  `${fromPrefix ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''})` : ''}` +
+  `${fromPrefix ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''}。` +
+    `前の頭ごと: ${fromPrefixes.map((f) => `頭 ${f.no} は spots ${f.spots}・履歴 ${f.history}`).join('、')})` : ''}` +
   `、JSON の中の小数 ${exactDoubles} 個を double のまま入れた\n`,
 );

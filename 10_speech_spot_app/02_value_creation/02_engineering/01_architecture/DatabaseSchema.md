@@ -122,24 +122,36 @@ COMMIT;
 ## 切り替え (Supabase → MySQL) のデータの移し
 切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
 1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
-2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。画像の頭を替えるときは、履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。`--history-images` は前の命令のために同じ意味で受ける (`--image-base-*` と一緒に使う)。JSON の列の中の小数は、double のまま入れる (上の「JSON の中の小数」)。
+2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。
+   - 前の頭は複数渡せる (`--image-base-from` を繰り返す。どれも新しい公開の URL に替える)。渡したどの頭の下にも無い画像の URL があれば止まる。出力には、頭ごと (渡した順の番号) に替えた数を出す。
+   - 頭の値 (ホストの名前) は repo に書かない。当日に命令の引数で渡す。
+   - 画像の頭を替えるときは、履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。`--history-images` は前の命令のために同じ意味で受ける (`--image-base-*` と一緒に使う)。JSON の列の中の小数は、double のまま入れる (上の「JSON の中の小数」)。
 3. `0001_init.sql` を当てた空の `speech_spots` に、`mysql` の CLI で `import.sql` を流す。
    - 頭で、接続の `sql_mode` を MySQL 8.4 の既定に決める。サーバーの `sql_mode` (`NO_BACKSLASH_ESCAPES` の有無) によらず、字の中の `\` が同じに読まれる。
    - 1 つの transaction で、最後に表ごとの行の数を書き出しの数と照らし、合わなければ止まって取り消される。
-4. アプリが書き始める前に、`compare-with-mysql.mjs` で、書き出しと MySQL の行を 4 表の全行・全列で比べる。旗は 2 と同じにする。小数も double のまま比べる (1 ulp の違いも違いとして出す)。「違い: 0 件」と「前の公開の URL の頭が残った画像: 0 件」を確かめる。違いがあれば、表と id と列の名前だけを出して 1 で終わる (値は出さない)。
+4. アプリが書き始める前に、`compare-with-mysql.mjs` で、書き出しと MySQL の行を 4 表の全行・全列で比べる。旗は 2 と同じにする。小数も double のまま比べる (1 ulp の違いも違いとして出す)。「違い: 0 件」と「前の公開の URL の頭が残った画像: 0 件」(前の頭ごとの数も 0) を確かめる。違いがあれば、表と id と列の名前だけを出して 1 で終わる (値は出さない)。
    ```bash
    read -rs DB_PASSWORD && export DB_PASSWORD
    DB_HOST=<…> DB_PORT=<…> DB_USER=<…> DB_NAME=<…> node src/db/convert/compare-with-mysql.mjs export.jsonl \
-     --image-base-from <前の公開の URL> --image-base-to <新しい公開の URL> [--history-images]
+     --image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL> [--history-images]
    ```
-5. 道具と別の道で、画像の URL を SQL で数える (`mysql` の CLI)。前の頭が 0 件、新しい頭が画像の数と同じであること。
+5. 道具と別の道で、画像の URL を SQL で数える (`mysql` の CLI)。`spots` は、前の頭がどれも 0 件、新しい頭が画像の数と同じであること。履歴の写しの中も、前の頭がどれも 0 件であること。前の頭が複数あるときは、頭ごとに流す。
    ```sql
    SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;
    SELECT SUM(JSON_LENGTH(images)) AS images_total FROM spots;
    SELECT COUNT(*) AS old_base FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j
-     WHERE LEFT(j.url, CHAR_LENGTH('<前の公開の URL>/')) = '<前の公開の URL>/';
+     WHERE LEFT(j.url, CHAR_LENGTH('<前の頭>/')) = '<前の頭>/';
    SELECT COUNT(*) AS new_base FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j
      WHERE LEFT(j.url, CHAR_LENGTH('<新しい公開の URL>/')) = '<新しい公開の URL>/';
+   SELECT COUNT(*) AS history_old_base FROM spot_history, JSON_TABLE(spot_history.snapshot, '$.images[*]' COLUMNS (url TEXT PATH '   `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
+- 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。
+- 履歴の写しの中の画像の URL は、書き換えると MO が決めた (my-server#1214。このアプリの #48 の issuecomment-7362527602 の 2)。2 と 4 の道具は、旗が無くても履歴の中も替える (替えた見込みで比べる)。
+
+## 戻すとき
+- 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
+- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。
+)) AS j
+     WHERE LEFT(j.url, CHAR_LENGTH('<前の頭>/')) = '<前の頭>/';
    ```
    `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
 - 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。

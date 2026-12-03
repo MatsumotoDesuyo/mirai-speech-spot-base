@@ -5,13 +5,14 @@
 // 使い方 (このフォルダの上の src で `pnpm install` した後。mysql2 を使う。bash で流す):
 //   read -rs DB_PASSWORD && export DB_PASSWORD    # 合言葉は打つだけ (引数と履歴に残さない)
 //   DB_HOST=<…> DB_PORT=<…> DB_USER=<…> DB_NAME=<…> node db/convert/compare-with-mysql.mjs export.jsonl \
-//     [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images]
+//     [--image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL>] [--history-images]
 //   旗は to-mysql.mjs に渡したものと同じにする。流すのは import.sql を流した後、アプリが書き始める前。
+//   --image-base-from は繰り返して、前の頭を複数渡せる (to-mysql.mjs と同じく、長い頭から当てる。#77)。頭の値は repo に書かない。
 // - 書き出しの各行から、MySQL に入っているはずの行を作り (画像の URL の頭の付け替えは、to-mysql.mjs とは別に書いた)、
 //   MySQL の行と、列ごとに値で比べる。時刻は秒の小数を 6 桁にそろえて比べる。真偽は MySQL の 0/1 を直す。JSON の列は値で比べる。
 // - 書き出しに無い行、MySQL に無い行、列の集まりの違い、書き出しの行の数 (_counts) との違いも数える。
 // - 小数も double のまま比べる (1 ulp の違いも違いとして出す。to-mysql.mjs は JSON の中の小数を double のまま入れる。#77)。
-// - 画像の URL の頭を替えたときは、spots.images と履歴の写しの images に残った前の頭の数を出す (0 のはず)。
+// - 画像の URL の頭を替えたときは、spots.images と履歴の写しの images に残った前の頭の数を、合わせてと頭ごと (渡した順の番号) に出す (0 のはず)。
 //   履歴の写しの中も替えた見込みで比べる (MO の決め。my-server#1214)。--history-images は、前の命令のために同じ意味で受ける。
 // - 出すのは、表と id と列の名前と数だけ (値は出さない。利用者の IP と API キーの hash を含むため)。違いが 1 つでもあれば 1 で終わる。
 // - 読むだけ (SELECT のほかの文を流さない)。
@@ -28,12 +29,12 @@ const fail = (message) => {
 
 const args = process.argv.slice(2);
 let input;
-let imageBaseFrom;
+const imageBasesFrom = [];
 let imageBaseTo;
 let historyImages = false;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
-  if (arg === '--image-base-from') imageBaseFrom = args[++i];
+  if (arg === '--image-base-from') imageBasesFrom.push(args[++i]);
   else if (arg === '--image-base-to') imageBaseTo = args[++i];
   else if (arg === '--history-images') historyImages = true;
   else if (arg.startsWith('--')) fail(`知らない旗: ${arg}`);
@@ -41,11 +42,15 @@ for (let i = 0; i < args.length; i++) {
   else fail('書き出しのファイルは 1 つだけ指定してください');
 }
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
-if (Boolean(imageBaseFrom) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は 2 つ一緒に指定してください');
-if (historyImages && !imageBaseFrom) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+if ((imageBasesFrom.length > 0) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は一緒に指定してください');
+if (imageBasesFrom.some((v) => !v || v.startsWith('--'))) fail('--image-base-from の値がありません');
+if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 // 履歴の写しの中の画像の URL も替えた見込みで比べる (MO の決め。my-server#1214)。旗が無くても同じ
-if (imageBaseFrom) historyImages = true;
-const fromPrefix = imageBaseFrom ? `${imageBaseFrom.replace(/\/+$/, '')}/` : null;
+if (imageBasesFrom.length > 0) historyImages = true;
+// 前の頭 (渡した順の番号を持つ)。当てるのは長い頭から
+const fromPrefixes = imageBasesFrom.map((v, i) => ({ no: i + 1, prefix: `${v.replace(/\/+$/, '')}/`, left: 0 }));
+const fromByLength = [...fromPrefixes].sort((a, b) => b.prefix.length - a.prefix.length);
+const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${imageBaseTo.replace(/\/+$/, '')}/` : null;
 
 const ENV_NAMES = ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'];
@@ -84,12 +89,18 @@ const time = (pattern, side) => (value) => {
 };
 const pgTime = time(PG_TIME, '書き出し');
 const myTime = time(MY_TIME, 'MySQL');
+const fromOf = (url) => (typeof url === 'string' ? fromByLength.find((f) => url.startsWith(f.prefix)) : undefined);
 const rewrite = (images) => (fromPrefix && Array.isArray(images)
-  ? images.map((url) => (typeof url === 'string' && url.startsWith(fromPrefix) ? toPrefix + url.slice(fromPrefix.length) : url))
+  ? images.map((url) => { const f = fromOf(url); return f ? toPrefix + url.slice(f.prefix.length) : url; })
   : images);
-const oldPrefixCount = (images) => (fromPrefix && Array.isArray(images)
-  ? images.filter((url) => typeof url === 'string' && url.startsWith(fromPrefix) && !url.startsWith(toPrefix)).length
-  : 0);
+// 前の頭が残った要素を、頭ごとに数える (新しい頭の下のものは数えない)
+const countOldPrefixes = (images) => {
+  if (!fromPrefix || !Array.isArray(images)) return;
+  for (const url of images) {
+    const f = fromOf(url);
+    if (f && !url.startsWith(toPrefix)) f.left++;
+  }
+};
 
 const TIME_COLUMNS = {
   spots: ['created_at', 'updated_at'],
@@ -140,7 +151,6 @@ try {
 }
 const problems = [];
 const summary = [];
-let oldPrefixLeft = 0;
 let readError = null;
 try {
   await connection.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin, time_zone = '+00:00'");
@@ -172,8 +182,8 @@ try {
     }
     if (!(table in counts)) problems.push(`${table}: 書き出しに行の数 (_counts) が無い`);
     else if (counts[table] !== mysqlRows.length) problems.push(`${table}: MySQL の行 ${mysqlRows.length} と、書き出しの行の数 ${counts[table]} が合わない`);
-    if (table === 'spots') for (const row of mysqlRows) oldPrefixLeft += oldPrefixCount(row.images);
-    if (table === 'spot_history' && historyImages) for (const row of mysqlRows) oldPrefixLeft += oldPrefixCount(row.snapshot?.images);
+    if (table === 'spots') for (const row of mysqlRows) countOldPrefixes(row.images);
+    if (table === 'spot_history' && historyImages) for (const row of mysqlRows) countOldPrefixes(row.snapshot?.images);
     summary.push(`${table}: 書き出し ${exported[table].length} 行、MySQL ${mysqlRows.length} 行、違う行 ${differing}`);
   }
 } catch (err) {
@@ -183,8 +193,10 @@ try {
 }
 if (readError) fail(`DB を読めない: ${describeError(readError)}`);
 if (fromPrefix) {
-  summary.push(`前の公開の URL の頭が残った画像: ${oldPrefixLeft} 件 (spots.images${historyImages ? ' と履歴の写し' : ''})`);
-  if (oldPrefixLeft > 0) problems.push(`前の公開の URL の頭が ${oldPrefixLeft} 件残っている`);
+  const oldPrefixLeft = fromPrefixes.reduce((n, f) => n + f.left, 0);
+  const byPrefix = fromPrefixes.map((f) => `頭 ${f.no}: ${f.left}`).join('、');
+  summary.push(`前の公開の URL の頭が残った画像: ${oldPrefixLeft} 件 (spots.images${historyImages ? ' と履歴の写し' : ''}。前の頭ごと: ${byPrefix})`);
+  if (oldPrefixLeft > 0) problems.push(`前の公開の URL の頭が ${oldPrefixLeft} 件残っている (前の頭ごと: ${byPrefix})`);
 }
 process.stdout.write(`${summary.join('\n')}\n`);
 if (problems.length > 0) {
