@@ -84,6 +84,10 @@ platform の利用者は trigger と stored function を作れないので、前
 - DB は UTC の `DATETIME(6)` で持つ。接続ごとに `time_zone` を `+00:00` にそろえる (`src/infrastructure/db/pool.ts`)。
 - API (`/api/spots`・`/api/v1/spots`) と画面に返す時刻と、履歴の写しの時刻は、前 (Postgres の JSON) と同じ形 `YYYY-MM-DDTHH:MM:SS[.小数]+00:00` (秒の小数は 6 桁まで、末尾の 0 は落とす。`src/infrastructure/db/timestamps.ts`)。
 
+## JSON の中の小数
+- MySQL 8.4 (8.4.13 で確かめた) は、JSON の字を JSON の値に読むとき、17 桁の小数 (地図で選んだ緯度・経度など) を 1 ulp ずらして保存することがある。手元の数え: 全部の桁の緯度 (20〜46) で 2 万のうち 1,487、経度 (122〜154) で 2 万のうち 1,937。6 桁までの小数と整数はずれない。DOUBLE の列 (`spots.lat`・`lng`) と、SQL の double の値から入れた JSON の値はずれない (#77)。
+- だから、JSON の列に小数を入れるときは、double のまま `JSON_SET` で入れ直す。アプリの履歴の写し (`MySqlSpotRepository.ts` の `lat`・`lng`) と、切り替えの変換 (`to-mysql.mjs`。JSON の列の中の整数でない数を全部) がそうしている。下の「手で変えるとき」の SQL は、`JSON_OBJECT` に列の値をそのまま渡すので当たらない。
+
 ## 照合順序
 - database の既定 `utf8mb4_0900_bin` を、表と列が受け継ぐ (列ごとには書かない)。等しいかどうかを字のまま比べる (前の Postgres と同じ結果)。
 - 接続の照合順序も、接続ごとの初めに `SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin` でそろえる (`mysql2` は接続の始めにこの照合順序を選べない)。SQL には値どうしの比べを書かない (比べはどれも列と値)。
@@ -118,11 +122,11 @@ COMMIT;
 ## 切り替え (Supabase → MySQL) のデータの移し
 切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
 1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
-2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。`--history-images` は `--image-base-*` と一緒に使う。
+2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の公開の URL> --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。画像の頭を替えるときは、履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。`--history-images` は前の命令のために同じ意味で受ける (`--image-base-*` と一緒に使う)。JSON の列の中の小数は、double のまま入れる (上の「JSON の中の小数」)。
 3. `0001_init.sql` を当てた空の `speech_spots` に、`mysql` の CLI で `import.sql` を流す。
    - 頭で、接続の `sql_mode` を MySQL 8.4 の既定に決める。サーバーの `sql_mode` (`NO_BACKSLASH_ESCAPES` の有無) によらず、字の中の `\` が同じに読まれる。
    - 1 つの transaction で、最後に表ごとの行の数を書き出しの数と照らし、合わなければ止まって取り消される。
-4. アプリが書き始める前に、`compare-with-mysql.mjs` で、書き出しと MySQL の行を 4 表の全行・全列で比べる。旗は 2 と同じにする。「違い: 0 件」と「前の公開の URL の頭が残った画像: 0 件」を確かめる。違いがあれば、表と id と列の名前だけを出して 1 で終わる (値は出さない)。
+4. アプリが書き始める前に、`compare-with-mysql.mjs` で、書き出しと MySQL の行を 4 表の全行・全列で比べる。旗は 2 と同じにする。小数も double のまま比べる (1 ulp の違いも違いとして出す)。「違い: 0 件」と「前の公開の URL の頭が残った画像: 0 件」を確かめる。違いがあれば、表と id と列の名前だけを出して 1 で終わる (値は出さない)。
    ```bash
    read -rs DB_PASSWORD && export DB_PASSWORD
    DB_HOST=<…> DB_PORT=<…> DB_USER=<…> DB_NAME=<…> node src/db/convert/compare-with-mysql.mjs export.jsonl \
@@ -139,7 +143,7 @@ COMMIT;
    ```
    `JSON_SEARCH(images, 'one', '<頭>%')` は、この接続の照合順序では `ERROR 1267` (照合順序の混ざり) で止まるので使わない。
 - 書き出しと `import.sql` は、利用者の IP と API キーの hash を含む。repo に入れない (扱いは platform の dump と同じ)。
-- 履歴の写しの中の画像の URL を書き換えるか (`--history-images`) は、順 9 で MO が決める。
+- 履歴の写しの中の画像の URL は、書き換えると MO が決めた (my-server#1214。このアプリの #48 の issuecomment-7362527602 の 2)。2 と 4 の道具は、旗が無くても履歴の中も替える (替えた見込みで比べる)。
 
 ## 戻すとき
 - 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。

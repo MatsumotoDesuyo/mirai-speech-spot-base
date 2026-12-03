@@ -10,7 +10,9 @@
 // - 書き出しの各行から、MySQL に入っているはずの行を作り (画像の URL の頭の付け替えは、to-mysql.mjs とは別に書いた)、
 //   MySQL の行と、列ごとに値で比べる。時刻は秒の小数を 6 桁にそろえて比べる。真偽は MySQL の 0/1 を直す。JSON の列は値で比べる。
 // - 書き出しに無い行、MySQL に無い行、列の集まりの違い、書き出しの行の数 (_counts) との違いも数える。
-// - 画像の URL の頭を替えたときは、spots.images (--history-images のときは履歴の写しの images も) に残った前の頭の数を出す (0 のはず)。
+// - 小数も double のまま比べる (1 ulp の違いも違いとして出す。to-mysql.mjs は JSON の中の小数を double のまま入れる。#77)。
+// - 画像の URL の頭を替えたときは、spots.images と履歴の写しの images に残った前の頭の数を出す (0 のはず)。
+//   履歴の写しの中も替えた見込みで比べる (MO の決め。my-server#1214)。--history-images は、前の命令のために同じ意味で受ける。
 // - 出すのは、表と id と列の名前と数だけ (値は出さない。利用者の IP と API キーの hash を含むため)。違いが 1 つでもあれば 1 で終わる。
 // - 読むだけ (SELECT のほかの文を流さない)。
 // - DB に繋げない・読めないときは、誤りの名前と code だけを出して 2 で終わる (利用者の名前と番地を出さない)。
@@ -41,6 +43,8 @@ for (let i = 0; i < args.length; i++) {
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
 if (Boolean(imageBaseFrom) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は 2 つ一緒に指定してください');
 if (historyImages && !imageBaseFrom) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+// 履歴の写しの中の画像の URL も替えた見込みで比べる (MO の決め。my-server#1214)。旗が無くても同じ
+if (imageBaseFrom) historyImages = true;
 const fromPrefix = imageBaseFrom ? `${imageBaseFrom.replace(/\/+$/, '')}/` : null;
 const toPrefix = imageBaseTo ? `${imageBaseTo.replace(/\/+$/, '')}/` : null;
 

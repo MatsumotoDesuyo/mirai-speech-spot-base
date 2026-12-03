@@ -156,6 +156,33 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(2); // INSERT と DELETE だけ
     });
 
+    it('写しの小数は行と同じ double (MySQL が JSON の字から読むと 1 ulp ずれる 17 桁の値でも。#77)', async () => {
+      const lat1 = 29.131741019051802;
+      const lng1 = 127.34961919324151;
+      const lat2 = 30.567891008890562;
+      const lng2 = 127.79176573708591;
+      // 前提: この 4 つは、JSON の字から読むとずれる値 (MySQL 8.4.13 で確かめた)
+      const [plain] = await rows<RowDataPacket>('SELECT CAST(? AS JSON) AS j', [JSON.stringify([lat1, lng1, lat2, lng2])]);
+      expect(plain.j).not.toEqual([lat1, lng1, lat2, lng2]);
+
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot({ lat: lat1, lng: lng1 }));
+      const [created] = await repo.findAllForMap();
+      expect([created.lat, created.lng]).toEqual([lat1, lng1]);
+      await repo.update(Spot.forUpdate(id, {
+        title: 't', description: null, rating: 7, lat: lat2, lng: lng2, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
+      }));
+      const [updated] = await repo.findAllForMap();
+      await repo.delete(id);
+
+      const history = await rows<RowDataPacket>('SELECT operation, snapshot FROM spot_history');
+      const snap = (op: string) => history.find((h) => h.operation === op)?.snapshot;
+      expect(snap('INSERT')).toEqual(created);
+      expect(snap('UPDATE')).toEqual(created);
+      expect(snap('DELETE')).toEqual(updated);
+      expect([snap('DELETE').lat, snap('DELETE').lng]).toEqual([lat2, lng2]);
+    });
+
     it('一覧: 地図は created_at の新しい順、外の API は古い順。NULL の配列はそのまま (地図) と空 (ドメイン)', async () => {
       const repo = getSpotRepository();
       const first = await repo.insert(newSpot({ title: '一', bestTime: [], audienceAttributes: [], imageUrls: [] }));

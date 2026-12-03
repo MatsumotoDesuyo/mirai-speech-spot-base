@@ -7,8 +7,10 @@
 //   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < import.sql
 // - id・時刻・配列・履歴の写しは、値のまま移す (時刻は UTC の DATETIME(6) の字に直す)。
 // - --image-base-from/--image-base-to: spots.images の各要素の頭 (前の公開の URL + /) を、新しい公開の URL + / に替える。
-//   頭が前の公開の URL でない要素があれば止める。--history-images を付けたときだけ、spot_history の写しの images も替える (MO が決める)。
-//   --history-images は --image-base-from/--image-base-to と一緒に使う (それだけでは何も替えないので止める)。
+//   頭が前の公開の URL でない要素があれば止める。spot_history の写しの images も替える (MO の決め。my-server#1214。#77)。
+//   --history-images は、前の命令のために同じ意味で受ける。--image-base-from/--image-base-to と一緒に使う (それだけでは止める)。
+// - JSON の列の中の小数 (履歴の写しの lat・lng など) は、double のまま入れる。MySQL 8.4 は JSON の字を読むとき、17 桁の小数を
+//   1 ulp ずらして保存することがある (#77)。整数でない数は、JSON_SET で double の literal (指数の形。SQL の読みは正しく丸める) から入れ直す。
 // - 値の形が違う行 (時刻の NULL、+00:00 でない時刻、64 字でない api_key_hash、TEXT に入らない長さ など) があれば、
 //   表と id と列だけを出して止める (値は出さない)。
 // - 出す SQL は、頭で接続の sql_mode を MySQL 8.4 の既定 (strict) に決める。字の中の \ の逃がし (mysql2 の escape) が、
@@ -42,6 +44,8 @@ for (let i = 0; i < args.length; i++) {
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
 if (Boolean(imageBaseFrom) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は 2 つ一緒に指定してください');
 if (historyImages && !imageBaseFrom) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+// 履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。旗が無くても替える
+if (imageBaseFrom) historyImages = true;
 const trimBase = (v) => (v ? v.replace(/\/+$/, '') : v);
 const fromPrefix = imageBaseFrom ? `${trimBase(imageBaseFrom)}/` : null;
 const toPrefix = imageBaseTo ? `${trimBase(imageBaseTo)}/` : null;
@@ -208,7 +212,28 @@ if (problems.length > 0) {
 
 // --- SQL を出す
 const e = (v) => mysql.escape(v);
-const json = (v) => (v === null || v === undefined ? 'NULL' : e(JSON.stringify(v)));
+// JSON の字の中の整数でない数を、JSON の path と値の組にして集める
+const jsonPath = (keys) => `$${keys.map((k) => (typeof k === 'number' ? `[${k}]` : `.${JSON.stringify(k)}`)).join('')}`;
+const nonIntegerNumbers = (value, keys = [], found = []) => {
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) found.push([jsonPath(keys), value]);
+  } else if (Array.isArray(value)) {
+    value.forEach((v, i) => nonIntegerNumbers(v, [...keys, i], found));
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) nonIntegerNumbers(v, [...keys, k], found);
+  }
+  return found;
+};
+let exactDoubles = 0;
+// JSON の列の値。整数でない数は、MySQL が JSON の字を読むときにずらさないよう、double の literal から JSON_SET で入れ直す
+const json = (v) => {
+  if (v === null || v === undefined) return 'NULL';
+  const text = e(JSON.stringify(v));
+  const doubles = nonIntegerNumbers(v);
+  if (doubles.length === 0) return text;
+  exactDoubles += doubles.length;
+  return `JSON_SET(CAST(${text} AS JSON), ${doubles.map(([p, n]) => `${e(p)}, ${n.toExponential()}`).join(', ')})`;
+};
 const out = [];
 out.push('-- #73 の to-mysql.mjs が作った。利用者の IP と API キーの hash を含む。repo に入れない');
 // mysql2 の escape は \ で逃がす。NO_BACKSLASH_ESCAPES のサーバーでも同じに読まれるよう、この接続の sql_mode を決める (\ を含まない文)
@@ -243,5 +268,6 @@ out.push("SELECT 'spots' AS t, COUNT(*) AS n FROM spots UNION ALL SELECT 'spot_h
 process.stdout.write(`${out.join('\n')}\n`);
 process.stderr.write(
   `作った: spots ${spots.length}、spot_history ${history.length}、api_keys ${keys.length}、api_access_logs ${logs.length}` +
-  `${fromPrefix ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''})` : ''}\n`,
+  `${fromPrefix ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''})` : ''}` +
+  `、JSON の中の小数 ${exactDoubles} 個を double のまま入れた\n`,
 );

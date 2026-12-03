@@ -208,17 +208,20 @@ export class MySqlSpotRepository implements ISpotRepository {
     return rows[0] ? toListItem(rows[0]) : null;
   }
 
-  /** 行の写しを spot_history に残す (前の trigger の働き) */
+  /**
+   * 行の写しを spot_history に残す (前の trigger の働き)。
+   * MySQL 8.4 は JSON の字を読むとき、17 桁の小数を 1 ulp ずらして保存することがある (#77)。
+   * 写しの小数 (lat・lng) は、double のまま JSON_SET で入れ直し、行と同じ値にする。
+   */
   private async writeHistory(
     connection: PoolConnection,
     snapshot: SpotListItem,
     operation: 'INSERT' | 'UPDATE' | 'DELETE',
   ): Promise<void> {
-    await connection.execute('INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES (?, ?, ?, ?)', [
-      randomUUID(),
-      snapshot.id,
-      JSON.stringify(snapshot),
-      operation,
-    ]);
+    await connection.execute(
+      'INSERT INTO spot_history (id, spot_id, snapshot, operation) ' +
+        "VALUES (?, ?, JSON_SET(CAST(? AS JSON), '$.lat', CAST(? AS DOUBLE), '$.lng', CAST(? AS DOUBLE)), ?)",
+      [randomUUID(), snapshot.id, JSON.stringify(snapshot), snapshot.lat, snapshot.lng, operation],
+    );
   }
 }
