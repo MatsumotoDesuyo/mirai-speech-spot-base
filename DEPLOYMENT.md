@@ -22,7 +22,7 @@ OpenTelemetry を契約言語として定める。個別の判断は列挙せず
 - Twelve-Factor ワークロードであること。*build* (不変アーティファクトの生成) を所有し、実行時契約を宣言する。
 - 横断的関心事は該当する factor に従って intent と signal を宣言・emit する: Config (III) / Backing services (IV) / Processes (VI) / Disposability (IX) / Logs (XI) / Telemetry / Admin processes (XII)。
 - ドメイン固有の価値判断 (何が異常か・何をいつ・何が永続状態か) を宣言する。
-- 許せる害の値 (使えない状態の割合、収集の欠け) を宣言する。値を決めるのはアプリの PdM で、宣言の正本はアプリの側にある (my-server の `01_Vision/05_RiskBudget.md` の A1 の 2 段目)。platform は、その値を守らせる仕組みと検知の前提を持つ (同 A1 の 3 段目、`03_Architecture/04_Harness.md`)。my-server の値と、アプリの側にまだ宣言の無い値は、`01_Vision/05_RiskBudget.md` の §B にある。§B に無い種類は予算 0 (同 A3) (ADR 0031 決定 5)。
+- 許せる害の値 (使えない状態の割合、収集の欠け) を宣言する。値を決める役はアプリのプロジェクトが定め、宣言の正本はアプリの側にある (値は my-server の `01_Vision/05_RiskBudget.md` の A1 の 2 段目 (予算) に当たる。段ごとに決める役をプロジェクトが定めることも同 A1)。platform は、その値を守らせる仕組みと検知の前提を持つ (同 A1 の 3 段目、`03_Architecture/04_Harness.md`)。my-server の値と、アプリの側にまだ宣言の無い値は、`01_Vision/05_RiskBudget.md` の §B にある。§B に無い種類は予算 0 (同 A3) (ADR 0031 決定 5、ADR 0133)。
 
 ## 可視性 (Observability)
 
