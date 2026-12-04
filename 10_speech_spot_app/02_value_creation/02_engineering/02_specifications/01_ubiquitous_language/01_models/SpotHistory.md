@@ -2,6 +2,7 @@
 
 ## 概要
 `Spot` の変更履歴を記録する監査ログエンティティ。Spot の INSERT / UPDATE / DELETE 時に自動生成される。
+生成するのは、Spot を作る・変える・消すのと同じ transaction の中のリポジトリ (`MySqlSpotRepository`)。snapshot は、作るときは入れた行、変える・消すときは変える前の行 (#73。前は DB の trigger)。
 
 ## 識別子
 - `id`: UUID（自動生成）

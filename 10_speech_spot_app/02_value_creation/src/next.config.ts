@@ -38,6 +38,9 @@ const nextConfig: NextConfig = {
   // コンテナのイメージ用 (Dockerfile)。.next/standalone に server.js と要るファイルだけを写す (#60)
   output: 'standalone',
   transpilePackages: ['react-map-gl', 'mapbox-gl'],
+  // DB の driver (mysql2) は束ねず、node_modules から読む (#73)。Next の既定の外出しの一覧に mysql2 は無い。
+  // standalone の出力には、追跡で node_modules/mysql2 が入る
+  serverExternalPackages: ['mysql2'],
   images: {
     remotePatterns: imageRemotePatterns(process.env.NEXT_PUBLIC_R2_PUBLIC_URL),
   },

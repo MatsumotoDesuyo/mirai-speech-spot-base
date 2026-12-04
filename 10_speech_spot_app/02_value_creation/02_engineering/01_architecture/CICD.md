@@ -73,6 +73,7 @@
 ### 環境変数（CI用）
 
 テストはモック化されているため、外部サービスのシークレットは不要。
+DBは、振る舞いのテストではリポジトリの取り出し口の偽物、インフラのテストでは `mysql2` の偽物を使う。MySQLの結合テスト（`src/__tests__/integration/mysql/`）は、`TEST_DB_*` の5つがあるときだけ走り、CIではskippedになる（CIで走らせるのは後の子。#48 §12。手元の走らせ方は [TestStrategy.md](./TestStrategy.md) の「MySQLの結合テスト」）。CIに `DB_*` は要らない。
 ビルド検証ステップでは、Next.jsのビルド時に環境変数の参照が必要となるため、ダミー値を設定する。
 
 ### ワークフローファイル
@@ -96,12 +97,12 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
-`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY` は、#73 の PR-A から**サーバーだけ**が使う（ブラウザは DB を直に読まず、`GET /api/spots` から一覧を受ける。ブラウザに配るJSには入らない）。DBを platform の MySQL に替えるとき（#73 の PR-C）に外す。
+`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY` は、#73 のPR-C（DBをplatformのMySQLに入れ替えた変更）から、**アプリは読まない**（使う所が無いので、buildの出力にも入らない）。必須の引数として残るのは、`Dockerfile`・`ci.yml`・`build.yml` の片付け（#73の計画のD。切り替えの後）まで。それまでrepository variablesを消さない（`build.yml` が値の有無を確かめる）。
 
 | 変数名 | 必須 | 説明 |
 |:---|:---|:---|
-| `NEXT_PUBLIC_SUPABASE_URL` | 必須 | Supabase接続URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須 | Supabase匿名キー |
+| `NEXT_PUBLIC_SUPABASE_URL` | 必須（読まない。Dで外す） | 前のDB（Supabase）の接続URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須（読まない。Dで外す） | 前のDB（Supabase）の匿名キー |
 | `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | 必須 | Mapboxアクセストークン |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | 任意（既定 139.7447） | デフォルト中心経度 |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | 任意（既定 35.6762） | デフォルト中心緯度 |
@@ -141,8 +142,11 @@ platform（my-server）は、DBの接続の次の5つを、コンテナの起動
 | `DB_PASSWORD` | DBの利用者の合言葉 | **はい** |
 | `DB_NAME` | databaseの名前（`speech_spots`） | いいえ |
 
-- **今のアプリは、この5つを読まない。** 今のDBはSupabaseのまま（上の「buildの引数（公開の値）」の `NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）。5つが渡されても使わず、無くても動きは変わらない。だから、今の本番（Vercel）にも、上の「イメージの確かめ」と下の「手元で試す」にも要らない
-- アプリが5つを読み始めるのは、DBをplatformのMySQLに切り替える変更（#73のうち、MySQLに入れ替える分。mainに入るのは、本番を切り替える時）から。その変更で、この節も直す（読み方と、5つのどれかが無いときの動き）
+- **アプリは、この5つを読む**（#73のPR-Cから。`src/infrastructure/db/pool.ts`）。読むのは、DBを最初に使うとき（起動の時ではない）
+- 5つのどれかが無いか、`DB_PORT` が口の番号でないと、DBを使う頼み（地図の一覧、投稿・編集・削除、APIキー、外部API）が500になり、サーバーの記録に変数の名前だけが出る（`DbConfigError`。値は出さない）。healthはDBに触れないので200のまま
+- 接続の形: poolはプロセスに1つで5本（Route HandlerとServer Actionで分け合う。platformの上限は、利用者ごとに同時20本。deployの入れ替えの間に古いコンテナと並んでも10本）。接続ごとの初めに、照合順序を `utf8mb4_0900_bin`、時刻帯を `+00:00` にそろえる（`mysql2` は接続の始めにこの照合順序を選べない）。TLSは使わない（platformの形）
+- mysqldが作り直された後の最初の接続は、サーバーのRSAの公開鍵を受け取って合言葉を送る。`mysql2` 3.24.xはこれを既定で行う。3.26以降に上げるときは、`allowPublicKeyRetrieval: true` を足す（足さないと、作り直しの後の最初の接続で止まる。`src/__tests__/infrastructure/dbPool.test.ts` が、上げたときに足したかを確かめる）
+- 上の「イメージの確かめ」と下の「手元で試す」のhealthには要らない。DBを使う道を手元で試すときは、手元の `mysql:8.4`（[docs/setup.md](../../../../docs/setup.md)）に向けて渡す
 - どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
 - URLの1本（`DATABASE_URL` など）は使わない。要るときは、アプリの側で5つから組む
 - 値は、このrepo（public）に書かない。値の在処はplatform
@@ -156,7 +160,7 @@ platformが、コンテナの起動の後と常時に、HTTPのstatusで確か�
 |:---|:---|
 | 道 | `GET /api/health`（`src/app/api/health/route.ts`） |
 | HC-01 | 200、本文 `{"status":"ok"}`、`Cache-Control: no-store` を返す |
-| HC-02 | DB（Supabase）・R2・Mapboxに触れず、起動の時の設定にも頼らずに答える。外のサービスに届かなくても200 |
+| HC-02 | DB（platformのMySQL）・R2・Mapboxに触れず、起動の時の設定（`DB_*` の5つを含む）にも頼らずに答える。外のサービスに届かなくても200 |
 
 - **失敗の定義:** プロセスが頼みに答えるかだけを見る。失敗は、接続できない（プロセスが無い・口が開いていない）、時間内に答えない、200以外を返す、のどれか（platformの判定）
 - **見ないもの:** DB・R2・Mapboxに届くか。外のサービスの不調は、直前のタグに戻しても直らず、戻しと通知を無駄に起こすため
@@ -184,6 +188,9 @@ curl -i http://127.0.0.1:3000/api/health
 ```
 
 値はCI（`ci.yml`）と同じダミー。本物の値は使わない。
+
+- DBの接続の5つ（`DB_*`）は、healthには要らない。DBを使う頁とAPIを試すときは、`-e DB_HOST=… -e DB_PORT=… -e DB_USER=… -e DB_PASSWORD=… -e DB_NAME=…` で手元のMySQLに向ける（[docs/setup.md](../../../../docs/setup.md)）
+- buildの引数の `NEXT_PUBLIC_SUPABASE_*` は、アプリは読まない（`Dockerfile` が必須として求めるので、Dの片付けまでダミーで渡す）
 
 ## イメージのrelease（GHCRへのpushとplatformへの知らせ）
 
@@ -268,6 +275,8 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 - GHCRにpushした版は消さない（不変のタグ。platformがpinする）
 
 ## CD: Vercel
+
+**#73のPR-C（DBをplatformのMySQLに入れ替えた変更）から、Vercelはこのrepoのどのbranchもdeployしない**（アプリのフォルダの `vercel.json` の `git.deploymentEnabled: false`。PRのPreviewも作らない）。VercelはplatformのDBに届かないため。今のVercelの本番は、PR-Cを入れる前の最後のdeploymentのまま残る（切り替えは my-server#1101 §12の順9。Vercelの片付けは順10と #48 §12の順5）。下の節は、PR-Cの前の形の記録。
 
 ### デプロイ戦略
 

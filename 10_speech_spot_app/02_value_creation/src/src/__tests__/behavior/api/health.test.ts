@@ -8,17 +8,22 @@ import { describe, it, expect, vi } from 'vitest';
 
 // --- Mocks ---
 // DB と外部の部品は、使われたら投げる。health はどちらにも触れないので、投げても答えが変わらないはず
-const { supabaseCreateClient, s3ClientConstructor } = vi.hoisted(() => ({
-  supabaseCreateClient: vi.fn(() => {
-    throw new Error('health must not create a Supabase client');
+const { createPool, createConnection, s3ClientConstructor } = vi.hoisted(() => ({
+  createPool: vi.fn(() => {
+    throw new Error('health must not create a DB pool');
+  }),
+  createConnection: vi.fn(() => {
+    throw new Error('health must not connect to the DB');
   }),
   s3ClientConstructor: vi.fn(() => {
     throw new Error('health must not create an S3 client');
   }),
 }));
 
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: supabaseCreateClient,
+vi.mock('mysql2/promise', () => ({
+  default: { createPool, createConnection },
+  createPool,
+  createConnection,
 }));
 
 vi.mock('@aws-sdk/client-s3', () => ({
@@ -33,10 +38,13 @@ const fetchSpy = vi.fn(() =>
 );
 vi.stubGlobal('fetch', fetchSpy);
 
-// 起動の時の設定が 1 つも無くても答える
+// 起動の時の設定が 1 つも無くても答える (DB の接続の 5 つ (#72) も無い)
 for (const name of [
-  'NEXT_PUBLIC_SUPABASE_URL',
-  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'DB_HOST',
+  'DB_PORT',
+  'DB_USER',
+  'DB_PASSWORD',
+  'DB_NAME',
   'R2_ACCOUNT_ID',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
@@ -63,7 +71,8 @@ describe('GET /api/health', () => {
     const response = GET();
 
     expect(response.status).toBe(200);
-    expect(supabaseCreateClient).not.toHaveBeenCalled();
+    expect(createPool).not.toHaveBeenCalled();
+    expect(createConnection).not.toHaveBeenCalled();
     expect(s3ClientConstructor).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
