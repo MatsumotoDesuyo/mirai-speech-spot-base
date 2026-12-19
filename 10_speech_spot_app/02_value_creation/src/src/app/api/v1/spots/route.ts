@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
       metadata: {
         attribution: '演説スポットBase',
         license: 'AGPL-3.0',
-        license_url: 'https://github.com/mirai-speech/mirai-speech-spot-base/blob/main/LICENSE',
+        license_url: 'https://github.com/MatsumotoDesuyo/mirai-speech-spot-base/blob/main/LICENSE',
         generated_at: new Date().toISOString(),
         total_count: spots.length,
       },
