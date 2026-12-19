@@ -2,11 +2,11 @@
 
 ## 概要
 
-本プロジェクトのCI/CDパイプラインは、**GitHub Actions（CI）** と **Vercel（CD）** の組み合わせで構成する。
+本プロジェクトのCI/CDパイプラインは、**GitHub Actions（CIとイメージのrelease）** と **platform（my-server。CD）** の組み合わせで構成する。
 
 - **CI（継続的インテグレーション）:** GitHub Actionsにより、コードの品質を自動検証する
-- **CD（継続的デリバリー）:** VercelのGitHub連携により、自動デプロイを行う
-- **イメージのrelease（platformへの移設の準備）:** GitHub Actionsで、mainへのmergeごとにコンテナのイメージをGHCRにpushし、platform（my-server）に知らせる（下の「イメージのrelease」）
+- **イメージのrelease:** GitHub Actionsで、mainへのmergeごとにコンテナのイメージをGHCRにpushし、platform（my-server）に知らせる（下の「イメージのrelease」）
+- **CD（継続的デリバリー）:** 知らせを受けたplatformが、本番のコンテナを入れ替える（下の「CD: platform」）。Vercelは旧URLを308で転送するだけで、deployしない
 
 ## CI: GitHub Actions
 
@@ -63,7 +63,7 @@
 
 ### 環境
 
-- **Node.js:** 24.x（`node-version: 24`。majorだけを書くので、patchはrunnerが持つ版になる。イメージの土台（`Dockerfile`）とVercel（アプリの `package.json` の `engines`）も24。#80）
+- **Node.js:** 24.x（`node-version: 24`。majorだけを書くので、patchはrunnerが持つ版になる。イメージの土台（`Dockerfile`）とアプリの `package.json` の `engines` も24。#80）
 - **runner:** `ubuntu-26.04`（`runs-on` を版で固める。`ci.yml`・`build.yml` のどのジョブも同じ。platformのworkflowと同じ形。#80）
 - **パッケージマネージャー:** pnpm 10。版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）で決まる。`pnpm/action-setup` は、その `package.json` を読んで（`package_json_file`）その版を入れる。イメージの `Dockerfile` も同じ `packageManager` を読むので、版の出どころは1つ（#69。前は `version: 10` でその時のpnpm 10の最新を入れ、pnpmが自分で `packageManager` の版に切り替えていた）。`version` は書かない（`packageManager` と字が同じでないと、actionが止まる）。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
@@ -81,7 +81,7 @@ DBは、振る舞いのテストではリポジトリの取り出し口の偽物
 - `/.github/workflows/ci.yml`（CI。門 `ci`。イメージの確かめを含む）
 - `/.github/workflows/build.yml`（イメージのbuild・GHCRへのpush・platformへの知らせ。PRでは走らない。下の「イメージのrelease」）
 
-## コンテナのイメージ（platformへの移設の準備）
+## コンテナのイメージ
 
 platform（my-server）の上で動かすためのイメージ（#60）。PRでは `ci.yml` の `Check image (no push)` がbuildと起動を確かめ（門 `ci` の内。#69）、mainへのmergeで `build.yml` が不変のタグのイメージをGHCRにpushする（#66。下の「イメージのrelease」）。
 
@@ -95,14 +95,12 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 ### buildの引数（公開の値）
 
-次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
+次の5つを `docker build --build-arg` で渡す。必須の2つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
-`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY` は、#73 のPR-C（DBをplatformのMySQLに入れ替えた変更）から、**アプリは読まない**（使う所が無いので、buildの出力にも入らない）。必須の引数として残るのは、`Dockerfile`・`ci.yml`・`build.yml` の片付け（#73の計画のD。切り替えの後）まで。それまでrepository variablesを消さない（`build.yml` が値の有無を確かめる）。
+前のDB（Supabase）の2つ（`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）は、アプリが #73 のPR-C（DBをplatformのMySQLに入れ替えた変更）から読まなくなり、#90 のD2で `Dockerfile`・`ci.yml`・`build.yml` から外した。同じ名前のrepository variablesは、D2のmergeの後にMOが消す（先に消すと、D2の前の `Dockerfile` の必須の照らしで `build.yml` が止まるため）。
 
 | 変数名 | 必須 | 説明 |
 |:---|:---|:---|
-| `NEXT_PUBLIC_SUPABASE_URL` | 必須（読まない。Dで外す） | 前のDB（Supabase）の接続URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須（読まない。Dで外す） | 前のDB（Supabase）の匿名キー |
 | `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | 必須 | Mapboxアクセストークン |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | 任意（既定 139.7447） | デフォルト中心経度 |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | 任意（既定 35.6762） | デフォルト中心緯度 |
@@ -116,7 +114,7 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 - 画像の最適化（`next/image` の `/_next/image`）が取りに行ってよいhost（`next.config.ts` の `images.remotePatterns`）
 - 投稿と編集で受ける画像のURL。この値の下にあるものだけを受ける（R-SV-09。`02_specifications` の SpotValidation）
 
-Vercelのbuildも同じ。値はbuildの時に固まるので、替えるときは値を替えてbuildし直す。
+値はbuildの時に固まるので、替えるときは値を替えてbuildし直す。
 
 | 項目 | 内容 |
 |:---|:---|
@@ -172,9 +170,7 @@ platformが、コンテナの起動の後と常時に、HTTPのstatusで確か�
 ```bash
 cd 10_speech_spot_app/02_value_creation/src
 docker build -t mirai-speech-spot-base:local \
-  --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-  --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+  --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci \
   --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671 \
   --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812 \
   --build-arg NEXT_PUBLIC_DEFAULT_ZOOM=13 \
@@ -190,7 +186,6 @@ curl -i http://127.0.0.1:3000/api/health
 値はCI（`ci.yml`）と同じダミー。本物の値は使わない。
 
 - DBの接続の5つ（`DB_*`）は、healthには要らない。DBを使う頁とAPIを試すときは、`-e DB_HOST=… -e DB_PORT=… -e DB_USER=… -e DB_PASSWORD=… -e DB_NAME=…` で手元のMySQLに向ける（[docs/setup.md](../../../../docs/setup.md)）
-- buildの引数の `NEXT_PUBLIC_SUPABASE_*` は、アプリは読まない（`Dockerfile` が必須として求めるので、Dの片付けまでダミーで渡す）
 
 ## イメージのrelease（GHCRへのpushとplatformへの知らせ）
 
@@ -228,7 +223,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 ### 最初のmainのrunが止まったとき
 
-次の3つは、最初のmainのrunでしか確かめられない。どれも今の本番（Vercel）には触れない。どれも再実行では直らない（直すものを直してから動かす）。手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）。
+次の3つは、最初のmainのrunでしか確かめられない。どれもplatformへの知らせの前で止まるので、本番のコンテナは入れ替わらない。どれも再実行では直らない（直すものを直してから動かす）。手でpushしない（タグとイメージの作り手をworkflowの1つに保つ）。
 
 1. **`Check the tag is new` で「タグの有無を確かめられない」として止まる。** packageがまだ無いときに、GHCRが `GITHUB_TOKEN` に何を返すか（404か403か）は、最初のrunまで確かめられない。imageはpushしていない
    - 再実行では直らない（packageができないので、同じ返事で止まる）
@@ -244,7 +239,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 ### buildの引数（repository variables）
 
-上の「buildの引数（公開の値）」の7つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の4つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
+上の「buildの引数（公開の値）」の5つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の2つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
 
 値は来歴には載らないが、公開のrunのログ（buildxのcommandの行と、actionが出すmetadata）には出る。どれも公開の値だけで、秘密をbuildの引数に足さない。
 
@@ -256,7 +251,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 |:---|:---|:---|
 | `APP_CLIENT_ID` | secret | AppのClient ID |
 | `APP_PRIVATE_KEY` | secret | Appの秘密鍵（このrepo用の1本） |
-| `PLATFORM_SERVICE` | variable | platformのサービス名（`deploy.yml` の入力 `service`）。platformの受け口ができるまで空 |
+| `PLATFORM_SERVICE` | variable | platformのサービス名（`deploy.yml` の入力 `service`）。2026-12-03から入っている。消すと知らせが止まる（下の「止め方と戻し方」） |
 
 - tokenは、my-serverの `actions: write` だけに絞って作る（1時間で切れ、ジョブの終わりに取り消される）
 - 資格情報が無いときは、tokenを作らず知らせない。`PLATFORM_SERVICE` が空のときは、tokenを作るところまでで止める。`PLATFORM_SERVICE` があるのに資格情報が無いときは失敗にする
@@ -274,27 +269,21 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 - **戻す:** revertのPR（`ci` の門を通る）
 - GHCRにpushした版は消さない（不変のタグ。platformがpinする）
 
-## CD: Vercel
+## CD: platform
 
-**#73のPR-C（DBをplatformのMySQLに入れ替えた変更）から、Vercelはこのrepoのどのbranchもdeployしない**（アプリのフォルダの `vercel.json` の `git.deploymentEnabled: false`。PRのPreviewも作らない）。VercelはplatformのDBに届かないため。今のVercelの本番は、PR-Cを入れる前の最後のdeploymentのまま残る（切り替えは my-server#1101 §12の順9。Vercelの片付けは順10と #48 §12の順5）。下の節は、PR-Cの前の形の記録。
+本番は、platform（my-server）の上のコンテナ（2026-12-05 の切り替えから。#73、my-server#1214）。配信の今の形（公開のホスト、DB、画像、旧URL）は [Deployment.md](./Deployment.md)。
 
-### デプロイ戦略
+| 項目 | 内容 |
+|:---|:---|
+| 入れ替え | `build.yml` の `Notify platform` の知らせ（`service` と `tag`）を受けて、platformが新しいタグのイメージを入れ、healthを確かめて本番のコンテナを入れ替える（上の「イメージのrelease」「healthのエンドポイント」） |
+| PRのPreview | 無い（PRでは、`ci.yml` の `Check image (no push)` がイメージをbuildして起動するだけ） |
+| 起動の時の環境変数 | platformが入れる（上の「起動の時の環境変数（秘密）」「DBの接続の5つ」） |
+| 戻し | healthが通らなければ、platformが前のタグに戻す。中身を戻すときは、revertのPRをmergeして新しいタグを出す（上の「止め方と戻し方」） |
 
-| トリガー | デプロイ先 | 説明 |
-|:---|:---|:---|
-| PRの作成・更新 | Preview | PR毎にプレビュー環境を自動生成 |
-| mainブランチへのマージ | Production | 本番環境へ自動デプロイ |
+### Vercel（旧URLの308だけ）
 
-### Vercel設定
-
-- **Root Directory:** `10_speech_spot_app/02_value_creation/src`
-- **Framework Preset:** Next.js（自動検出）
-- **Node.js:** 24.x（アプリの `package.json` の `engines.node`。Project SettingsのNode.js Versionより先に効く。Settingsの値が24.x以外なら、buildのlogに `Warning: Due to "engines": { "node": "24.x" } in your package.json file, …` の行が出る。#80）
-- **環境変数:** Vercelダッシュボードで設定（[Deployment.md](./Deployment.md) の環境変数一覧を参照）
-
-### ロールバック
-
-Vercelダッシュボードから、任意の過去デプロイメントへ即座にロールバック可能。
+Vercelは、旧URLを新しいホストへ308で転送するだけで、このrepoのどのbranchもdeployしない（Gitの連携を外した。アプリのフォルダの `vercel.json` の `git.deploymentEnabled: false` も残す）。projectは308を続けるために残す（扱いは platform の my-server#1297）。
+#73のPR-Cの前は、PRの作成・更新でPreview、mainへのmergeでProductionをVercelがdeployしていた（その時の設定は、このファイルのgitの履歴にある）。
 
 ## CI → CD の連携
 
@@ -313,18 +302,17 @@ GitHubのruleset `main-protection`（既定のブランチ `main` に適用）�
 
 ```
 PR作成/更新
-    ├─→ GitHub Actions (CI): Detect app changes
-    │        ├─→ 判定の範囲（src/・ci.yml・build.yml）に触れるとき（2つは並んで走る）:
-    │        │        ├─→ lint → type-check → test → build
-    │        │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
-    │        └─→ ci（結果をまとめる門）
-    └─→ Vercel: Preview Deploy
+    └─→ GitHub Actions (CI): Detect app changes
+             ├─→ 判定の範囲（src/・ci.yml・build.yml）に触れるとき（2つは並んで走る）:
+             │        ├─→ lint → type-check → test → build
+             │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
+             └─→ ci（結果をまとめる門）
          │
     ci 成功（と gh pr checks がすべて成功）→ PRマージ可能に
          │
     main マージ
-    ├─→ Vercel: Production Deploy
     ├─→ GitHub Actions (CI): 判定の範囲に触れるとき、PRと同じジョブ
     └─→ GitHub Actions (build.yml): src/ か build.yml に触れるとき
-             └─→ Build and push image（GHCR、server-<SHA7>）→ Notify platform（受け口ができるまでは知らせない）
+             └─→ Build and push image（GHCR、server-<SHA7>）→ Notify platform
+                      └─→ platform: 新しいタグのコンテナに入れ替え → health（通らなければ前のタグに戻す）
 ```

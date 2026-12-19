@@ -22,7 +22,7 @@ HEIC / HEIF / JPEG / JPG / PNG / WebP。HEIC/HEIFはJPEGに変換後アップロ
 - 最大枚数: 10枚まで
 
 ### アップロード方式
-画像はクライアントから直接Cloudflare R2にアップロードされる（Presigned URL方式）。これにより、Vercel Serverless Functionsのリクエストボディ上限（4.5MB）の制約を回避し、複数枚の画像を安定してアップロードできる。
+画像はクライアントから直接Cloudflare R2にアップロードされる（Presigned URL方式）。これにより、画像の本体はサーバーを通らないので、サーバー（Server Action）が受けるリクエストボディの上限（Next.jsの既定は1MB）の制約を受けず、複数枚の画像を安定してアップロードできる。
 
 #### フロー
 1. クライアントが画像のメタデータ（ファイル名、MIMEタイプ）をServer Actionに送信

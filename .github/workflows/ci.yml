@@ -105,7 +105,7 @@ jobs:
         with:
           package_json_file: 10_speech_spot_app/02_value_creation/src/package.json
 
-      # Node の major は、イメージの土台 (Dockerfile) と Vercel (アプリの package.json の engines) と同じ 24 (#80)
+      # Node の major は、イメージの土台 (Dockerfile) とアプリの package.json の engines と同じ 24 (#80)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -127,9 +127,7 @@ jobs:
       - name: Build
         run: pnpm build
         env:
-          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
-          NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN: dummy
+          NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN: dummy-mapbox-token-ci
           NEXT_PUBLIC_DEFAULT_CENTER_LNG: '139.7671'
           NEXT_PUBLIC_DEFAULT_CENTER_LAT: '35.6812'
           NEXT_PUBLIC_DEFAULT_ZOOM: '13'
@@ -157,17 +155,13 @@ jobs:
     env:
       CONTEXT: 10_speech_spot_app/02_value_creation/src
       IMAGE: build-check:pr
-      # build の引数は app の Build と同じダミー。必須の 4 つだけ (任意の 3 つを渡さなくても build が通ることを確かめる)
+      # build の引数は app の Build と同じダミー。必須の 2 つだけ (任意の 3 つを渡さなくても build が通ることを確かめる)
       REQUIRED_BUILD_ARGS: |
-        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
-        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci
         NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost
-      # 7 つすべて。来歴に載らないことを確かめるのに、localhost:54321・139.7671・35.6812 の 3 つの値を使う
+      # 5 つすべて。来歴に載らないことを確かめるのに、dummy-mapbox-token-ci (必須の引数)・139.7671・35.6812 (任意の引数) の 3 つの値を使う
       ALL_BUILD_ARGS: |
-        NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-        NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
-        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy
+        NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci
         NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671
         NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812
         NEXT_PUBLIC_DEFAULT_ZOOM=13
@@ -183,7 +177,7 @@ jobs:
           driver-opts: provenance-add-gha=false
 
       # runner の Docker に読み込む (push しない)。読み込みには来歴を付けられないので切る (来歴は下の step で別に確かめる)。
-      # 引数は必須の 4 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
+      # 引数は必須の 2 つだけ (地図の既定の中心と縮尺の 3 つは渡さない)
       - name: Build without the optional args (load, no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -237,9 +231,7 @@ jobs:
       - name: Check a missing required arg stops the build
         run: |
           if docker buildx build --progress=plain \
-              --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-              --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-              --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+              --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci \
               "$CONTEXT" > "$RUNNER_TEMP/missing-arg.log" 2>&1; then
             echo "::error::必須の build の引数 (NEXT_PUBLIC_R2_PUBLIC_URL) が欠けても build が通った"
             exit 1
@@ -253,9 +245,7 @@ jobs:
       - name: Check the build passes with the optional args empty (main の形)
         run: |
           docker buildx build --progress=plain \
-            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-            --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+            --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci \
             --build-arg NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost \
             --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG= \
             --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT= \
@@ -266,7 +256,7 @@ jobs:
 
       # build.yml の push の job と同じ来歴の指定 (mode=min) で、来歴を JSON のファイルに書き出す (local の出力は、来歴をファイルで出す)。
       # build の引数の値が載らないことを確かめる (public の repo の既定の mode=max は、引数の値を載せる)。
-      # 引数は 7 つすべて (任意の 3 つの値も載らないことを見る)
+      # 引数は 5 つすべて (任意の 3 つの値も載らないことを見る)
       - name: Build with all args to export provenance (mode=min)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -288,7 +278,7 @@ jobs:
           [ -n "$files" ] || { echo "::error::来歴の JSON が無い"; ls -la "$EXPORT_DIR"; exit 1; }
           echo "来歴のファイル: $(basename -a $files | tr '\n' ' ')"
           bad=0
-          for s in 'github_event_payload' 'build-arg:' 'localhost:54321' '139.7671' '35.6812'; do
+          for s in 'github_event_payload' 'build-arg:' 'dummy-mapbox-token-ci' '139.7671' '35.6812'; do
             if grep -q -F -- "$s" $files; then echo "来歴に載っている: $s"; bad=1; fi
           done
           [ "$bad" = 0 ] || exit 1
