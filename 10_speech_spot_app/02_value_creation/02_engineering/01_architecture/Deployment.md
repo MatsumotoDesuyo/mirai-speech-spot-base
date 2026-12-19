@@ -6,7 +6,7 @@
 ## 本番（platform）
 - **配信:** platform（my-server）の上のコンテナ。`main` へのmergeで `build.yml` がイメージをGHCRにpushしてplatformに知らせ、platformが本番のコンテナを入れ替える（[CICD.md](./CICD.md) の「イメージのrelease」「CD: platform」）
 - **公開のホスト:** platformの新しいホスト。名前とDNSはplatformが持つ
-- **起動の時の環境変数:** platformが入れる（下の「環境変数一覧」のスコープ Server の7つと、DBの接続の5つ）
+- **起動の時の環境変数:** platformが入れる（下の「環境変数一覧」のスコープ Server の7つと、DBの接続の5つと、Sentryの3つ）
 - **healthと戻し:** platformが `GET /api/health` で確かめ、通らなければ前のタグに戻す（[CICD.md](./CICD.md) の「healthのエンドポイント」）
 
 ## DB（platformのMySQL）
@@ -46,5 +46,6 @@
 - **Public:** buildの引数（repository variablesから渡す）。ブラウザに配るJSに焼き込まれる公開の値で、秘密ではない（[CICD.md](./CICD.md) の「buildの引数（公開の値）」）
 - **Server:** 起動の時の環境変数。platformが入れる。buildの引数にしない（[CICD.md](./CICD.md) の「起動の時の環境変数（秘密）」）
 - DBの接続の5つ（`DB_HOST`・`DB_PORT`・`DB_USER`・`DB_PASSWORD`・`DB_NAME`）も、起動の時の環境変数（[CICD.md](./CICD.md) の「DBの接続の5つ」）
+- Sentryの3つ（`SENTRY_DSN`・`SENTRY_ENVIRONMENT`・`SENTRY_RELEASE`）も、起動の時の環境変数。`SENTRY_DSN` が無ければSDKは無効で、platformが渡し始めるまでは無効のまま（[CICD.md](./CICD.md) の「Sentryの3つ」。#88）
 - 前のDBの2つ（`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）は、アプリが読まない（#73）。buildの引数からの外しは #90 のD2（#93）
 - 手元の開発の値の例は、アプリのフォルダの `.env.local.example`（[docs/setup.md](../../../../docs/setup.md) の Step 3）
