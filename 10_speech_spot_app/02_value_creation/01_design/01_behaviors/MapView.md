@@ -44,3 +44,12 @@
 ### 全頁に共通（layout）
 - **検索エンジンに載せない:** 全頁の `<head>` に `<meta name="robots" content="noindex">` を出す（`src/app/layout.tsx` の `metadata` の `robots`。#16・#87）。投稿の顔の写った写真の直しが済むまで。戻すときは、この項を消す。`robots.txt` で頁を塞がない（塞ぐと noindex が読まれない）。
 - **プライバシーポリシーへのリンク:** 右下の現在地ボタンのすぐ上に、小さな字の「プライバシーポリシー」を地図の上に重ねて出す（`src/components/site/PrivacyPolicyLink.tsx`。#87）。画面の下の端には置かない（スマホの幅で Mapbox の帰属の表示を開くと、その字が下の端を横切って重なるため）。下からの高さは rem で決め、ブラウザの文字の大きさの設定を上げて現在地ボタンが伸びても、重ならないようにする。行き先は組織のポリシー（https://soncho-works.com/privacy/ 。直下の `ORGANIZATION.md` の「プライバシーポリシー」の項）で、新しいタブで開く。サーバーの HTML に出す（地図の部品の外の layout に置く）。シート（とその中の画像の拡大）を開いている間は、その下に隠れる。位置の調整の画面では隠れないが、その画面の部品とは置き場で重ならない。
+- **計測（Google アナリティクス）:** 全頁に GA4 のタグを置く（`src/components/analytics/GoogleAnalytics.tsx`、中身は `src/lib/analytics/googleAnalytics.ts`。#21・#87）。
+  - ANL-01: 測定 ID と公開のホストは、直下の `ORGANIZATION.md` の「計測の識別子」と「カタログ」の、このアプリの行と同じ。
+  - ANL-02: 公開のホストでは、同意の既定を `config` より前に置き、その後に Google のローダーを読む。同意の既定は、EEA の 30 と英国・スイスの 32 の地域で 4 つ（`ad_storage`・`ad_user_data`・`ad_personalization`・`analytics_storage`）とも `denied`（Google アナリティクスの Cookie を使わない）。ほかの地域は、広告の 3 つを `denied`、`analytics_storage` を `granted`。同意を尋ねる画面（バナー）は置かない（`ORGANIZATION.md` の「同意」の項）。
+  - ANL-03: 公開のホストでなければ（手元の開発・試しのコンテナ）、何もしない（`dataLayer` も作らず、Google から何も読まない）。
+  - ANL-04: page_view をコードから送らない。送るのは `config` の既定の、頁を開いたときの 1 回だけ。画面の遷移は、プロパティの拡張計測（ブラウザの履歴に基づく頁の変更）が拾う。イベントは足さない。
+    - 拡張計測の数え方（#95 のレビュー 1 回目の実測。2026-12-19、手元の build と Google のローダーの写し）: スポットを開くと page_view が 1 つ（頁の URL は `?spot=<id>` つき）、閉じると 1 つ（頁の URL はトップ）。URL が変わらない `replaceState` は数えない。Next の頁の間の遷移と、ブラウザの戻るも、1 つずつ。
+    - だから、トップの表示回数は、頁を開いた回数に、スポットの詳細を閉じた回数を足した数になる（同じ出来事を 2 回は送らない。人の数とセッションの数には効かない）。
+  - ANL-05: `gtag` を `window` に出さない（`window` に増えるのは `dataLayer` だけ）。
+  - ANL-06: タグは `layout.tsx` の 1 か所に、部品 `GoogleAnalytics` として置く。部品の `<Script>` は `id="google-analytics"`・`strategy="afterInteractive"` で、`src` を持たない（`src` で渡すと、Next が HTML に preload を出し、ホストによらず Google から読み込むため）。`googletagmanager` の字は、`src/lib/analytics/googleAnalytics.ts` の外（`src` と `public` の下）に置かない。
