@@ -16,16 +16,30 @@ pnpm install
 
 ## Step 2: 外部サービスのAPIキー取得（BYOK: Bring Your Own Key）
 ローカル開発用に、以下の無料アカウントを各自で作成し、キーを取得してください。
-* **Mapbox**: [Mapbox Access Token](https://www.mapbox.com/)
-* **Cloudflare R2**: [Cloudflare Dashboard](https://dash.cloudflare.com/)
+* **Mapbox**: [Mapbox Access Token](https://www.mapbox.com/)（public のトークン）
+
+Cloudflare R2 の鍵は、手元の開発では使いません（本番の秘密を手元に置かないため。#90）。そのため、手元では画像の投稿は試せません（画像を付けない投稿は R2 に触れません）。
 
 ## Step 3: 環境変数の設定
-`10_speech_spot_app/02_value_creation/src/` ディレクトリに `.env.local` を作成します。（`.env.local.example` があればそれをコピーしてください）
-先ほど取得したAPIキーなどの必要な環境変数を設定してください。
-画像の公開URLの `NEXT_PUBLIC_R2_PUBLIC_URL` が無いと、`pnpm dev` は始まりません（例: R2の公開URLが無ければ、`.env.local` に `NEXT_PUBLIC_R2_PUBLIC_URL=http://localhost`）。
+`10_speech_spot_app/02_value_creation/src/` にある例のファイル `.env.local.example` を、同じフォルダの `.env.local` に写します。
+
+```bash
+cd 10_speech_spot_app/02_value_creation/src
+cp -n .env.local.example .env.local
+```
+*(※PowerShell では `if (-not (Test-Path .env.local)) { Copy-Item .env.local.example .env.local }`)*
+*(※どちらも、既にある `.env.local` は上書きしません。既に `.env.local` がある人は、上書きせず、例と見比べて足りない名前だけを足してください)*
+
+写した `.env.local` の、次の値を替えてください。例の値はどれもダミーです。
+* `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN`: Step 2 で取った Mapbox の public のトークン（替えないと地図の絵が出ません）
+* `DB_PASSWORD`: Step 4 で決める、アプリの利用者の合言葉
+* `PASSCODE`・`ADMIN_PASSWORD`・`API_ADMIN_PASSCODE`: 手元だけの開発の値（例のままでも動きます。本番の値は入れないでください。`API_ADMIN_PASSCODE` は 32 字以上）
+
+`.env.local` は git に入りません（`.gitignore` が外します）。例のファイル `.env.local.example` は git に入るので、本物の値を書かないでください。
+画像の公開URLの `NEXT_PUBLIC_R2_PUBLIC_URL` が無いと、`pnpm dev` は始まりません。例の値（`http://localhost`）のままで構いません。
 
 ## Step 4: 手元の MySQL の起動とスキーマ適用
-Docker が起動していることを確認し、公式のイメージ `mysql:8.4` で、本番 (platform) と同じ照合順序と権限の database と利用者を作ります。合言葉は手元だけの使い捨ての値にし、どこにも書かないでください。口は `127.0.0.1` だけに開きます。
+Docker が起動していることを確認し、公式のイメージ `mysql:8.4` で、本番 (platform) と同じ照合順序と権限の database と利用者を作ります。合言葉は手元だけの使い捨ての値にし、`.env.local` のほかには書かないでください。口は `127.0.0.1` だけに開きます。
 
 ```bash
 docker run -d --name mirai-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD='<root の合言葉>' mysql:8.4
@@ -39,7 +53,7 @@ cd 10_speech_spot_app/02_value_creation/src
 docker exec -i mirai-mysql mysql --default-character-set=utf8mb4 -uapp -p'<アプリの合言葉>' speech_spots < db/migrations/0001_init.sql
 ```
 権限の文の database の名前は `` `speech\_spots` `` と書きます (権限の文では `_` が任意の 1 字に当たるので `\_` にする。platform と同じ形)。
-`.env.local` に、DB の接続の 5 つを足します: `DB_HOST=127.0.0.1`、`DB_PORT=3306`、`DB_USER=app`、`DB_PASSWORD=<アプリの合言葉>`、`DB_NAME=speech_spots`。
+`.env.local` の DB の接続の 5 つ（Step 3 で例から写したもの）のうち、`DB_PASSWORD` を上の `<アプリの合言葉>` に替えます。ほかの 4 つ（`DB_HOST=127.0.0.1`、`DB_PORT=3306`、`DB_USER=app`、`DB_NAME=speech_spots`）は、上の手のとおりに作ったなら例の値のままです。
 表の形と migration の当て方は [DatabaseSchema.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/DatabaseSchema.md)。MySQL の結合テストの走らせ方は [TestStrategy.md](../10_speech_spot_app/02_value_creation/02_engineering/01_architecture/TestStrategy.md) の「MySQL の結合テスト」。
 
 ## Step 5: 開発サーバーの起動
