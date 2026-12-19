@@ -10,6 +10,7 @@ import {
   getApiAccessLogRepository,
   getSpotRepository,
 } from '@/infrastructure/repositories';
+import { reportUnexpectedError } from '@/lib/observability/unexpectedError';
 import type { GeoJsonFeatureCollection } from '@/types/spot';
 
 function errorResponse(status: number, code: string, message: string) {
@@ -80,6 +81,8 @@ export async function GET(request: NextRequest) {
     if (err instanceof RateLimitExceededError) {
       return errorResponse(429, 'RATE_LIMIT_EXCEEDED', err.message);
     }
+    // 想定外の誤り。理由はサーバーの記録と Sentry にだけ送り、応答には決まった文言を返す (#88)
+    reportUnexpectedError('api-v1-spots', err);
     return errorResponse(500, 'INTERNAL_ERROR', 'An internal error occurred.');
   }
 }

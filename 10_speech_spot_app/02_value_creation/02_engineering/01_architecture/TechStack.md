@@ -18,6 +18,10 @@
 - **デプロイ先:** platform（my-server）の上のコンテナ（2026-12-05 から。#73）。`main` へのmergeで、GHCRのイメージに入れ替わる（[CICD.md](./CICD.md)）
 - **旧URL:** Vercelが新しいホストへ308で転送するだけ（deployしない。[Deployment.md](./Deployment.md)）
 
+## 監視
+- **errors と traces:** Sentry（`@sentry/nextjs`。サーバーの側だけで、ブラウザに配るJSには入れない。`SENTRY_DSN` が無ければ無効。#88。[CICD.md](./CICD.md) の「Sentryの3つ」）
+- **ログ:** stdout。platformが集める（Sentryには送らない）
+
 ## 主要なアーキテクチャ決定
 
 ### 認証戦略

@@ -1,5 +1,6 @@
 import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
+import { ValidationError } from '@/domain/models/ValidationError';
 
 export class CreateApiKeyUseCase {
   constructor(
@@ -13,7 +14,7 @@ export class CreateApiKeyUseCase {
     }
 
     if (!appName.trim()) {
-      throw new Error('アプリ名を入力してください');
+      throw new ValidationError('アプリ名を入力してください');
     }
 
     const keyValue = ApiKeyValue.generate();

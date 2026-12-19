@@ -150,6 +150,33 @@ platform（my-server）は、DBの接続の次の5つを、コンテナの起動
 - 値は、このrepo（public）に書かない。値の在処はplatform
 - 名前を変えるときは、platformに `to-platform` のIssueで知らせる（#72）
 
+#### Sentryの3つ（platformが渡す。#88）
+
+platform（my-server）は、Sentry（アプリの信号のerrorsとtraces。platformとの契約の「可視性」）の次の3つを、コンテナの起動の時に環境変数で渡す。渡し始めるのは、platformの側の変更（my-server#1292）から。それまでは渡らないので、SDKは無効のまま。
+
+| 変数名 | 中身 | 秘密 |
+|:---|:---|:---|
+| `SENTRY_DSN` | Sentryのproject（`speech-spots-server`）へ送るための鍵（DSN） | **はい**（送るだけの鍵だが、このrepoには書かない） |
+| `SENTRY_ENVIRONMENT` | 環境の名。platformは `prod`、手元は `dev` | いいえ |
+| `SENTRY_RELEASE` | デプロイ中のイメージのタグ | いいえ |
+
+- **アプリは、この3つを起動の時に読む**（`src/instrumentation.ts` から `src/lib/observability/sentry.ts`）。初期化はサーバーの側だけ。ブラウザに配るJSにSDKを入れない（`instrumentation-client` を置かず、`next.config.ts` を `withSentryConfig` で包まない。`@sentry/*` の読み込みはESLintで1か所に限る）
+- `SENTRY_DSN` が空か無ければ、SDKを読み込まない（無効）。起動の記録に `[sentry] 無効: …` の1行が出る。有効なときは `[sentry] 有効: environment=… release=…` の1行（DSNは出さない）
+- `SENTRY_ENVIRONMENT` が無ければ `dev`。platformの知らせは `prod` のeventだけを見るので、手元のeventで知らせは鳴らない
+- **送るもの**:
+  - Server Actionとrouteのcatchの中の、想定外の誤り。想定した誤り（認証・入力の検査・回数の制限）は送らない
+  - Nextが受けた、catchの外の誤り（`onRequestError`）と、SDKが自分で捕まえた誤り（unhandled rejectionなど）
+  - traces（率は0.1。`/api/health` は外す）と、要求の数の集計（release health の session。数だけ）
+  - 書き込みの道（投稿・編集・削除・画像の上げ先の発行）と地図の一覧の読みの誤りには、tag `alert=p2` と、種類ごとの固定のfingerprint `["speech-spots", "<種類>"]` を付ける（新規のissueで、platformの知らせが1回鳴る）。ただし、受けた入力のJSONの字が壊れているときの誤り（`BrokenInputError`。合言葉を照らす前に起き、利用者の側か細工されたclientが起こす）は、送るが `alert=p2` を付けない
+  - 送る数の抑え（プロセスの中の数え）: 同じ種類は60秒に1件まで。1日（UTC）の上限は2つの枠で別々に数える。本物の想定外の誤りは50件まで。外の者（合言葉を知らない者・細工されたclient）が起こせる誤り（壊れた入力のJSON・catchの外の誤り・SDKが自分で捕まえた誤り）は、別の枠で10件まで。外の者が何をしても、本物の想定外の誤りの枠と間隔は減らない。ただし、外の枠は外の者が1日のうちに使い切れる。使い切った日は、本物の `onRequestError`（catchの外の誤り）とSDKが自分で捕まえた誤りも、UTCの日が変わるまでSentryに行かない（stdoutには残る。本物の想定外の誤りの枠50と `alert=p2` は減らない）
+  - 外から来たtrace（要求の `sentry-trace`・`baggage`）は、組織の番号が合うときだけ続く（`strictTraceContinuation`。DSNのhostに組織の番号が無いときは比べられず続く）。外から決められるのはtraceの番号と親の番号だけで、率は0.1のまま
+- **送らないもの**: 利用者のIP・cookie・header・要求の本文・Server Actionの引数と返り値・URLのquery・APIの鍵・スタックのローカル変数・誤りの文言（名前とcodeだけを送る。`src/lib/describeError.ts` の形）。集める範囲を既定に頼らず全部の鍵で書いて切り、送る前のeventとspanを許す一覧で作り直す（`src/lib/observability/sentryOptions.ts`）。spanの欄は名を並べた一覧だけを残す（頭の字では通さない。誤りの文言の `sentry.status.message`、DBの接続先の番地・口・DBの名、SQLの字は落とす）。SentryのLogsとmetricsは送らない（ログはstdout）。SDKが応答の `Server-Timing` に足すtraceの印（`sentry-trace`・`baggage`。baggageにはDSNの鍵の部分と組織の番号が入る）は、どの応答からも落とす（`src/lib/observability/serverTiming.ts`）
+- Server Actionは、ブラウザに配るJSにあるidで誰でも、どの値でも呼べるので、口の最初で引数の形を照らす。形が違えば入力の誤り（「入力の形が正しくありません」。送らない）
+- 想定外の誤りは、Sentryが無効でもstdoutに1行残る（`[<口>] 想定外の誤り (<種類>): <名前> (code: <code>)`）。利用者には、リポジトリが包んだ決まった文言（例: 「削除に失敗しました」）を今のまま返し、内部の文言がそのまま出る形（画像の上げ先の発行のSDKの誤り・`DbConfigError`・壊れた入力のJSON・エンジンの誤り）は「予期せぬエラーが発生しました」に替える
+- どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
+- 手元は既定で無効（`SENTRY_DSN` を渡さない）。配線を確かめたいときだけ渡し、`SENTRY_ENVIRONMENT` を `dev` にする（DSNの読み方は、直下の [DEPLOYMENT.md](../../../../DEPLOYMENT.md) の「可視性」の末の行。値はこのrepoに書かない）
+- 名前を変えるときは、platformに `to-platform` のIssueで知らせる
+
 ### healthのエンドポイント
 
 platformが、コンテナの起動の後と常時に、HTTPのstatusで確かめる（platformとの契約の「リリースの受け渡し」。正本はmy-serverの `docs/deployment-contract.md` で、このrepoの直下の `DEPLOYMENT.md` がその写し。写しはこのrepoのPR #53（platformの写しの同期）で入った）。

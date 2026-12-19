@@ -6,6 +6,7 @@ import {
   assertImageUrlList,
   assertImageUrlsUnderPublicUrl,
 } from './CreateSpotUseCase';
+import { ValidationError } from '@/domain/models/ValidationError';
 
 const MAX_IMAGES = 10;
 
@@ -39,7 +40,7 @@ export class UpdateSpotUseCase {
     }
 
     if (!command.spotId) {
-      throw new Error('スポットIDが指定されていません');
+      throw new ValidationError('スポットIDが指定されていません');
     }
 
     // R-SV-09: 画像の URL は字の配列 (今ある画像も、新しい画像も。Server Action は受けた JSON をそのまま渡すので、形から確かめる)

@@ -41,8 +41,10 @@ src/
 │   │   │   └── health.test.ts
 │   │   ├── config/
 │   │   │   └── nextConfig.test.ts
-│   │   └── analytics/
-│   │       └── googleAnalytics.test.ts
+│   │   ├── analytics/
+│   │   │   └── googleAnalytics.test.ts
+│   │   └── observability/
+│   │       └── unexpectedErrors.test.ts
 │   ├── domain/                      # 構造テスト（Domain層）
 │   │   └── models/
 │   │       ├── Rating.test.ts
@@ -58,11 +60,19 @@ src/
 │   │   ├── dbPool.test.ts
 │   │   ├── repositoriesEntry.test.ts
 │   │   └── timestamps.test.ts
+│   ├── observability/               # Sentry のテスト（init の options・送る数の抑え・起動・送る前の event。#88）
+│   │   ├── sentryOptions.test.ts
+│   │   ├── reportLimiter.test.ts
+│   │   ├── sentryStart.test.ts
+│   │   ├── sentryEvent.test.ts
+│   │   ├── sentrySpans.test.ts
+│   │   └── serverTiming.test.ts
 │   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
 │   │   └── mysql/
 │   │       ├── testDb.ts
 │   │       ├── repositories.test.ts
-│   │       └── actions.test.ts
+│   │       ├── actions.test.ts
+│   │       └── sentrySpans.test.ts
 │   └── helpers/                     # テストヘルパー
 │       ├── inMemoryRepositories.ts
 │       ├── serverOnly.ts
@@ -104,6 +114,7 @@ src/
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhost（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 | ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす。インラインの文は `node:vm` で走らせ、部品と `layout.tsx` はソースの字を読む（ANL-06）） | `behavior/analytics/googleAnalytics.test.ts` |
+| - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 
@@ -123,6 +134,7 @@ src/
 | DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73）。DBを Supabase から platform の MySQL に替えたとき（#73 の PR-C）も、振る舞いテストは変えていない（health のテストだけ、触れないことを見る相手を `mysql2` に替えた） |
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
+| Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
 
@@ -192,9 +204,23 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
   - 写しの小数が行と同じ double であること（MySQL が JSON の字から読むと 1 ulp ずれる 17 桁の値で。#77）。
   - 無い id・形の違う id の扱い、JSON の行き来（日本語・引用符・改行・`\`・絵文字）、浮動小数の値。
   - UTC の0時の境の数え、FK、表の CHECK。
+- **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
+
+### 3.5. Sentry のテスト（Observability Tests）
+
+Sentry（サーバーの側だけ。#88）の init の options、送る数の抑え、起動、送る前の event を、網に出ずに留める。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」。
+
+| テストファイル | 対象 | モック方法 |
+|:---|:---|:---|
+| `observability/sentryOptions.test.ts` | init の options（`src/lib/observability/sentryOptions.ts`）。環境変数 3 つの読み（DSN が無い・空・空白だけなら無効）、集める範囲を全部切ること、外す integration、Logs と metrics を送らないこと、送る前の event と span を許す一覧で作り直すこと、traces の率と `/api/health` を外すこと | 要らない（純な関数を、欄ごとに作った入力で読む） |
+| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件。1 日の上限は、本物の想定外の誤りの枠 50 件と、外の者が起こせる誤りの枠 10 件で別々。外の枠を使い切っても本物の枠は減らない） | 要らない（時刻を引数で渡す） |
+| `observability/sentryStart.test.ts` | 起動（`src/instrumentation.ts` の `register`）。DSN が無ければ `@sentry/nextjs` を読み込まない、あれば初期化して DSN を記録に出さない。`alert=p2` と fingerprint の付け方、送る数の抑え、`onRequestError`、SDK が自分で捕まえた誤り（tag `kind` の無い event）も beforeSend で抑えを通すこと | `vi.mock('@sentry/nextjs')`（偽物の factory が呼ばれたか = 読み込まれたかも見る） |
+| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。受けた JSON が壊れているとき（`BrokenInputError`）は `alert=p2` と固定の fingerprint を付けないこと。想定した誤り（引数の形の違いを含む）では何も送らないこと。外の者が起こせるものを 1 時間続けた後でも、本物の想定外の誤りが `alert=p2` で届くこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
+| `observability/sentrySpans.test.ts` | 送る前の span。本物の SDK (traces の率は 1) で、mysql2 を閉じた口 (127.0.0.1 の 1 番) に繋がせ、SDK が作る DB の span (`mysql2.pool.connect`・`mysql2.connect`。誤りで終わる) に、誤りの文言 (`sentry.status.message`)・接続先の番地と口・DB の利用者の名と DB の名が無いこと。問い合わせの誤りは MySQL の結合テスト (`integration/mysql/sentrySpans.test.ts`) | 要らない (本物の SDK と mysql2。DB には繋がない) |
+| `observability/serverTiming.test.ts` | 応答の `Server-Timing` に、SDK が足す trace の印（`sentry-trace`・`baggage`。DSN の鍵の部分と組織の番号が入る）が出ないこと。本物の SDK を、組織の番号の形の host の作り物の DSN で初期化し、手元の HTTP サーバーの 404（`private, no-store`）と動的な頁の header を読む。対照として、歯止めを入れずに初期化すると SDK が header を足すことも見る。アプリが自分で置いた項目は残ること | 要らない（本物の SDK と、手元の HTTP サーバー。送らない transport） |
 
 ## 4. テスト実行
 
@@ -233,15 +259,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-19時点（#87 の PR-2。`pnpm test` の結果）。
+2026-12-19時点（#88。#87 の PR-2 の後。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 10 | 114 |
+| 振る舞いテスト | 11 | 133 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 18 |
-| **合計** | **24** | **225**（CIでは 207 が通り、18 が skipped） |
+| Sentry のテスト | 6 | 50 |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 3 | 19 |
+| **合計** | **32** | **295**（CIでは 276 が通り、19 が skipped） |
 
 ## 7. 関連ドキュメント
 
