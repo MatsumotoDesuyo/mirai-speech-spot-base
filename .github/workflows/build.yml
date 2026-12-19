@@ -101,7 +101,7 @@ jobs:
           echo "::error::タグの有無を確かめられない。上書きしないよう止める (再実行では直らない。CICD.md の「最初のmainのrunが止まったとき」)"
           exit 1
 
-      # build の引数は NEXT_PUBLIC_* の 7 つだけ (ブラウザに配る公開の値。repository variables)。必須の 4 つのどれかが空なら Dockerfile が止める。
+      # build の引数は NEXT_PUBLIC_* の 5 つだけ (ブラウザに配る公開の値。repository variables)。必須の 2 つのどれかが空なら Dockerfile が止める。
       # 地図の既定の中心と縮尺の 3 つは任意で、variables が無ければ空で渡り、コードの既定の値になる。
       # 値は公開の run の log (buildx の command の行と、action が出す metadata) に出るので、秘密をここに足さない。
       # 来歴は mode=min (build の引数の値を載せない)。build の記録は artifact に上げない (public の repo では誰でも落とせる)
@@ -119,19 +119,17 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           provenance: mode=min
           build-args: |
-            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
             NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=${{ vars.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN }}
             NEXT_PUBLIC_DEFAULT_CENTER_LNG=${{ vars.NEXT_PUBLIC_DEFAULT_CENTER_LNG }}
             NEXT_PUBLIC_DEFAULT_CENTER_LAT=${{ vars.NEXT_PUBLIC_DEFAULT_CENTER_LAT }}
             NEXT_PUBLIC_DEFAULT_ZOOM=${{ vars.NEXT_PUBLIC_DEFAULT_ZOOM }}
             NEXT_PUBLIC_R2_PUBLIC_URL=${{ vars.NEXT_PUBLIC_R2_PUBLIC_URL }}
 
+      # 来歴に値が載らないかを見るのは、渡す build の引数のうち、variables から来る必須の 2 つ (V3・V4)。
+      # V1・V2 (前の DB の 2 つ) は、build の引数から外したので照らしからも外した (#90 の D2)
       - name: Verify the pushed image and its provenance
         env:
           REF: ${{ steps.ref.outputs.ref }}
-          V1: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          V2: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           V3: ${{ vars.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN }}
           V4: ${{ vars.NEXT_PUBLIC_R2_PUBLIC_URL }}
         run: |
@@ -143,7 +141,7 @@ jobs:
           bad=0
           grep -q -F 'github_event_payload' <<<"$prov" && { echo "来歴に GitHub の event の payload が載っている"; bad=1; }
           grep -q -F 'build-arg:' <<<"$prov" && { echo "来歴に build の引数が載っている"; bad=1; }
-          for v in "$V1" "$V2" "$V3" "$V4"; do
+          for v in "$V3" "$V4"; do
             if [ "${#v}" -ge 8 ] && grep -q -F -- "$v" <<<"$prov"; then echo "来歴に build の引数の値が載っている"; bad=1; fi
           done
           [ "$bad" = 0 ] || exit 1
