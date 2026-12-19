@@ -43,4 +43,4 @@
 
 ### 全頁に共通（layout）
 - **検索エンジンに載せない:** 全頁の `<head>` に `<meta name="robots" content="noindex">` を出す（`src/app/layout.tsx` の `metadata` の `robots`。#16・#87）。投稿の顔の写った写真の直しが済むまで。戻すときは、この項を消す。`robots.txt` で頁を塞がない（塞ぐと noindex が読まれない）。
-- **プライバシーポリシーへのリンク:** 画面の下の端の中央に、小さな字の「プライバシーポリシー」を地図の上に重ねて出す（`src/components/site/PrivacyPolicyLink.tsx`。#87）。行き先は組織のポリシー（https://soncho-works.com/privacy/ 。直下の `ORGANIZATION.md` の「プライバシーポリシー」の項）で、新しいタブで開く。サーバーの HTML に出す（地図の部品の外の layout に置く）。シート・画像の拡大・位置の調整の部品を開いている間は、その下に隠れる。
+- **プライバシーポリシーへのリンク:** 右下の現在地ボタンのすぐ上に、小さな字の「プライバシーポリシー」を地図の上に重ねて出す（`src/components/site/PrivacyPolicyLink.tsx`。#87）。画面の下の端には置かない（スマホの幅で Mapbox の帰属の表示を開くと、その字が下の端を横切って重なるため）。行き先は組織のポリシー（https://soncho-works.com/privacy/ 。直下の `ORGANIZATION.md` の「プライバシーポリシー」の項）で、新しいタブで開く。サーバーの HTML に出す（地図の部品の外の layout に置く）。シート・画像の拡大・位置の調整の部品を開いている間は、その下に隠れる。
