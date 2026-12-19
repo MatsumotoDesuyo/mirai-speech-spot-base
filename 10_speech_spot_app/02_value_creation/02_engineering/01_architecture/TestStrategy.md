@@ -103,7 +103,7 @@ src/
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhost（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
-| ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす） | `behavior/analytics/googleAnalytics.test.ts` |
+| ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす。インラインの文は `node:vm` で走らせ、部品と `layout.tsx` はソースの字を読む（ANL-06）） | `behavior/analytics/googleAnalytics.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 
@@ -237,11 +237,11 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 10 | 111 |
+| 振る舞いテスト | 10 | 114 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 18 |
-| **合計** | **24** | **222**（CIでは 204 が通り、18 が skipped） |
+| **合計** | **24** | **225**（CIでは 207 が通り、18 が skipped） |
 
 ## 7. 関連ドキュメント
 

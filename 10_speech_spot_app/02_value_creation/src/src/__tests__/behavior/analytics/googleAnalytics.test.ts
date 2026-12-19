@@ -2,11 +2,12 @@
  * 振る舞いテスト: Google アナリティクス (GA4) のタグ (src/lib/analytics/googleAnalytics.ts)
  *
  * 仕様根拠:
- *   - MapView.md の「全頁に共通（layout）」の「計測」(ANL-01 ~ ANL-05)
+ *   - MapView.md の「全頁に共通（layout）」の「計測」(ANL-01 ~ ANL-06)
  *   - repo の直下の ORGANIZATION.md の「カタログ」・「計測の識別子」・「同意」の項 (#87 の M1・M2)
  *
- * インラインの script の文を node:vm で、偽の window・document の上で走らせ、
+ * ANL-01 ~ ANL-05: インラインの script の文を node:vm で、偽の window・document の上で走らせ、
  * dataLayer に積まれたものと、足されたローダーの script を読む。
+ * ANL-06: 部品 (GoogleAnalytics.tsx) と layout.tsx のソースを字で読む (#95 のレビュー 1 回目の推奨 2)。
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -197,6 +198,49 @@ describe('Google アナリティクスのタグ', () => {
     it('公開のホストで走らせても、window に増えるのは dataLayer だけ', () => {
       const { globals } = runInlineScript(GA_PRODUCTION_HOSTNAME);
       expect(globals.sort()).toEqual(['Date', 'dataLayer', 'document', 'location', 'window'].sort());
+    });
+  });
+
+  describe('ANL-06: タグは layout の 1 か所に置き、部品の <Script> に src を渡さない', () => {
+    // このファイルは src/src/__tests__/behavior/analytics/ にある。3 つ上が src/src、4 つ上がアプリのフォルダ
+    const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    const appDir = path.dirname(srcDir);
+    const read = (rel: string) => fs.readFileSync(path.join(srcDir, rel), 'utf8');
+
+    it('部品の <Script> は 1 つで、id="google-analytics"・strategy="afterInteractive"、src を持たず、インラインの文を渡す', () => {
+      const component = read('components/analytics/GoogleAnalytics.tsx');
+      expect(component).toMatch(/^import Script from ['"]next\/script['"];?$/m);
+      const tags = [...component.matchAll(/<Script\b([^>]*)>/g)].map((m) => m[1]);
+      expect(tags).toHaveLength(1);
+      expect(tags[0]).not.toMatch(/\bsrc\s*=/);
+      expect(tags[0]).not.toMatch(/\{\s*\.\.\./); // 属性を広げて渡さない (src が紛れ込む形)
+      expect(tags[0]).toMatch(/\bid="google-analytics"/);
+      expect(tags[0]).toMatch(/\bstrategy="afterInteractive"/);
+      expect(component).toMatch(/\{gtagInlineScript\(\)\}/);
+    });
+
+    it('layout.tsx は部品を 1 つだけ置く', () => {
+      const layout = read('app/layout.tsx');
+      expect(layout).toMatch(/^import GoogleAnalytics from ['"]@\/components\/analytics\/GoogleAnalytics['"];?$/m);
+      expect(layout.match(/<GoogleAnalytics\b/g)).toHaveLength(1);
+      expect(layout).toMatch(/<GoogleAnalytics\s*\/>/);
+    });
+
+    it('googletagmanager の字は、src/lib/analytics/googleAnalytics.ts の外 (src と public の下。テストを除く) に無い', () => {
+      const hits: string[] = [];
+      const walk = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name !== '__tests__') walk(full);
+          } else if (fs.readFileSync(full, 'latin1').toLowerCase().includes('googletagmanager')) {
+            hits.push(path.relative(appDir, full).split(path.sep).join('/'));
+          }
+        }
+      };
+      walk(srcDir);
+      walk(path.join(appDir, 'public'));
+      expect(hits).toEqual(['src/lib/analytics/googleAnalytics.ts']);
     });
   });
 });
