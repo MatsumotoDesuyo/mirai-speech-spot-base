@@ -94,7 +94,11 @@ describe('GetSpotsApi', () => {
 
       expect(body.metadata).toBeDefined();
       expect(body.metadata.attribution).toBeDefined();
-      expect(body.metadata.license).toBeDefined();
+      expect(body.metadata.license).toBe('AGPL-3.0');
+      // この repo の直下の LICENSE を指す (#97)。値は route から import せず、期待の字をここに書く
+      expect(body.metadata.license_url).toBe(
+        'https://github.com/MatsumotoDesuyo/mirai-speech-spot-base/blob/main/LICENSE',
+      );
       expect(body.metadata.generated_at).toBeDefined();
       expect(body.metadata.total_count).toBe(1);
     });
