@@ -165,7 +165,7 @@ describe('buildSentryOptions: 既定に頼らず書いて落とす (L1・L2)', (
     });
   });
 
-  it('breadcrumb・server_name・外への trace の header・外から来た trace・debug を切る', () => {
+  it('breadcrumb・server_name・外への trace の header・debug を切り、外から来た trace は組織の番号が合うときだけ続ける', () => {
     expect(options.maxBreadcrumbs).toBe(0);
     expect(options.beforeBreadcrumb?.({ message: 'x' })).toBeNull();
     expect(options.includeServerName).toBe(false);

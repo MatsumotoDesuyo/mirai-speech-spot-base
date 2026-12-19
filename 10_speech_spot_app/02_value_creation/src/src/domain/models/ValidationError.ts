@@ -7,3 +7,9 @@
 export class ValidationError extends Error {
   readonly name = 'ValidationError';
 }
+
+/**
+ * 引数の形が違うときの文言。Server Action は、ブラウザに配る JS にある id で誰でも、どの値でも呼べるので、
+ * 口の最初で引数の形を照らし、違えば入力の誤りにする (合言葉を照らす前に想定外の誤りを起こさせない。#88 のレビュー 1 回目の必須 2)。
+ */
+export const INVALID_ARGUMENTS_MESSAGE = '入力の形が正しくありません';

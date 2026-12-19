@@ -48,7 +48,7 @@ vi.stubEnv('PASSCODE', S.passcode);
 vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
 const { createSpot } = await import('@/app/actions/spot');
-const { startSentry, stopSentry } = await import('@/lib/observability/sentry');
+const { startSentry, stopSentry, reportRequestError } = await import('@/lib/observability/sentry');
 
 type Envelope = Parameters<ReturnType<NonNullable<Sentry.NodeOptions['transport']>>['send']>[0];
 
@@ -168,20 +168,59 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
     expect(events).toHaveLength(1);
     expect(events[0].tags).toEqual({ kind: 'spot-create' });
     expect(events[0].fingerprint).toBeUndefined();
-    expect(events[0].exception?.values?.[0]).toMatchObject({ type: 'SyntaxError', value: 'SyntaxError (code: なし)' });
+    expect(events[0].exception?.values?.[0]).toMatchObject({ type: 'BrokenInputError', value: 'BrokenInputError (code: なし)' });
     const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
     for (const [name, value] of Object.entries(S)) {
       expect(json, name).not.toContain(value);
     }
   });
 
-  it('想定した誤り (合言葉の誤り・入力の誤り) では、何も送らない', async () => {
+  it('想定した誤り (合言葉の誤り・入力の誤り・引数の形) では、何も送らない', async () => {
     const wrongPasscode = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
     const invalidRating = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: S.passcode, rating: 99 }));
+    const notFormData = await createSpot(S.title as unknown as FormData);
     await Sentry.flush(2000);
 
     expect(wrongPasscode.success).toBe(false);
     expect(invalidRating.success).toBe(false);
+    expect(notFormData).toEqual({ success: false, error: '入力の形が正しくありません' });
     expect(envelopes).toHaveLength(0);
+  });
+
+  it('外の者が何を続けても、本物の想定外の誤りは alert=p2 で届く (#88 のレビュー 1 回目の必須 2)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const realNow = Date.now.bind(Date);
+    let offset = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const request = { path: '/', method: 'POST', headers: {} };
+    const context = { routerKind: 'App Router', routePath: '/', routeType: 'action', revalidateReason: undefined } as const;
+
+    // 合言葉を知らない外の者が、1 分おきに、起こせるものを全部起こし続ける (60 回 = 1 時間)
+    for (let i = 0; i < 60; i += 1) {
+      offset = i * 61_000;
+      const broken = buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' });
+      broken.set('imageUrls', `[${i}`);
+      await createSpot(broken); // 壊れた JSON (合言葉を照らす前)
+      await createSpot(`${i}` as unknown as FormData); // 引数の形の違い
+      Sentry.captureException(new Error(`unhandled ${i}`)); // SDK が自分で捕まえた誤りの代わり
+      reportRequestError(new SyntaxError(`broken action body ${i}`), request, context); // catch の外の誤り
+    }
+    await Sentry.flush(2000);
+    const flood = sentItems('event') as Sentry.ErrorEvent[];
+    expect(flood.length).toBeLessThanOrEqual(10);
+    expect(flood.every((e) => e.tags?.alert === undefined && e.fingerprint === undefined)).toBe(true);
+
+    // その後に起きた本物の想定外の誤り (DB に届かない)
+    offset = 60 * 61_000;
+    repos.spot.insert = async () => {
+      throw Object.assign(new Error('データベースへの保存に失敗しました'), { code: 'ECONNREFUSED' });
+    };
+    await createSpot(secretSpotForm());
+    await Sentry.flush(2000);
+
+    const real = (sentItems('event') as Sentry.ErrorEvent[]).filter((e) => e.tags?.alert === 'p2');
+    expect(real).toHaveLength(1);
+    expect(real[0].tags).toEqual({ kind: 'spot-create', alert: 'p2' });
+    expect(real[0].fingerprint).toEqual(['speech-spots', 'spot-create']);
   });
 });

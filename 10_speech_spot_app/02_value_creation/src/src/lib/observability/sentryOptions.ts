@@ -5,7 +5,8 @@
  * API の鍵・スタックのローカル変数・DB の誤りの文言の中の値) は、既定に頼らず 4 つの層で落とす。
  * - L1 集める範囲: DATA_COLLECTION。全部の鍵を書く (ExhaustiveDataCollection)。SDK の版で鍵が増えたら `tsc` が止まる
  * - L2 integration と options: 外す integration (EXCLUDED_INTEGRATIONS)、breadcrumb 0、server_name を付けない、
- *   外への要求に trace の header を付けない、外から来た trace を続けない
+ *   外への要求に trace の header を付けない、外から来た trace は組織の番号が合うときだけ続ける (strictTraceContinuation。
+ *   DSN の host に組織の番号が無いときは比べられず続く。外から決められるのは trace の番号と親の番号だけで、率は tracesSampler が決める)
  * - L3 送る前の event: sanitizeEvent。許す一覧で作り直す。例外の文言は describeError の形 (名前と code) に置き換える
  * - L4 span: sanitizeSpan。attributes を許す一覧に絞る
  * Sentry の Logs と metrics は送らない (契約はログを stdout から platform が集める)。

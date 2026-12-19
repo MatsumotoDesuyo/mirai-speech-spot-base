@@ -8,10 +8,11 @@ import {
 } from '@/application/usecases/CreateSpotUseCase';
 import { UpdateSpotUseCase } from '@/application/usecases/UpdateSpotUseCase';
 import { DeleteSpotUseCase, AdminAuthenticationError } from '@/application/usecases/DeleteSpotUseCase';
-import { ValidationError } from '@/domain/models/ValidationError';
+import { INVALID_ARGUMENTS_MESSAGE, ValidationError } from '@/domain/models/ValidationError';
 import { getSpotRepository } from '@/infrastructure/repositories';
 import { generatePresignedUploadUrl } from '@/lib/r2/client';
 import {
+  BrokenInputError,
   messageForUnexpectedError,
   reportUnexpectedError,
   UNEXPECTED_ERROR_MESSAGE,
@@ -33,11 +34,47 @@ function isExpectedSpotFormError(err: unknown): err is Error {
   );
 }
 
+/**
+ * 引数の形を照らす (#88 のレビュー 1 回目の必須 2)。Server Action は誰でも、どの値でも呼べるので、
+ * 合言葉を照らす前に引数の形で想定外の誤り (TypeError など) が起きないよう、形が違えば入力の誤り (ValidationError) にする。
+ */
+function assertArguments(ok: boolean): void {
+  if (!ok) throw new ValidationError(INVALID_ARGUMENTS_MESSAGE);
+}
+
+function isUploadFileList(files: unknown): files is { fileName: string; mimeType: string }[] {
+  return (
+    Array.isArray(files) &&
+    files.every(
+      (file) =>
+        file !== null &&
+        typeof file === 'object' &&
+        typeof (file as { fileName?: unknown }).fileName === 'string' &&
+        typeof (file as { mimeType?: unknown }).mimeType === 'string',
+    )
+  );
+}
+
+/**
+ * FormData の JSON の欄を読む。字が壊れていれば BrokenInputError (#88)。
+ * fallback を渡した欄は、空か無ければ fallback を読む (前と同じ)。
+ */
+function parseJsonField(formData: FormData, name: string, fallback?: string): unknown {
+  const raw = formData.get(name) as string;
+  const text = fallback === undefined ? raw : raw || fallback;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new BrokenInputError(`${name} の JSON の字を読めない`, { cause: err });
+  }
+}
+
 export async function getUploadUrls(
   passcode: string,
   files: { fileName: string; mimeType: string }[],
 ): Promise<ApiResponse<{ uploadUrl: string; publicUrl: string }[]>> {
   try {
+    assertArguments(typeof passcode === 'string' && isUploadFileList(files));
     if (passcode !== process.env.PASSCODE!) {
       throw new AuthenticationError('パスコードが正しくありません');
     }
@@ -62,7 +99,7 @@ export async function getUploadUrls(
 
     return { success: true, data: results };
   } catch (err) {
-    if (err instanceof AuthenticationError) {
+    if (err instanceof AuthenticationError || err instanceof ValidationError) {
       return { success: false, error: err.message };
     }
     // 想定外 (署名の SDK の誤り・エンジンの誤り)。SDK の文言は内部の値を含みうるので、利用者には決まった文言だけを返す (#88)
@@ -73,16 +110,17 @@ export async function getUploadUrls(
 
 export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: string }>> {
   try {
+    assertArguments(formData instanceof FormData);
     const passcode = formData.get('passcode') as string;
     const title = formData.get('title') as string;
     const description = formData.get('description') as string;
     const rating = parseInt(formData.get('rating') as string, 10);
     const lat = parseFloat(formData.get('lat') as string);
     const lng = parseFloat(formData.get('lng') as string);
-    const bestTime = JSON.parse(formData.get('bestTime') as string) as number[];
-    const audienceAttributes = JSON.parse(formData.get('audienceAttributes') as string) as string[];
+    const bestTime = parseJsonField(formData, 'bestTime') as number[];
+    const audienceAttributes = parseJsonField(formData, 'audienceAttributes') as string[];
     const carAccessibility = formData.get('carAccessibility') as string;
-    const imageUrls = JSON.parse(formData.get('imageUrls') as string || '[]') as string[];
+    const imageUrls = parseJsonField(formData, 'imageUrls', '[]') as string[];
 
     const useCase = new CreateSpotUseCase(
       getSpotRepository(),
@@ -109,6 +147,7 @@ export async function deleteSpot(
   adminPassword: string
 ): Promise<ApiResponse> {
   try {
+    assertArguments(typeof spotId === 'string' && typeof adminPassword === 'string');
     const useCase = new DeleteSpotUseCase(getSpotRepository(), process.env.ADMIN_PASSWORD!);
     await useCase.execute(spotId, adminPassword);
     return { success: true };
@@ -123,6 +162,7 @@ export async function deleteSpot(
 
 export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: string }>> {
   try {
+    assertArguments(formData instanceof FormData);
     const passcode = formData.get('passcode') as string;
     const spotId = formData.get('spotId') as string;
     const title = formData.get('title') as string;
@@ -130,11 +170,11 @@ export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: 
     const rating = parseInt(formData.get('rating') as string, 10);
     const lat = parseFloat(formData.get('lat') as string);
     const lng = parseFloat(formData.get('lng') as string);
-    const bestTime = JSON.parse(formData.get('bestTime') as string) as number[];
-    const audienceAttributes = JSON.parse(formData.get('audienceAttributes') as string) as string[];
+    const bestTime = parseJsonField(formData, 'bestTime') as number[];
+    const audienceAttributes = parseJsonField(formData, 'audienceAttributes') as string[];
     const carAccessibility = formData.get('carAccessibility') as string;
-    const existingImages = JSON.parse(formData.get('existingImages') as string || '[]') as string[];
-    const imageUrls = JSON.parse(formData.get('imageUrls') as string || '[]') as string[];
+    const existingImages = parseJsonField(formData, 'existingImages', '[]') as string[];
+    const imageUrls = parseJsonField(formData, 'imageUrls', '[]') as string[];
 
     const useCase = new UpdateSpotUseCase(
       getSpotRepository(),

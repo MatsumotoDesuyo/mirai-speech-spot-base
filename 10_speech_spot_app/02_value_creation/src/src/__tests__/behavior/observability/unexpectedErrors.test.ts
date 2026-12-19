@@ -46,6 +46,7 @@ const { createSpot, updateSpot, deleteSpot, getUploadUrls } = await import('@/ap
 const { createApiKey, listApiKeys, toggleApiKey } = await import('@/app/actions/api-keys');
 const { GET: getMapSpots } = await import('@/app/api/spots/route');
 const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
+const { BrokenInputError } = await import('@/lib/observability/unexpectedError');
 
 const FIXED = '予期せぬエラーが発生しました';
 const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
@@ -194,6 +195,29 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     expect(reportToSentry).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it('引数の形が違う呼び出し (Server Action は誰でも、どの値でも呼べる) は、合言葉を照らす前に入力の誤りにし、送らない', async () => {
+    const INVALID = { success: false, error: '入力の形が正しくありません' };
+    const call = <T>(fn: (...args: never[]) => Promise<T>, ...args: unknown[]) => fn(...(args as never[]));
+
+    expect(await call(createSpot, 'not-form-data')).toEqual(INVALID);
+    expect(await call(createSpot, { passcode: 'x' })).toEqual(INVALID);
+    expect(await call(createSpot, null)).toEqual(INVALID);
+    expect(await call(updateSpot, 'not-form-data')).toEqual(INVALID);
+    expect(await call(updateSpot, 42)).toEqual(INVALID);
+    expect(await call(deleteSpot, { id: SPOT_ID }, 'test-admin-password')).toEqual(INVALID);
+    expect(await call(deleteSpot, SPOT_ID, 123)).toEqual(INVALID);
+    expect(await call(getUploadUrls, 'wrong', 'not-a-list')).toEqual(INVALID);
+    expect(await call(getUploadUrls, 'wrong', [{ fileName: 1, mimeType: 'image/jpeg' }])).toEqual(INVALID);
+    expect(await call(getUploadUrls, 'wrong', [null])).toEqual(INVALID);
+    expect(await call(getUploadUrls, ['x'], [])).toEqual(INVALID);
+    expect(await call(createApiKey, { name: 'App' }, 'wrong')).toEqual(INVALID);
+    expect(await call(listApiKeys, 123)).toEqual(INVALID);
+    expect(await call(toggleApiKey, SPOT_ID, 'true', 'wrong')).toEqual(INVALID);
+
+    expect(reportToSentry).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
 
 describe('内部の文言がそのまま画面に出る 4 つの形は、決まった文言に替える (#88 の J6)', () => {
@@ -215,26 +239,38 @@ describe('内部の文言がそのまま画面に出る 4 つの形は、決ま�
     expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(DbConfigError), { alertP2: true });
   });
 
-  it('JSON.parse の SyntaxError: 送った字を出さない。Sentry には送るが alert=p2 は付けず、種類と別に数える', async () => {
+  it('受けた JSON の字が壊れている (JSON.parse の SyntaxError): 送った字を出さない。Sentry には送るが alert=p2 は付けず、種類と別の数えの名と、外の者が起こせる側の枠で数える', async () => {
     const formData = buildSpotFormData(VALID_SPOT_DATA);
     formData.set('bestTime', '{not json "secret-input"');
     const result = await createSpot(formData);
     expect(result).toEqual({ success: false, error: FIXED });
     expect(reportToSentry).toHaveBeenCalledTimes(1);
-    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(SyntaxError), {
+    const [, sent] = reportToSentry.mock.calls[0];
+    expect(sent).toBeInstanceOf(BrokenInputError);
+    expect((sent as Error & { cause?: unknown }).cause).toBeInstanceOf(SyntaxError);
+    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(BrokenInputError), {
       alertP2: false,
       limitKey: 'spot-create:input',
-      limitKeyDaily: 5,
+      pool: 'external',
     });
 
     const updateFormData = updateForm();
     updateFormData.set('imageUrls', '[broken');
     expect(await updateSpot(updateFormData)).toEqual({ success: false, error: FIXED });
-    expect(reportToSentry).toHaveBeenLastCalledWith('spot-update', expect.any(SyntaxError), {
+    expect(reportToSentry).toHaveBeenLastCalledWith('spot-update', expect.any(BrokenInputError), {
       alertP2: false,
       limitKey: 'spot-update:input',
-      limitKeyDaily: 5,
+      pool: 'external',
     });
+  });
+
+  it('入力でない所の SyntaxError は、入力の誤りに数えない (alert=p2 の種類のまま送る。文言は決まった文言)', async () => {
+    const err = new SyntaxError('Unexpected token in stored JSON');
+    repos.spot.insert = async () => {
+      throw err;
+    };
+    expect(await createSpot(buildSpotFormData(VALID_SPOT_DATA))).toEqual({ success: false, error: FIXED });
+    expect(reportToSentry).toHaveBeenCalledWith('spot-create', err, { alertP2: true });
   });
 
   it('エンジンの誤り (TypeError など): 文言を出さない', async () => {

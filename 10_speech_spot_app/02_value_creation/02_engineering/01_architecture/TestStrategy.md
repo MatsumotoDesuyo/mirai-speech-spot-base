@@ -64,7 +64,8 @@ src/
 │   │   ├── sentryOptions.test.ts
 │   │   ├── reportLimiter.test.ts
 │   │   ├── sentryStart.test.ts
-│   │   └── sentryEvent.test.ts
+│   │   ├── sentryEvent.test.ts
+│   │   └── serverTiming.test.ts
 │   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
 │   │   └── mysql/
 │   │       ├── testDb.ts
@@ -212,9 +213,10 @@ Sentry（サーバーの側だけ。#88）の init の options、送る数の抑
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
 | `observability/sentryOptions.test.ts` | init の options（`src/lib/observability/sentryOptions.ts`）。環境変数 3 つの読み（DSN が無い・空・空白だけなら無効）、集める範囲を全部切ること、外す integration、Logs と metrics を送らないこと、送る前の event と span を許す一覧で作り直すこと、traces の率と `/api/health` を外すこと | 要らない（純な関数を、欄ごとに作った入力で読む） |
-| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件、全体で 1 日 50 件。key ごとの 1 日の上限） | 要らない（時刻を引数で渡す） |
-| `observability/sentryStart.test.ts` | 起動（`src/instrumentation.ts` の `register`）。DSN が無ければ `@sentry/nextjs` を読み込まない、あれば初期化して DSN を記録に出さない。`alert=p2` と fingerprint の付け方、送る数の抑え、`onRequestError` | `vi.mock('@sentry/nextjs')`（偽物の factory が呼ばれたか = 読み込まれたかも見る） |
-| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。受けた JSON が壊れているとき（`SyntaxError`）は `alert=p2` と固定の fingerprint を付けないこと。想定した誤りでは何も送らないこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
+| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件。1 日の上限は、本物の想定外の誤りの枠 50 件と、外の者が起こせる誤りの枠 10 件で別々。外の枠を使い切っても本物の枠は減らない） | 要らない（時刻を引数で渡す） |
+| `observability/sentryStart.test.ts` | 起動（`src/instrumentation.ts` の `register`）。DSN が無ければ `@sentry/nextjs` を読み込まない、あれば初期化して DSN を記録に出さない。`alert=p2` と fingerprint の付け方、送る数の抑え、`onRequestError`、SDK が自分で捕まえた誤り（tag `kind` の無い event）も beforeSend で抑えを通すこと | `vi.mock('@sentry/nextjs')`（偽物の factory が呼ばれたか = 読み込まれたかも見る） |
+| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。受けた JSON が壊れているとき（`BrokenInputError`）は `alert=p2` と固定の fingerprint を付けないこと。想定した誤り（引数の形の違いを含む）では何も送らないこと。外の者が起こせるものを 1 時間続けた後でも、本物の想定外の誤りが `alert=p2` で届くこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
+| `observability/serverTiming.test.ts` | 応答の `Server-Timing` に、SDK が足す trace の印（`sentry-trace`・`baggage`。DSN の鍵の部分と組織の番号が入る）が出ないこと。本物の SDK を、組織の番号の形の host の作り物の DSN で初期化し、手元の HTTP サーバーの 404（`private, no-store`）と動的な頁の header を読む。対照として、歯止めを入れずに初期化すると SDK が header を足すことも見る。アプリが自分で置いた項目は残ること | 要らない（本物の SDK と、手元の HTTP サーバー。送らない transport） |
 
 ## 4. テスト実行
 
@@ -257,12 +259,12 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 11 | 130 |
+| 振る舞いテスト | 11 | 132 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
-| Sentry のテスト | 4 | 39 |
+| Sentry のテスト | 5 | 47 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 18 |
-| **合計** | **29** | **280**（CIでは 262 が通り、18 が skipped） |
+| **合計** | **30** | **290**（CIでは 272 が通り、18 が skipped） |
 
 ## 7. 関連ドキュメント
 

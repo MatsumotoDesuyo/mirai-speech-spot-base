@@ -196,4 +196,56 @@ describe('onRequestError (catch の外の誤り)', () => {
     expect(scope.setTag).not.toHaveBeenCalledWith('alert', expect.anything());
     expect(api.captureRequestError).toHaveBeenCalledWith(err, request, context);
   });
+
+  it('外の者が起こせるので、60 秒に 1 件まで (外の者の側の枠で数える)', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    const { api, asApi } = fakeApi();
+    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+
+    for (let i = 0; i < 5; i += 1) await onRequestError(new Error(`x${i}`), request, context);
+
+    expect(api.captureRequestError).toHaveBeenCalledTimes(1);
+    // 本物の想定外の誤りの枠と間隔は減っていない
+    expect(sentry.reportToSentry('spot-create', new Error('db'), { alertP2: true })).toBe('send');
+  });
+});
+
+describe('makeBeforeSend (SDK が自分で捕まえた誤りも、送る数の抑えを通す。#88 のレビュー 1 回目の推奨 1)', () => {
+  const T0 = Date.UTC(2026, 11, 19, 10, 0, 0);
+  const event = (tags?: Record<string, string>) =>
+    ({ type: undefined, tags, exception: { values: [{ type: 'Error', value: 'x' }] } }) as Parameters<
+      ReturnType<typeof sentry.makeBeforeSend>
+    >[0];
+
+  it('tag kind の無い event は auto-captured として、外の者の側の枠で数える (間隔と 1 日 10 件)', async () => {
+    const { createReportLimiterState } = await import('@/lib/observability/reportLimiter');
+    const limiter = createReportLimiterState();
+    let now = T0;
+    const beforeSend = sentry.makeBeforeSend(limiter, () => now);
+
+    const first = beforeSend(event(), { originalException: new Error('x') });
+    expect(first?.tags).toEqual({ kind: 'auto-captured' });
+    expect(beforeSend(event(), { originalException: new Error('x') })).toBeNull(); // 間隔の内
+
+    let sent = 1;
+    for (let i = 1; i <= 30; i += 1) {
+      now = T0 + i * 61_000;
+      if (beforeSend(event(), { originalException: new Error('x') })) sent += 1;
+    }
+    expect(sent).toBe(10);
+    expect(limiter.sentToday).toEqual({ main: 0, external: 10 });
+  });
+
+  it('tag kind のある event (送る手が抑えを通して送ったもの) は、数えずに絞って通す', async () => {
+    const { createReportLimiterState } = await import('@/lib/observability/reportLimiter');
+    const limiter = createReportLimiterState();
+    const beforeSend = sentry.makeBeforeSend(limiter, () => T0);
+    for (let i = 0; i < 3; i += 1) {
+      expect(beforeSend(event({ kind: 'spot-create', alert: 'p2' }), { originalException: new Error('x') })?.tags).toEqual({
+        kind: 'spot-create',
+        alert: 'p2',
+      });
+    }
+    expect(limiter.sentToday).toEqual({ main: 0, external: 0 });
+  });
 });
