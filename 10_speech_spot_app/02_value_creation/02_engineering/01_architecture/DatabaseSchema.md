@@ -152,4 +152,4 @@ COMMIT;
 
 ## 戻すとき
 - 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
-- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。前の DB (Supabase) は platform が段 1 (2026-12-19) で止めた。戻すには platform が起こし直す必要があり、段 2 (2027-01-02 以降) で消した後は、この道は無い (my-server#1297)。
+- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。前の DB (Supabase) は止まっている (Free の自動の止まり。platform が段 1 (2026-12-19) で確かめた)。戻すには platform が起こし直す必要があり、段 2 (2027-01-02 以降) で消した後は、この道は無い (my-server#1297)。

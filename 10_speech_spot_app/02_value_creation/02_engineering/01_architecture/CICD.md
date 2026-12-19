@@ -256,7 +256,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 |:---|:---|:---|
 | `APP_CLIENT_ID` | secret | AppのClient ID |
 | `APP_PRIVATE_KEY` | secret | Appの秘密鍵（このrepo用の1本） |
-| `PLATFORM_SERVICE` | variable | platformのサービス名（`deploy.yml` の入力 `service`）。platformの受け口ができるまで空 |
+| `PLATFORM_SERVICE` | variable | platformのサービス名（`deploy.yml` の入力 `service`）。2026-12-03から入っている。消すと知らせが止まる（下の「止め方と戻し方」） |
 
 - tokenは、my-serverの `actions: write` だけに絞って作る（1時間で切れ、ジョブの終わりに取り消される）
 - 資格情報が無いときは、tokenを作らず知らせない。`PLATFORM_SERVICE` が空のときは、tokenを作るところまでで止める。`PLATFORM_SERVICE` があるのに資格情報が無いときは失敗にする
