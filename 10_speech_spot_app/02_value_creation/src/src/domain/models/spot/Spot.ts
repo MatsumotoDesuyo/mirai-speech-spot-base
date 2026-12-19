@@ -1,3 +1,4 @@
+import { ValidationError } from '../ValidationError';
 import { Rating } from './Rating';
 import { Location } from './Location';
 import { CarAccessibility } from './CarAccessibility';
@@ -136,7 +137,7 @@ export class Spot {
 /** R-SV-01: タイトル必須 */
 function validateTitle(title: string): string {
   if (!title || title.trim() === '') {
-    throw new Error('必須項目が入力されていません');
+    throw new ValidationError('必須項目が入力されていません');
   }
   return title;
 }

@@ -6,7 +6,9 @@ import {
   ToggleApiKeyUseCase,
   ApiAdminAuthError,
 } from '@/application/usecases/ApiKeyUseCases';
+import { ValidationError } from '@/domain/models/ValidationError';
 import { getApiKeyRepository } from '@/infrastructure/repositories';
+import { messageForUnexpectedError, reportUnexpectedError } from '@/lib/observability/unexpectedError';
 import type { ApiResponse, ApiKeyWithUsage } from '@/types/spot';
 
 export async function createApiKey(
@@ -18,13 +20,11 @@ export async function createApiKey(
     const result = await useCase.execute(appName, passcode);
     return { success: true, data: { api_key: result.apiKey, prefix: result.prefix } };
   } catch (err) {
-    if (err instanceof ApiAdminAuthError) {
+    if (err instanceof ApiAdminAuthError || err instanceof ValidationError) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('apikey-create', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }
 
@@ -52,10 +52,8 @@ export async function listApiKeys(
     if (err instanceof ApiAdminAuthError) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('apikey-list', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }
 
@@ -72,9 +70,7 @@ export async function toggleApiKey(
     if (err instanceof ApiAdminAuthError) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('apikey-toggle', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }

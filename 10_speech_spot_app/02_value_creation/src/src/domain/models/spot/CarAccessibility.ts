@@ -1,3 +1,4 @@
+import { ValidationError } from '../ValidationError';
 /** R-SV-03: 選挙カー利用可否 */
 const CAR_ACCESSIBILITY_VALUES = ['allowed', 'brief_stop', 'not_allowed'] as const;
 export type CarAccessibilityValue = (typeof CAR_ACCESSIBILITY_VALUES)[number];
@@ -7,7 +8,7 @@ export class CarAccessibility {
 
   static create(value: string): CarAccessibility {
     if (!CAR_ACCESSIBILITY_VALUES.includes(value as CarAccessibilityValue)) {
-      throw new Error('選挙カー利用可否を選択してください');
+      throw new ValidationError('選挙カー利用可否を選択してください');
     }
     return new CarAccessibility(value as CarAccessibilityValue);
   }

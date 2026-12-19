@@ -7,7 +7,7 @@
 import { NextResponse } from 'next/server';
 import { ListMapSpotsUseCase } from '@/application/usecases/ListMapSpotsUseCase';
 import { getSpotRepository } from '@/infrastructure/repositories';
-import { describeError } from '@/lib/describeError';
+import { reportUnexpectedError } from '@/lib/observability/unexpectedError';
 
 // build の時に静的に固めず (DB を読まず)、頼まれるたびにサーバーが読む
 export const dynamic = 'force-dynamic';
@@ -17,8 +17,9 @@ export async function GET() {
     const spots = await new ListMapSpotsUseCase(getSpotRepository()).execute();
     return NextResponse.json(spots, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
-    // 理由はサーバーの記録にだけ残す (誤りの種類と code だけ。文言は接続先などを含みうるので出さない)。応答の本文には出さない
-    console.error(`[GET /api/spots] スポットの一覧を読めなかった: ${describeError(err)}`);
+    // 理由はサーバーの記録 (誤りの種類と code だけ。文言は接続先などを含みうるので出さない) と Sentry にだけ送る (#88)。
+    // 応答の本文には出さない
+    reportUnexpectedError('spots-list', err);
     return NextResponse.json(
       { error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }

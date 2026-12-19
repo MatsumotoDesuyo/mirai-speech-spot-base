@@ -1,13 +1,37 @@
 'use server';
 
-import { CreateSpotUseCase, AuthenticationError } from '@/application/usecases/CreateSpotUseCase';
+import {
+  CreateSpotUseCase,
+  AuthenticationError,
+  ImageLimitError,
+  InvalidImageUrlError,
+} from '@/application/usecases/CreateSpotUseCase';
 import { UpdateSpotUseCase } from '@/application/usecases/UpdateSpotUseCase';
 import { DeleteSpotUseCase, AdminAuthenticationError } from '@/application/usecases/DeleteSpotUseCase';
+import { ValidationError } from '@/domain/models/ValidationError';
 import { getSpotRepository } from '@/infrastructure/repositories';
 import { generatePresignedUploadUrl } from '@/lib/r2/client';
+import {
+  messageForUnexpectedError,
+  reportUnexpectedError,
+  UNEXPECTED_ERROR_MESSAGE,
+} from '@/lib/observability/unexpectedError';
 import { ApiResponse } from '@/types/spot';
 
 const MAX_IMAGES = 10;
+
+/**
+ * 投稿と編集で想定した誤り (認証・入力)。文言は利用者向けで、そのまま返す。Sentry には送らない (#88)。
+ * ほかの誤りは想定外として、reportUnexpectedError で stdout と Sentry に送る。
+ */
+function isExpectedSpotFormError(err: unknown): err is Error {
+  return (
+    err instanceof AuthenticationError ||
+    err instanceof ImageLimitError ||
+    err instanceof InvalidImageUrlError ||
+    err instanceof ValidationError
+  );
+}
 
 export async function getUploadUrls(
   passcode: string,
@@ -41,10 +65,9 @@ export async function getUploadUrls(
     if (err instanceof AuthenticationError) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    // 想定外 (署名の SDK の誤り・エンジンの誤り)。SDK の文言は内部の値を含みうるので、利用者には決まった文言だけを返す (#88)
+    reportUnexpectedError('upload-urls', err);
+    return { success: false, error: UNEXPECTED_ERROR_MESSAGE };
   }
 }
 
@@ -73,13 +96,11 @@ export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: 
 
     return { success: true, data: result };
   } catch (err) {
-    if (err instanceof AuthenticationError) {
+    if (isExpectedSpotFormError(err)) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('spot-create', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }
 
@@ -92,13 +113,11 @@ export async function deleteSpot(
     await useCase.execute(spotId, adminPassword);
     return { success: true };
   } catch (err) {
-    if (err instanceof AdminAuthenticationError) {
+    if (err instanceof AdminAuthenticationError || err instanceof ValidationError) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('spot-delete', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }
 
@@ -129,12 +148,10 @@ export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: 
 
     return { success: true, data: result };
   } catch (err) {
-    if (err instanceof AuthenticationError) {
+    if (isExpectedSpotFormError(err)) {
       return { success: false, error: err.message };
     }
-    if (err instanceof Error) {
-      return { success: false, error: err.message };
-    }
-    return { success: false, error: '予期せぬエラーが発生しました' };
+    reportUnexpectedError('spot-update', err);
+    return { success: false, error: messageForUnexpectedError(err) };
   }
 }

@@ -1,3 +1,4 @@
+import { ValidationError } from '../ValidationError';
 /** R-SV-06: 聴衆属性（定義順ソート済み） */
 const AUDIENCE_ATTRIBUTES_ORDER = ['主婦', '学生', '社会人', '高齢者', 'ファミリー'] as const;
 export type AudienceAttributeValue = (typeof AUDIENCE_ATTRIBUTES_ORDER)[number];
@@ -8,7 +9,7 @@ export class AudienceAttributes {
   static create(values: string[]): AudienceAttributes {
     for (const v of values) {
       if (!AUDIENCE_ATTRIBUTES_ORDER.includes(v as AudienceAttributeValue)) {
-        throw new Error(`不正な聴衆属性: ${v}`);
+        throw new ValidationError(`不正な聴衆属性: ${v}`);
       }
     }
     const sorted = [...values].sort((a, b) => {

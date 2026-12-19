@@ -39,8 +39,10 @@ src/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
 │   │   │   └── health.test.ts
-│   │   └── config/
-│   │       └── nextConfig.test.ts
+│   │   ├── config/
+│   │   │   └── nextConfig.test.ts
+│   │   └── observability/
+│   │       └── unexpectedErrors.test.ts
 │   ├── domain/                      # 構造テスト（Domain層）
 │   │   └── models/
 │   │       ├── Rating.test.ts
@@ -56,6 +58,11 @@ src/
 │   │   ├── dbPool.test.ts
 │   │   ├── repositoriesEntry.test.ts
 │   │   └── timestamps.test.ts
+│   ├── observability/               # Sentry のテスト（init の options・送る数の抑え・起動・送る前の event。#88）
+│   │   ├── sentryOptions.test.ts
+│   │   ├── reportLimiter.test.ts
+│   │   ├── sentryStart.test.ts
+│   │   └── sentryEvent.test.ts
 │   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
 │   │   └── mysql/
 │   │       ├── testDb.ts
@@ -101,6 +108,7 @@ src/
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhost（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
+| - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 
@@ -120,6 +128,7 @@ src/
 | DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73）。DBを Supabase から platform の MySQL に替えたとき（#73 の PR-C）も、振る舞いテストは変えていない（health のテストだけ、触れないことを見る相手を `mysql2` に替えた） |
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
+| Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
 
@@ -193,6 +202,17 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
 
+### 3.5. Sentry のテスト（Observability Tests）
+
+Sentry（サーバーの側だけ。#88）の init の options、送る数の抑え、起動、送る前の event を、網に出ずに留める。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」。
+
+| テストファイル | 対象 | モック方法 |
+|:---|:---|:---|
+| `observability/sentryOptions.test.ts` | init の options（`src/lib/observability/sentryOptions.ts`）。環境変数 3 つの読み（DSN が無い・空・空白だけなら無効）、集める範囲を全部切ること、外す integration、Logs と metrics を送らないこと、送る前の event と span を許す一覧で作り直すこと、traces の率と `/api/health` を外すこと | 要らない（純な関数を、欄ごとに作った入力で読む） |
+| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件、全体で 1 日 50 件） | 要らない（時刻を引数で渡す） |
+| `observability/sentryStart.test.ts` | 起動（`src/instrumentation.ts` の `register`）。DSN が無ければ `@sentry/nextjs` を読み込まない、あれば初期化して DSN を記録に出さない。`alert=p2` と fingerprint の付け方、送る数の抑え、`onRequestError` | `vi.mock('@sentry/nextjs')`（偽物の factory が呼ばれたか = 読み込まれたかも見る） |
+| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。想定した誤りでは何も送らないこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
+
 ## 4. テスト実行
 
 ### 4.1. コマンド
@@ -230,15 +250,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-03時点（#73 の PR-C。`pnpm test` の結果）。
+2026-12-19時点（#88。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 9 | 93 |
+| 振る舞いテスト | 10 | 109 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
+| Sentry のテスト | 4 | 37 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 18 |
-| **合計** | **23** | **204**（CIでは 186 が通り、18 が skipped） |
+| **合計** | **28** | **257**（CIでは 239 が通り、18 が skipped） |
 
 ## 7. 関連ドキュメント
 

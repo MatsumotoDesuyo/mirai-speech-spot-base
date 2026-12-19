@@ -1,3 +1,4 @@
+import { ValidationError } from '../ValidationError';
 /** R-SV-05: おすすめ時間帯（8〜19、昇順ソート済み）
  *  公職選挙法: マイク使用は8〜20時のみ。20時から開始不可のため最大値は19 */
 export class BestTime {
@@ -6,7 +7,7 @@ export class BestTime {
   static create(values: number[]): BestTime {
     for (const v of values) {
       if (!Number.isInteger(v) || v < 8 || v > 19) {
-        throw new Error('おすすめ時間帯は8〜19の整数で指定してください');
+        throw new ValidationError('おすすめ時間帯は8〜19の整数で指定してください');
       }
     }
     const sorted = [...values].sort((a, b) => a - b);

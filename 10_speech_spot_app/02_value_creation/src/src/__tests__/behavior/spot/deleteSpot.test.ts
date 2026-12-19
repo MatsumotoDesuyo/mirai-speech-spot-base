@@ -21,6 +21,9 @@ vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
 
 const { deleteSpot } = await import('@/app/actions/spot');
 
+// スポットの id は UUID の形 (DeleteSpotUseCase が、リポジトリの前に形を照らす。#88)
+const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
+
 describe('DeleteSpot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -33,10 +36,10 @@ describe('DeleteSpot', () => {
 
   describe('正常系', () => {
     it('UC-DS-01: 正しい管理者パスワードでSpotが削除される', async () => {
-      const result = await deleteSpot('spot-id-to-delete', 'test-admin-password');
+      const result = await deleteSpot(SPOT_ID, 'test-admin-password');
 
       expect(result.success).toBe(true);
-      expect(repos.spot.deleted).toEqual(['spot-id-to-delete']);
+      expect(repos.spot.deleted).toEqual([SPOT_ID]);
     });
   });
 
@@ -56,10 +59,18 @@ describe('DeleteSpot', () => {
     it('データベースエラーの場合はエラーが返される', async () => {
       repos.spot.failing = true;
 
-      const result = await deleteSpot('spot-id', 'test-admin-password');
+      const result = await deleteSpot(SPOT_ID, 'test-admin-password');
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('削除');
+    });
+
+    it('UC-DS-E03: スポットIDの形が正しくない場合は、リポジトリに渡さずに拒否される', async () => {
+      const result = await deleteSpot('spot-id', 'test-admin-password');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('スポットIDの形が正しくありません');
+      expect(repos.spot.deleted).toHaveLength(0);
     });
   });
 });

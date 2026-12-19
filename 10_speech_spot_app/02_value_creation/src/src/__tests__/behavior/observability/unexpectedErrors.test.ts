@@ -1,0 +1,245 @@
+/**
+ * 振る舞いテスト: catch の中の想定外の誤り (#88)
+ *
+ * 仕様根拠:
+ *   - #88 の「頼むこと」3: Server Actions と API の route は、想定外の誤りだけを Sentry に送る (認証・入力・回数の制限は送らない)
+ *   - #88 の J3: 書き込みの道と地図の一覧の読みは alert=p2 を付けて送る
+ *   - #88 の J6: 内部の文言がそのまま画面に出る 4 つの形 (画像の上げ先の発行の SDK の誤り・DbConfigError・JSON.parse の
+ *     SyntaxError・エンジンの誤り) だけを決まった文言に替え、今ある決まった文言 (例: 「削除に失敗しました」) は残す
+ *   - #88 の「この機会に確かめてほしいこと」: 内部の誤りの文言を利用者の画面に出さない
+ *
+ * 送る手 (reportToSentry) は偽物にして、呼ばれ方を見る。送る前の event の中身は observability/sentryEvent.test.ts。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { NextRequest } from 'next/server';
+import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
+import { DbConfigError } from '@/infrastructure/db/pool';
+import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
+import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
+
+// --- Mocks ---
+const reportToSentry = vi.fn<(...args: unknown[]) => string>(() => 'disabled');
+vi.mock('@/lib/observability/sentry', () => ({
+  reportToSentry: (...args: unknown[]) => reportToSentry(...args),
+}));
+
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+
+const mockGetSignedUrl = vi.fn();
+vi.mock('@aws-sdk/s3-request-presigner', () => ({
+  getSignedUrl: (...args: unknown[]) => mockGetSignedUrl(...args),
+}));
+vi.mock('@aws-sdk/client-s3', () => ({
+  S3Client: class MockS3Client {},
+  PutObjectCommand: class MockPutObjectCommand {
+    constructor(public readonly input: unknown) {}
+  },
+}));
+
+vi.stubEnv('PASSCODE', 'test-passcode');
+vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
+vi.stubEnv('API_ADMIN_PASSCODE', 'test-api-admin-passcode');
+vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+
+const { createSpot, updateSpot, deleteSpot, getUploadUrls } = await import('@/app/actions/spot');
+const { createApiKey, listApiKeys, toggleApiKey } = await import('@/app/actions/api-keys');
+const { GET: getMapSpots } = await import('@/app/api/spots/route');
+const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
+
+const FIXED = '予期せぬエラーが発生しました';
+const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
+const API_KEY = 'valid-api-key';
+
+let consoleError: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetRepositories();
+  consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  consoleError.mockRestore();
+});
+
+/** 送る手が 1 回、この種類と誤りで呼ばれ、stdout に名前と code の 1 行が出た */
+function expectReported(kind: string, err: unknown, alertP2: boolean, where: string) {
+  expect(reportToSentry).toHaveBeenCalledTimes(1);
+  expect(reportToSentry).toHaveBeenCalledWith(kind, err, { alertP2 });
+  expect(consoleError).toHaveBeenCalledTimes(1);
+  const line = consoleError.mock.calls[0].join(' ');
+  expect(line).toContain(`[${where}] 想定外の誤り (${kind}): `);
+}
+
+function updateForm() {
+  return buildSpotFormData({ ...VALID_SPOT_DATA, spotId: 'existing-spot-id' });
+}
+
+describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き込みの道と地図の一覧の読みだけ)', () => {
+  it('createSpot: DB の失敗は spot-create (alert=p2)。決まった文言は今のまま返す', async () => {
+    const err = new Error('データベースへの保存に失敗しました');
+    repos.spot.insert = async () => {
+      throw err;
+    };
+    const result = await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    expect(result).toEqual({ success: false, error: 'データベースへの保存に失敗しました' });
+    expectReported('spot-create', err, true, 'action createSpot');
+  });
+
+  it('updateSpot: DB の失敗は spot-update (alert=p2)。決まった文言は今のまま返す', async () => {
+    const err = new Error('データベースの更新に失敗しました');
+    repos.spot.update = async () => {
+      throw err;
+    };
+    const result = await updateSpot(updateForm());
+    expect(result).toEqual({ success: false, error: 'データベースの更新に失敗しました' });
+    expectReported('spot-update', err, true, 'action updateSpot');
+  });
+
+  it('deleteSpot: DB の失敗は spot-delete (alert=p2)。決まった文言は今のまま返す', async () => {
+    const err = new Error('削除に失敗しました');
+    repos.spot.delete = async () => {
+      throw err;
+    };
+    const result = await deleteSpot(SPOT_ID, 'test-admin-password');
+    expect(result).toEqual({ success: false, error: '削除に失敗しました' });
+    expectReported('spot-delete', err, true, 'action deleteSpot');
+  });
+
+  it('getUploadUrls: 署名の SDK の誤りは upload-urls (alert=p2)', async () => {
+    const err = new Error('signing failed');
+    mockGetSignedUrl.mockRejectedValue(err);
+    await getUploadUrls('test-passcode', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
+    expectReported('upload-urls', err, true, 'action getUploadUrls');
+  });
+
+  it('GET /api/spots: DB の失敗は spots-list (alert=p2)', async () => {
+    const err = new Error('Failed to fetch spots data.');
+    repos.spot.findAllForMap = async () => {
+      throw err;
+    };
+    const response = await getMapSpots();
+    expect(response.status).toBe(500);
+    expectReported('spots-list', err, true, 'GET /api/spots');
+  });
+
+  it('GET /api/v1/spots: DB の失敗は api-v1-spots (alert=p2 なし)。応答は 500 と決まった文言', async () => {
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+    const err = new Error('Failed to fetch spots data.');
+    repos.spot.findAll = async () => {
+      throw err;
+    };
+    const response = await getSpotsApi(
+      new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }),
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expectReported('api-v1-spots', err, false, 'GET /api/v1/spots');
+  });
+
+  it('createApiKey・listApiKeys・toggleApiKey: DB の失敗は apikey-* (alert=p2 なし)。決まった文言は今のまま返す', async () => {
+    repos.apiKey.failing = true;
+
+    expect(await createApiKey('App', 'test-api-admin-passcode')).toEqual({ success: false, error: 'APIキーの作成に失敗しました' });
+    expect(reportToSentry).toHaveBeenLastCalledWith('apikey-create', expect.any(Error), { alertP2: false });
+
+    expect(await listApiKeys('test-api-admin-passcode')).toEqual({ success: false, error: 'APIキー一覧の取得に失敗しました' });
+    expect(reportToSentry).toHaveBeenLastCalledWith('apikey-list', expect.any(Error), { alertP2: false });
+
+    expect(await toggleApiKey(SPOT_ID, false, 'test-api-admin-passcode')).toEqual({ success: false, error: 'APIキーの更新に失敗しました' });
+    expect(reportToSentry).toHaveBeenLastCalledWith('apikey-toggle', expect.any(Error), { alertP2: false });
+
+    expect(reportToSentry).toHaveBeenCalledTimes(3);
+  });
+
+  it('stdout の行には、誤りの名前と code だけを出す (文言の中の値は出さない)', async () => {
+    repos.spot.insert = async () => {
+      throw new Error('データベースへの保存に失敗しました', {
+        cause: Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:3306'), { code: 'ECONNREFUSED' }),
+      });
+    };
+    await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    const line = consoleError.mock.calls[0].join(' ');
+    expect(line).toBe('[action createSpot] 想定外の誤り (spot-create): Error (code: ECONNREFUSED)');
+  });
+
+  it('送る数の抑えで送らなかったときは、stdout の行にそう書く', async () => {
+    reportToSentry.mockReturnValueOnce('interval');
+    repos.spot.insert = async () => {
+      throw new Error('データベースへの保存に失敗しました');
+    };
+    await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    expect(consoleError.mock.calls[0].join(' ')).toContain('(Sentry へは送らない: 同じ種類の間隔の内)');
+  });
+});
+
+describe('想定した誤り (認証・入力・回数の制限) は送らない', () => {
+  it('合言葉の誤り・入力の検査の誤り・画像の誤り・id の形・API の鍵', async () => {
+    await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
+    await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 99 }));
+    await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, title: '' }));
+    await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://other.example.com/a.jpg'] }));
+    await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 0, spotId: 'existing-spot-id' }));
+    await deleteSpot(SPOT_ID, 'wrong');
+    await deleteSpot('not-a-uuid', 'test-admin-password');
+    await getUploadUrls('wrong', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
+    await createApiKey('  ', 'test-api-admin-passcode');
+    await createApiKey('App', 'wrong');
+    await listApiKeys('wrong');
+    await toggleApiKey(SPOT_ID, true, 'wrong');
+    await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots'));
+    await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': 'unknown' } }));
+
+    expect(reportToSentry).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+});
+
+describe('内部の文言がそのまま画面に出る 4 つの形は、決まった文言に替える (#88 の J6)', () => {
+  it('画像の上げ先の発行の SDK の誤り: 文言を出さない', async () => {
+    class CredentialsProviderError extends Error {
+      readonly name = 'CredentialsProviderError';
+    }
+    mockGetSignedUrl.mockRejectedValue(new CredentialsProviderError('could not load credentials for internal.example'));
+    const result = await getUploadUrls('test-passcode', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
+    expect(result).toEqual({ success: false, error: FIXED });
+  });
+
+  it('DB の接続の環境変数が無い (DbConfigError): 変数の名を出さない', async () => {
+    repos.spot.insert = async () => {
+      throw new DbConfigError('DB の接続の環境変数がありません: DB_HOST, DB_PASSWORD');
+    };
+    const result = await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    expect(result).toEqual({ success: false, error: FIXED });
+    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(DbConfigError), { alertP2: true });
+  });
+
+  it('JSON.parse の SyntaxError: 送った字を出さない', async () => {
+    const formData = buildSpotFormData(VALID_SPOT_DATA);
+    formData.set('bestTime', '{not json "secret-input"');
+    const result = await createSpot(formData);
+    expect(result).toEqual({ success: false, error: FIXED });
+    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(SyntaxError), { alertP2: true });
+  });
+
+  it('エンジンの誤り (TypeError など): 文言を出さない', async () => {
+    repos.spot.delete = async () => {
+      throw new TypeError("Cannot read properties of undefined (reading 'internalField')");
+    };
+    const result = await deleteSpot(SPOT_ID, 'test-admin-password');
+    expect(result).toEqual({ success: false, error: FIXED });
+
+    repos.apiKey.findAllWithTodayUsage = async () => {
+      throw new RangeError('Invalid time value');
+    };
+    expect(await listApiKeys('test-api-admin-passcode')).toEqual({ success: false, error: FIXED });
+  });
+
+  it('Error でない値が投げられたとき', async () => {
+    repos.spot.update = async () => {
+      throw 'raw string';
+    };
+    expect(await updateSpot(updateForm())).toEqual({ success: false, error: FIXED });
+  });
+});

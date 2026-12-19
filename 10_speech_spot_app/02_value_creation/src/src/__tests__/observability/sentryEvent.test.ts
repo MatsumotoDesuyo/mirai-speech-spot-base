@@ -1,0 +1,167 @@
+/**
+ * 送る前の event (#88 の完了の条件 2)
+ *
+ * 本物の @sentry/nextjs を、記録するだけの transport (網に出ない) で初期化し、作り物の想定外の誤りで本物の Server Action を呼ぶ。
+ * transport が受けた envelope (= Sentry に送る直前の形) を読み、#88 の「頼むこと」4 の送らないものが無いことを見る。
+ *
+ * 文脈は最悪に作る: 要求 (X-Forwarded-For・cookie・user-agent・query・本文)、利用者の IP、extra、ほかの tag、context、breadcrumb を
+ * scope に置き、Server Action に題・説明・合言葉・画像の名を渡し、誤りの cause の文言に接続先と利用者の名を入れ、
+ * 投げる関数のローカル変数に秘密の字を置く。
+ *
+ * 秘密の字は、走る時に作る (コードに字のまま書かない)。stack の frame の前後のコードの行 (frameContextLines) は送るので、
+ * コードに字のまま書くと、その行として event に載ってしまい、値が漏れたのかコードの行なのか見分けられないため。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import * as Sentry from '@sentry/nextjs';
+import { repos, resetRepositories } from '../helpers/inMemoryRepositories';
+import { buildSpotFormData, VALID_SPOT_DATA } from '../helpers/formDataHelper';
+
+vi.mock('@/infrastructure/repositories', async () =>
+  (await import('../helpers/inMemoryRepositories')).repositoriesModuleMock());
+
+/** 走る時に作る秘密の字 (名の後に、毎回違う 12 字) */
+function secret(label: string): string {
+  return `${label}${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+
+const S = {
+  ip: `198.51.100.${1 + (randomUUID().charCodeAt(0) % 200)}`, // 利用者の IP
+  cookie: secret('ck'), // cookie の値
+  userAgent: secret('ua'), // user-agent
+  query: secret('qs'), // URL の query
+  body: secret('bd'), // 要求の本文
+  title: secret('tt'), // 投稿の題 (Server Action の引数)
+  description: secret('ds'), // 投稿の説明
+  passcode: secret('pc'), // 合言葉
+  imageName: secret('im'), // 画像の名
+  local: secret('lv'), // ローカル変数
+  dbHost: `${secret('host')}.internal.example`, // DB の誤りの文言の中の接続先
+  dbUser: secret('dbuser'), // DB の誤りの文言の中の利用者の名
+  userId: secret('uid'),
+  extra: secret('ex'),
+  tag: secret('tg'),
+  breadcrumb: secret('br'),
+};
+
+vi.stubEnv('PASSCODE', S.passcode);
+vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
+
+const { createSpot } = await import('@/app/actions/spot');
+const { startSentry, stopSentry } = await import('@/lib/observability/sentry');
+
+type Envelope = Parameters<ReturnType<NonNullable<Sentry.NodeOptions['transport']>>['send']>[0];
+
+let envelopes: Envelope[] = [];
+
+/** envelope の中身 (item) のうち、type の合うもの */
+function sentItems(type: string): unknown[] {
+  return envelopes.flatMap((envelope) =>
+    (envelope[1] as [{ type: string }, unknown][]).filter(([header]) => header.type === type).map(([, payload]) => payload),
+  );
+}
+
+beforeEach(async () => {
+  resetRepositories();
+  envelopes = [];
+  await startSentry({
+    env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1', SENTRY_ENVIRONMENT: 'dev', SENTRY_RELEASE: 'server-test' },
+    extraOptions: {
+      transport: () => ({
+        send: async (envelope: Envelope) => {
+          envelopes.push(envelope);
+          return {};
+        },
+        flush: async () => true,
+      }),
+    },
+    log: () => {},
+  });
+
+  // 最悪の文脈
+  const isolation = Sentry.getIsolationScope();
+  isolation.setSDKProcessingMetadata({
+    normalizedRequest: {
+      url: `https://speech.example/?q=${S.query}`,
+      method: 'POST',
+      headers: { 'x-forwarded-for': S.ip, cookie: `session=${S.cookie}`, 'user-agent': S.userAgent },
+      cookies: { session: S.cookie },
+      query_string: `q=${S.query}`,
+      data: S.body,
+    },
+    ipAddress: S.ip,
+  });
+  isolation.setUser({ id: S.userId, ip_address: S.ip });
+  isolation.setExtra('payload', S.extra);
+  isolation.setTag('leak', S.tag);
+  isolation.setContext('custom', { value: S.extra });
+  Sentry.addBreadcrumb({ message: S.breadcrumb });
+});
+
+afterEach(async () => {
+  await stopSentry();
+  vi.restoreAllMocks();
+});
+
+function secretSpotForm() {
+  return buildSpotFormData({
+    ...VALID_SPOT_DATA,
+    passcode: S.passcode,
+    title: S.title,
+    description: S.description,
+    imageUrls: [`https://r2.example.com/spots/${S.imageName}.jpg`],
+  });
+}
+
+describe('送る前の event (本物の SDK と、記録するだけの transport)', () => {
+  it('想定外の誤りで event が 1 つ送られ、送らないものが 1 つも無い', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    repos.spot.insert = async () => {
+      const localValue = S.local;
+      throw new Error('データベースへの保存に失敗しました', {
+        cause: Object.assign(new Error(`connect ECONNREFUSED ${S.dbHost}:3306 user '${S.dbUser}' ${localValue}`), {
+          code: 'ECONNREFUSED',
+        }),
+      });
+    };
+
+    const result = await createSpot(secretSpotForm());
+    await Sentry.flush(2000);
+
+    // 利用者には、リポジトリが包んだ決まった文言を今のまま返す (#88 の J6)
+    expect(result).toEqual({ success: false, error: 'データベースへの保存に失敗しました' });
+
+    const events = sentItems('event');
+    expect(events).toHaveLength(1);
+    // envelope の中身 (item)。envelope の頭には、送り先の Sentry に向けた DSN と trace の頭が入る (送り先が持つ値)
+    const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
+    for (const [name, value] of Object.entries(S)) {
+      expect(json, name).not.toContain(value);
+    }
+    expect(json).not.toContain('fakekey');
+
+    const event = events[0] as Sentry.ErrorEvent;
+    expect(event.tags).toEqual({ kind: 'spot-create', alert: 'p2' });
+    expect(event.fingerprint).toEqual(['speech-spots', 'spot-create']);
+    expect(event.environment).toBe('dev');
+    expect(event.release).toBe('server-test');
+    expect(event.exception?.values).toHaveLength(1);
+    expect(event.exception?.values?.[0]).toMatchObject({ type: 'Error', value: 'Error (code: ECONNREFUSED)' });
+    expect(event).not.toHaveProperty('request');
+    expect(event).not.toHaveProperty('user');
+    expect(event).not.toHaveProperty('extra');
+    expect(event).not.toHaveProperty('breadcrumbs');
+    expect(event).not.toHaveProperty('server_name');
+    expect(event.exception?.values?.[0].stacktrace?.frames?.every((frame) => !('vars' in frame))).toBe(true);
+  });
+
+  it('想定した誤り (合言葉の誤り・入力の誤り) では、何も送らない', async () => {
+    const wrongPasscode = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
+    const invalidRating = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: S.passcode, rating: 99 }));
+    await Sentry.flush(2000);
+
+    expect(wrongPasscode.success).toBe(false);
+    expect(invalidRating.success).toBe(false);
+    expect(envelopes).toHaveLength(0);
+  });
+});
