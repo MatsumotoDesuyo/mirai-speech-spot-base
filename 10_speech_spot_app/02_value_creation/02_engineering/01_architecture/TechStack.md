@@ -11,12 +11,12 @@
 
 ## ストレージ
 - **画像保存:** Cloudflare R2 (@aws-sdk/client-s3)
-  - 転送量無料。Public Development URL使用。
-  - レート制限あり（1000req/10min程度）。MVP規模では問題なし。
+  - 転送量無料。このサービス用の新しいバケットから、組織のドメインの下の公開の名前で配る（#73、my-server#1101。名前はこのrepoに書かない。[Deployment.md](./Deployment.md)）。前は、開発用の公開URL（Public Development URL。レート制限がある）で配っていた。
   - 公開URLは環境変数 `NEXT_PUBLIC_R2_PUBLIC_URL` で決まる。画像の最適化（`next/image`）は、そのhostの画像だけを取りに行く（[CICD.md](./CICD.md) の「画像の公開のURL」）。
 
 ## ホスティング
-- **デプロイ先:** Vercel
+- **デプロイ先:** platform（my-server）の上のコンテナ（2026-12-05 から。#73）。`main` へのmergeで、GHCRのイメージに入れ替わる（[CICD.md](./CICD.md)）
+- **旧URL:** Vercelが新しいホストへ308で転送するだけ（deployしない。[Deployment.md](./Deployment.md)）
 
 ## 主要なアーキテクチャ決定
 

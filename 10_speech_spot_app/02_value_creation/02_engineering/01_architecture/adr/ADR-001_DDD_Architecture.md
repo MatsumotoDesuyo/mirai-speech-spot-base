@@ -83,3 +83,9 @@ Domain 層は他のどの層にも依存しない（依存性逆転の原則）�
 | 行動テスト | 48 | 全合格（DDD移行前後で変化なし） |
 | 構造テスト | 54 | 全合格（DDD移行後に新規追加） |
 | **合計** | **102** | **全合格** |
+
+## 後の変更
+
+この ADR の本文は、採用した時 (2026-04-05) の記録として書き換えない。上の「コンテキスト」「各層の責務」「ネガティブ」の Supabase の字は、その時の形。
+
+- 2026-12-05: DB を Supabase から platform (my-server) の MySQL に入れ替えた (#73)。Infrastructure 層の DB との通信は `mysql2` で、リポジトリの取り出し口は `src/infrastructure/repositories/index.ts`。層の分け方と依存の向きは変えていない (振る舞いテストは、リポジトリの取り出し口の偽物で、DB の道具によらずに走る。[TestStrategy.md](../TestStrategy.md))。

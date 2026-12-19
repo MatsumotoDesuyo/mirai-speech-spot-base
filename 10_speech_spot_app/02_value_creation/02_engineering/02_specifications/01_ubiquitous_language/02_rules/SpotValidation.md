@@ -30,7 +30,7 @@ Spot の作成・更新時に適用されるバリデーションルール。
 ### R-SV-07: 画像サイズの制限
 - 1ファイル: 10MB以下。
 - 最大枚数: 10枚まで。
-- 画像はPresigned URL方式でクライアントからR2に直接アップロードされるため、Vercel Serverless Functionsのリクエストボディ上限（4.5MB）の制約を受けない。
+- 画像はPresigned URL方式でクライアントからR2に直接アップロードされるため、サーバー（Server Action）が受けるリクエストボディの上限（Next.jsの既定は1MB）の制約を受けない。
 
 ### R-SV-08: 画像フォーマットの制限
 - 許可フォーマット: HEIC, HEIF, JPEG, JPG, PNG, WebP。
