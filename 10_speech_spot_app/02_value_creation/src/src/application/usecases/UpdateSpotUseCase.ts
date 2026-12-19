@@ -7,6 +7,7 @@ import {
   assertImageUrlsUnderPublicUrl,
 } from './CreateSpotUseCase';
 import { ValidationError } from '@/domain/models/ValidationError';
+import { assertSpotIdFormat } from '@/domain/models/spot/SpotId';
 
 const MAX_IMAGES = 10;
 
@@ -42,6 +43,9 @@ export class UpdateSpotUseCase {
     if (!command.spotId) {
       throw new ValidationError('スポットIDが指定されていません');
     }
+
+    // UC-US-E04: スポットIDの形 (UUID)。リポジトリより前、パスコードの後に照らす (削除と同じ。パスコードを知らない者に、照らしの結果を見せない)
+    assertSpotIdFormat(command.spotId);
 
     // R-SV-09: 画像の URL は字の配列 (今ある画像も、新しい画像も。Server Action は受けた JSON をそのまま渡すので、形から確かめる)
     assertImageUrlList(command.existingImages);
