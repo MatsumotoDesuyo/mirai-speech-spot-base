@@ -95,14 +95,12 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 ### buildの引数（公開の値）
 
-次の7つを `docker build --build-arg` で渡す。必須の4つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
+次の5つを `docker build --build-arg` で渡す。必須の2つのどれかが空ならbuildが止まる。任意の3つ（地図の既定の中心と縮尺）は、渡せば使い、空か無ければコードの既定の値（`src/lib/constants.ts` の `MAP_DEFAULTS`）になる。今の本番も、この3つは既定の値で動いている（#66）。
 ブラウザに配るJSと `server.js` の設定に**buildの時に焼き込まれる**ので、起動の時に環境変数で変えても効かない。どれもブラウザに配る公開の値で、秘密ではない。
-`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY` は、#73 のPR-C（DBをplatformのMySQLに入れ替えた変更）から、**アプリは読まない**（使う所が無いので、buildの出力にも入らない）。必須の引数として残るのは、`Dockerfile`・`ci.yml`・`build.yml` の片付け（#73の計画のD。切り替えの後）まで。それまでrepository variablesを消さない（`build.yml` が値の有無を確かめる）。
+前のDB（Supabase）の2つ（`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）は、アプリが #73 のPR-C（DBをplatformのMySQLに入れ替えた変更）から読まなくなり、#90 のD2で `Dockerfile`・`ci.yml`・`build.yml` から外した。同じ名前のrepository variablesは、D2のmergeの後にMOが消す（先に消すと、D2の前の `Dockerfile` の必須の照らしで `build.yml` が止まるため）。
 
 | 変数名 | 必須 | 説明 |
 |:---|:---|:---|
-| `NEXT_PUBLIC_SUPABASE_URL` | 必須（読まない。Dで外す） | 前のDB（Supabase）の接続URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 必須（読まない。Dで外す） | 前のDB（Supabase）の匿名キー |
 | `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` | 必須 | Mapboxアクセストークン |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LNG` | 任意（既定 139.7447） | デフォルト中心経度 |
 | `NEXT_PUBLIC_DEFAULT_CENTER_LAT` | 任意（既定 35.6762） | デフォルト中心緯度 |
@@ -172,9 +170,7 @@ platformが、コンテナの起動の後と常時に、HTTPのstatusで確か�
 ```bash
 cd 10_speech_spot_app/02_value_creation/src
 docker build -t mirai-speech-spot-base:local \
-  --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
-  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy \
-  --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy \
+  --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=dummy-mapbox-token-ci \
   --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LNG=139.7671 \
   --build-arg NEXT_PUBLIC_DEFAULT_CENTER_LAT=35.6812 \
   --build-arg NEXT_PUBLIC_DEFAULT_ZOOM=13 \
@@ -190,7 +186,6 @@ curl -i http://127.0.0.1:3000/api/health
 値はCI（`ci.yml`）と同じダミー。本物の値は使わない。
 
 - DBの接続の5つ（`DB_*`）は、healthには要らない。DBを使う頁とAPIを試すときは、`-e DB_HOST=… -e DB_PORT=… -e DB_USER=… -e DB_PASSWORD=… -e DB_NAME=…` で手元のMySQLに向ける（[docs/setup.md](../../../../docs/setup.md)）
-- buildの引数の `NEXT_PUBLIC_SUPABASE_*` は、アプリは読まない（`Dockerfile` が必須として求めるので、Dの片付けまでダミーで渡す）
 
 ## イメージのrelease（GHCRへのpushとplatformへの知らせ）
 
@@ -244,7 +239,7 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 
 ### buildの引数（repository variables）
 
-上の「buildの引数（公開の値）」の7つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の4つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
+上の「buildの引数（公開の値）」の5つを、同じ名前のrepository variables（`vars.NEXT_PUBLIC_*`）から渡す。必須の2つのどれかが空ならbuildが止まり、pushしない。任意の3つはvariablesが無ければ空で渡り、コードの既定の値になる。切り替えで値が変わるときは、variablesを書き換える（次のbuildから効く）。
 
 値は来歴には載らないが、公開のrunのログ（buildxのcommandの行と、actionが出すmetadata）には出る。どれも公開の値だけで、秘密をbuildの引数に足さない。
 
