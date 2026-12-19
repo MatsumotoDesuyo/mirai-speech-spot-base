@@ -3,9 +3,16 @@
   "description": [
     "依存を上げる bot の設定 (#99 の J41。形は #99 の M1・M3 の MO の決め)。形は platform (my-server) と、同じ型のほかの repo の renovate.json に倣う。",
     "merge は本番に出る (build.yml → platform の deploy) ので、bot は自分で merge しない。PR の扱いは CICD.md の「依存の更新」。",
-    "見るのは、アプリ (10_speech_spot_app/02_value_creation/src/。package.json・pnpm-lock.yaml・Dockerfile) と workflow (.github/workflows/) だけ (includePaths)。直下の package.json・package-lock.json (tools/ の workspace) は古い項が残っている (#48 の J33、#90 の D3) ので、直るまで見ない。ignorePaths に直下の package.json を書く形は使わない (ignorePaths は部分の文字列でも当たり、アプリの package.json まで外れる)。"
+    "見るのは、アプリ (10_speech_spot_app/02_value_creation/src/。package.json・pnpm-lock.yaml・Dockerfile) と workflow (.github/workflows/) だけ (includePaths)。直下の package.json・package-lock.json (tools/ の workspace) は古い項が残っている (#48 の J33、#90 の D3) ので、直るまで見ない。ignorePaths に直下の package.json を書く形は使わない (ignorePaths は部分の文字列でも当たり、アプリの package.json まで外れる)。使う manager も、その 3 つの種類に絞る (enabledManagers)。",
+    "7 日 (minimumReleaseAge) が効くのは、Renovate が選ぶ版 (直接の依存、action、土台の tag と digest) だけ。上げた直接の依存が連れてくる推移的な依存の版は pnpm が解くので、7 日が効かない。merge する AI が、lock に足された版の公開の時刻を引いて確かめる (#99 の PR-1 と同じ形)。lock の作り直し (lockFileMaintenance) は、推移的な依存に 7 日を及ぼす形が決まるまで入れない (既定のまま切る。#99 の X1)。",
+    "PR の本文に上流の release notes を写さない (fetchChangeLogs: off)。notes に勧告の番号が書かれていると、public の PR に載るため。この repo は、勧告の番号を public の Issue・PR に書かない (bot が書くときも同じに扱う。#99 の PR-2 のレビュー 1 回目の推奨 1)。changelog は、レビュアーが上流で読む。"
   ],
   "extends": ["config:recommended", ":timezone(Asia/Tokyo)"],
+  "enabledManagers": ["npm", "dockerfile", "github-actions"],
+  "includePaths": [
+    "10_speech_spot_app/02_value_creation/src/**",
+    ".github/workflows/**"
+  ],
   "schedule": ["before 7am on saturday"],
   "prConcurrentLimit": 3,
   "prHourlyLimit": 3,
@@ -14,19 +21,10 @@
   "minimumReleaseAgeBehaviour": "timestamp-required",
   "internalChecksFilter": "strict",
   "automerge": false,
+  "fetchChangeLogs": "off",
   "vulnerabilityAlerts": {
     "description": "脆弱性の PR (勧告に当たる包みの名・版・勧告の番号を public の PR に書く) を作らない (MO の決め、#99 の M3)。この repo は、依存の脆弱性の細部を public に書かない (CLAUDE.md・SECURITY.md)。知るのは Dependabot alerts (repo の設定。admin だけが見る) で、直す PR は手で作る。上げる PR は、下の週 1 の組で来る",
     "enabled": false
-  },
-  "includePaths": [
-    "10_speech_spot_app/02_value_creation/src/**",
-    ".github/workflows/**"
-  ],
-  "lockFileMaintenance": {
-    "description": "lock の作り直し (推移的な依存をまとめて新しくする。#99 の J28 の型の更新) は月 1。変わる面が広いので、Dependency Dashboard で承認したときだけ PR を作る",
-    "enabled": true,
-    "schedule": ["before 7am on the first day of the month"],
-    "dependencyDashboardApproval": true
   },
   "packageRules": [
     {
@@ -36,12 +34,7 @@
       "enabled": false
     },
     {
-      "description": "npm は範囲の内の更新 (例: ^19.0.0 のまま 19.3.0 が出た) も package.json の範囲を上げ、lock と一緒に PR にする。既定 (auto) では範囲の内の更新が PR にならないため。rangeStrategy は更新の種類を決める前に使われるので、matchUpdateTypes と同じ規則に置かない",
-      "matchManagers": ["npm"],
-      "rangeStrategy": "bump"
-    },
-    {
-      "description": "npm の minor と patch は、週 1 でまとめて 1 つの PR にする",
+      "description": "npm の minor と patch は、週 1 でまとめて 1 つの PR にする。範囲 (^ など) の書き方は既定のまま (lock のある repo では update-lockfile: 範囲の内なら lock だけを、Renovate が選んだ版を名指して上げる)。bump にすると、範囲を書き換えてから pnpm に解き直させるので、7 日未満の版が lock に入りうる (#99 の PR-2 のレビュー 1 回目の必須 1)。既定でも、範囲の外へ出る更新 (0.x の ^ の minor など) は範囲を書き換えて解き直すので、同じことが起こりうる。merge する AI が、lock の版の公開の時刻を引いて拾う",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm minor-and-patch"
