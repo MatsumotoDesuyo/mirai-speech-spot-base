@@ -2,7 +2,7 @@
  * 振る舞いテスト: DeleteSpot
  *
  * 仕様根拠:
- *   - UseCase: DeleteSpot (UC-DS-01, UC-DS-E01 ~ UC-DS-E02)
+ *   - UseCase: DeleteSpot (UC-DS-01, UC-DS-E01 ~ UC-DS-E03)
  *   - Rule: Authentication (R-AU-02)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
