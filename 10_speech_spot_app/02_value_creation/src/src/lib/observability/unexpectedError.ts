@@ -16,7 +16,7 @@ import { reportToSentry } from './sentry';
 /**
  * 想定外の誤りの種類。where は stdout の行の頭に出す口の名。
  * alertP2 の種類 (書き込みの道と地図の一覧の読み) は、tag `alert=p2` と固定の fingerprint `["speech-spots", "<種類>"]` を付けて送る
- * (新規の issue で platform の通知が 1 回鳴る。#88 の J3)。
+ * (新規の issue で platform の通知が 1 回鳴る。#88 の J3)。ただし、受けた入力の字が壊れている誤りには付けない (下の isBrokenInputError)。
  */
 export const UNEXPECTED_ERROR_KINDS = {
   'spot-create': { where: 'action createSpot', alertP2: true },
@@ -32,10 +32,24 @@ export const UNEXPECTED_ERROR_KINDS = {
 
 export type UnexpectedErrorKind = keyof typeof UNEXPECTED_ERROR_KINDS;
 
+/**
+ * 受けた入力の字が壊れている誤り (Server Action の JSON.parse の SyntaxError)。利用者の側か、細工された client が起こす。
+ * 想定外の誤りとして Sentry には送るが、platform の通知に載せる種類ではないので alert=p2 を付けない (#88。PM の判断)。
+ * 送る数の抑えは種類と別に数え (同じ種類の、本当の想定外の誤りの知らせを止めないため)、1 日に INPUT_ERROR_DAILY_LIMIT 件まで
+ * (全体の上限を使い切らないため)。
+ */
+export const INPUT_ERROR_DAILY_LIMIT = 5;
+
+function isBrokenInputError(err: unknown): boolean {
+  return err instanceof SyntaxError;
+}
+
 /** 想定外の誤りを、stdout に 1 行残し、Sentry に送る */
 export function reportUnexpectedError(kind: UnexpectedErrorKind, err: unknown): void {
   const { where, alertP2 } = UNEXPECTED_ERROR_KINDS[kind];
-  const decision = reportToSentry(kind, err, { alertP2 });
+  const decision = isBrokenInputError(err)
+    ? reportToSentry(kind, err, { alertP2: false, limitKey: `${kind}:input`, limitKeyDaily: INPUT_ERROR_DAILY_LIMIT })
+    : reportToSentry(kind, err, { alertP2 });
   const note =
     decision === 'interval'
       ? ' (Sentry へは送らない: 同じ種類の間隔の内)'

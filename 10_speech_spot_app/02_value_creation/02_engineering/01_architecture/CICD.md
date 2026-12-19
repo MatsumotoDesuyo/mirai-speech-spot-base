@@ -167,8 +167,8 @@ platform（my-server）は、Sentry（アプリの信号のerrorsとtraces。pla
   - Server Actionとrouteのcatchの中の、想定外の誤り。想定した誤り（認証・入力の検査・回数の制限）は送らない
   - Nextが受けた、catchの外の誤り（`onRequestError`）
   - traces（率は0.1。`/api/health` は外す）と、要求の数の集計（release health の session。数だけ）
-  - 書き込みの道（投稿・編集・削除・画像の上げ先の発行）と地図の一覧の読みの誤りには、tag `alert=p2` と、種類ごとの固定のfingerprint `["speech-spots", "<種類>"]` を付ける（新規のissueで、platformの知らせが1回鳴る）
-  - 送る数の抑え: 同じ種類は60秒に1件まで、全体で1日（UTC）に50件まで（プロセスの中の数え）
+  - 書き込みの道（投稿・編集・削除・画像の上げ先の発行）と地図の一覧の読みの誤りには、tag `alert=p2` と、種類ごとの固定のfingerprint `["speech-spots", "<種類>"]` を付ける（新規のissueで、platformの知らせが1回鳴る）。ただし、受けた入力のJSONが壊れているときの誤り（`SyntaxError`。利用者の側か細工されたclientが起こす）は、送るが `alert=p2` を付けない
+  - 送る数の抑え: 同じ種類は60秒に1件まで、全体で1日（UTC）に50件まで（プロセスの中の数え）。入力のJSONが壊れているときの誤りは、種類と別に数え、1日に5件まで
 - **送らないもの**: 利用者のIP・cookie・header・要求の本文・Server Actionの引数と返り値・URLのquery・APIの鍵・スタックのローカル変数・誤りの文言（名前とcodeだけを送る。`src/lib/describeError.ts` の形）。集める範囲を既定に頼らず全部の鍵で書いて切り、送る前のeventとspanを許す一覧で作り直す（`src/lib/observability/sentryOptions.ts`）。SentryのLogsとmetricsは送らない（ログはstdout）
 - 想定外の誤りは、Sentryが無効でもstdoutに1行残る（`[<口>] 想定外の誤り (<種類>): <名前> (code: <code>)`）。利用者には、リポジトリが包んだ決まった文言（例: 「削除に失敗しました」）を今のまま返し、内部の文言がそのまま出る形（画像の上げ先の発行のSDKの誤り・`DbConfigError`・`JSON.parse` の誤り・エンジンの誤り）は「予期せぬエラーが発生しました」に替える
 - どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる

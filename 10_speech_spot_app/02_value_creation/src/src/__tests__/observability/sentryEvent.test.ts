@@ -155,6 +155,26 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
     expect(event.exception?.values?.[0].stacktrace?.frames?.every((frame) => !('vars' in frame))).toBe(true);
   });
 
+  it('受けた JSON が壊れているとき (SyntaxError) は、送るが alert=p2 と固定の fingerprint を付けない。送った字も載らない', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const formData = secretSpotForm();
+    formData.set('bestTime', `{${S.body}`);
+
+    const result = await createSpot(formData);
+    await Sentry.flush(2000);
+
+    expect(result).toEqual({ success: false, error: '予期せぬエラーが発生しました' });
+    const events = sentItems('event') as Sentry.ErrorEvent[];
+    expect(events).toHaveLength(1);
+    expect(events[0].tags).toEqual({ kind: 'spot-create' });
+    expect(events[0].fingerprint).toBeUndefined();
+    expect(events[0].exception?.values?.[0]).toMatchObject({ type: 'SyntaxError', value: 'SyntaxError (code: なし)' });
+    const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
+    for (const [name, value] of Object.entries(S)) {
+      expect(json, name).not.toContain(value);
+    }
+  });
+
   it('想定した誤り (合言葉の誤り・入力の誤り) では、何も送らない', async () => {
     const wrongPasscode = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
     const invalidRating = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: S.passcode, rating: 99 }));

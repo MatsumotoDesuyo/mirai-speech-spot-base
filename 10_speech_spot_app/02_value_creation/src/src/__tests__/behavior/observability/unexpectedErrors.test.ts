@@ -215,12 +215,26 @@ describe('内部の文言がそのまま画面に出る 4 つの形は、決ま�
     expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(DbConfigError), { alertP2: true });
   });
 
-  it('JSON.parse の SyntaxError: 送った字を出さない', async () => {
+  it('JSON.parse の SyntaxError: 送った字を出さない。Sentry には送るが alert=p2 は付けず、種類と別に数える', async () => {
     const formData = buildSpotFormData(VALID_SPOT_DATA);
     formData.set('bestTime', '{not json "secret-input"');
     const result = await createSpot(formData);
     expect(result).toEqual({ success: false, error: FIXED });
-    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(SyntaxError), { alertP2: true });
+    expect(reportToSentry).toHaveBeenCalledTimes(1);
+    expect(reportToSentry).toHaveBeenCalledWith('spot-create', expect.any(SyntaxError), {
+      alertP2: false,
+      limitKey: 'spot-create:input',
+      limitKeyDaily: 5,
+    });
+
+    const updateFormData = updateForm();
+    updateFormData.set('imageUrls', '[broken');
+    expect(await updateSpot(updateFormData)).toEqual({ success: false, error: FIXED });
+    expect(reportToSentry).toHaveBeenLastCalledWith('spot-update', expect.any(SyntaxError), {
+      alertP2: false,
+      limitKey: 'spot-update:input',
+      limitKeyDaily: 5,
+    });
   });
 
   it('エンジンの誤り (TypeError など): 文言を出さない', async () => {

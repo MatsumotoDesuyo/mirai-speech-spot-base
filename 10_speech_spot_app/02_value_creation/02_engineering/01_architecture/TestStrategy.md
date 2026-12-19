@@ -209,9 +209,9 @@ Sentry（サーバーの側だけ。#88）の init の options、送る数の抑
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
 | `observability/sentryOptions.test.ts` | init の options（`src/lib/observability/sentryOptions.ts`）。環境変数 3 つの読み（DSN が無い・空・空白だけなら無効）、集める範囲を全部切ること、外す integration、Logs と metrics を送らないこと、送る前の event と span を許す一覧で作り直すこと、traces の率と `/api/health` を外すこと | 要らない（純な関数を、欄ごとに作った入力で読む） |
-| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件、全体で 1 日 50 件） | 要らない（時刻を引数で渡す） |
+| `observability/reportLimiter.test.ts` | 送る数の抑え（同じ種類は 60 秒に 1 件、全体で 1 日 50 件。key ごとの 1 日の上限） | 要らない（時刻を引数で渡す） |
 | `observability/sentryStart.test.ts` | 起動（`src/instrumentation.ts` の `register`）。DSN が無ければ `@sentry/nextjs` を読み込まない、あれば初期化して DSN を記録に出さない。`alert=p2` と fingerprint の付け方、送る数の抑え、`onRequestError` | `vi.mock('@sentry/nextjs')`（偽物の factory が呼ばれたか = 読み込まれたかも見る） |
-| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。想定した誤りでは何も送らないこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
+| `observability/sentryEvent.test.ts` | 送る前の event。本物の SDK を記録するだけの transport で初期化し、最悪の文脈（要求の header・cookie・query・本文、利用者の IP、extra、breadcrumb）と作り物の想定外の誤りで本物の Server Action を呼び、送らないものが envelope に 1 つも無いこと。受けた JSON が壊れているとき（`SyntaxError`）は `alert=p2` と固定の fingerprint を付けないこと。想定した誤りでは何も送らないこと | `vi.mock('@/infrastructure/repositories')`。SDK は本物で、transport だけを替える（網に出ない）。秘密の字は走る時に作る（stack の frame の前後のコードの行も送るため、コードに字のまま書かない） |
 
 ## 4. テスト実行
 
@@ -257,9 +257,9 @@ pnpm test:coverage
 | 振る舞いテスト | 10 | 109 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
-| Sentry のテスト | 4 | 37 |
+| Sentry のテスト | 4 | 39 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 2 | 18 |
-| **合計** | **28** | **257**（CIでは 239 が通り、18 が skipped） |
+| **合計** | **28** | **259**（CIでは 241 が通り、18 が skipped） |
 
 ## 7. 関連ドキュメント
 

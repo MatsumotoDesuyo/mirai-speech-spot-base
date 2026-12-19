@@ -49,4 +49,17 @@ describe('takeReportSlot', () => {
     expect(state.sentToday).toBe(1);
     expect(state.lastSentAt.get('spot-create')).toBe(T0);
   });
+
+  it('key ごとの 1 日の上限を渡したら、その key はそれを超えず、ほかの key は全体の上限まで送れる', () => {
+    const state = createReportLimiterState();
+    for (let i = 0; i < 5; i += 1) {
+      expect(takeReportSlot(state, 'spot-create:input', T0 + i * REPORT_INTERVAL_MS, 5)).toBe('send');
+    }
+    expect(takeReportSlot(state, 'spot-create:input', T0 + 5 * REPORT_INTERVAL_MS, 5)).toBe('daily-limit');
+    // 同じ種類の、入力の誤りでない分は別に数える (間隔も、1 日の上限も)
+    expect(takeReportSlot(state, 'spot-create', T0 + 1)).toBe('send');
+    expect(state.sentToday).toBe(6);
+    // UTC の日が変われば、key ごとの数も数え直す
+    expect(takeReportSlot(state, 'spot-create:input', Date.UTC(2026, 11, 20, 0, 0, 0), 5)).toBe('send');
+  });
 });

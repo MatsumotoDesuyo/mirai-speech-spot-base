@@ -82,19 +82,27 @@ export function isSentryEnabled(): boolean {
   return holder[SENTRY_GLOBAL_KEY] !== undefined;
 }
 
+export interface ReportOptions {
+  /** tag `alert=p2` と、種類ごとの固定の fingerprint を付けるか (新規の issue で platform の通知が 1 回鳴る) */
+  alertP2: boolean;
+  /** 送る数の抑えの数えの名。無ければ種類 (kind) */
+  limitKey?: string;
+  /** その数えの名の、1 日の上限 (全体の上限とは別に) */
+  limitKeyDaily?: number;
+}
+
 /**
  * catch の中の想定外の誤りを送る。送らなかったときは、その理由を返す (disabled: 初期化していない)。
- * alertP2 のときは、tag `alert=p2` と、種類ごとの固定の fingerprint を付ける (新規の issue で platform の通知が 1 回鳴る)。
  */
 export function reportToSentry(
   kind: string,
   err: unknown,
-  { alertP2 }: { alertP2: boolean },
+  { alertP2, limitKey = kind, limitKeyDaily }: ReportOptions,
   now: number = Date.now(),
 ): ReportDecision | 'disabled' {
   const state = holder[SENTRY_GLOBAL_KEY];
   if (!state) return 'disabled';
-  const decision = takeReportSlot(state.limiter, kind, now);
+  const decision = takeReportSlot(state.limiter, limitKey, now, limitKeyDaily);
   if (decision !== 'send') return decision;
   state.api.captureException(
     err,
