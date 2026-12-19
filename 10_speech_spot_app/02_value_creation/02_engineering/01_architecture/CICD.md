@@ -312,6 +312,22 @@ platformとの契約（my-serverの `docs/deployment-contract.md` の「リリ�
 Vercelは、旧URLを新しいホストへ308で転送するだけで、このrepoのどのbranchもdeployしない（Gitの連携を外した。アプリのフォルダの `vercel.json` の `git.deploymentEnabled: false` も残す）。projectは308を続けるために残す（扱いは platform の my-server#1297）。
 #73のPR-Cの前は、PRの作成・更新でPreview、mainへのmergeでProductionをVercelがdeployしていた（その時の設定は、このファイルのgitの履歴にある）。
 
+## 依存の更新（Renovate と Dependabot alerts）
+
+依存を上げる手と、依存の脆弱性を知る手。形は #99 で MO が決めた（#99 の M1・M3）。設定の理由は `renovate.json` の `description` にも書いてある。
+
+| 項目 | 形 |
+|:---|:---|
+| 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
+| 7日の待ち | Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、公開から7日たった版だけ（`minimumReleaseAge`）。**推移的な依存には効かない**（上げた直接の依存が連れてくる版は pnpm が解く）。範囲の外へ出る更新（0.x の `^` の minor など）も、範囲を書き換えて pnpm に解き直させるので、選んだ版より新しい版が入りうる。merge する AI が、lock に足された版の公開の時刻を引いて確かめる（#99 の PR-1 と同じ形）。lock の作り直し（`lockFileMaintenance`）は、推移的な依存に7日を及ぼす形が決まるまで入れない（#99 の X1） |
+| 承認してからPRにするもの | major。Dependency Dashboard で承認したときだけPRになる。Node の major は Renovate では上げない（`Dockerfile`・`ci.yml`・`engines`・`@types/node` を揃えて手で上げる） |
+| 見る範囲 | アプリ（`10_speech_spot_app/02_value_creation/src/`）と `.github/workflows/` だけ（`includePaths`）。manager も npm・dockerfile・github-actions の3つだけ（`enabledManagers`）。直下の `package.json`・`package-lock.json`（`tools/` の workspace）は、#90 の D3 で直るまで見ない |
+| merge | bot は merge しない（自動の merge を切っている）。mergeすると本番に出る（下の「パイプラインフロー」）ので、botのPRは AI が platform の「計画の無いPR」の手順（my-server の `ops/ai/issue-loop/merge.md`）で扱い、時期は MO が決める。承認の形は、PRが触れる行の区画で決まる（`.github/workflows/**` の振る舞いを変える行は MO。依存の区画は my-server の `ops/ai/dependency-trust.md` の赤信号か、答えが分かれるときは MO。どちらも、時期のほかは AI で決まるとは限らない） |
+| PRの本文 | 上流の release notes を写さない（`fetchChangeLogs: off`）。notes に勧告の番号があると public のPRに載るため。changelog は、レビュアーが上流で読む |
+| 知る | Dependabot alerts（repo の設定で、MO が有効にする。見られるのは repo の admin だけ）。Renovate の脆弱性のPR（勧告の細部を public のPRに書く）は切っている。警告に当たったら、直すPRを手で作り、勧告の番号と、脆弱性のある包みの名と版の組を public に書かない（`SECURITY.md`、#99 の J28 と同じ扱い） |
+| 知る手の無いもの | 土台のイメージの中の脆弱性（Renovate は digest を新しくするだけ。#48 の J62） |
+| 設定を変えるとき | `renovate.json` は platform の許容範囲の外（my-server の `ops/ai/envelope.md` の依存更新の bot の設定の区画）。取得先と自動の merge の範囲を広げる行は、PRに対して MO の承認が要る |
+
 ## CI → CD の連携
 
 ### mainの保護（ruleset `main-protection`）
