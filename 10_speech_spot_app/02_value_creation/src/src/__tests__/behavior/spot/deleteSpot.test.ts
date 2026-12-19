@@ -41,6 +41,13 @@ describe('DeleteSpot', () => {
       expect(result.success).toBe(true);
       expect(repos.spot.deleted).toEqual([SPOT_ID]);
     });
+
+    it('UC-DS-01: 大文字の UUID の形のスポットIDも、拒まずにリポジトリに渡す (リポジトリは小文字にして照らす)', async () => {
+      const result = await deleteSpot(SPOT_ID.toUpperCase(), 'test-admin-password');
+
+      expect(result.success).toBe(true);
+      expect(repos.spot.deleted).toEqual([SPOT_ID.toUpperCase()]);
+    });
   });
 
   // ===========================================
