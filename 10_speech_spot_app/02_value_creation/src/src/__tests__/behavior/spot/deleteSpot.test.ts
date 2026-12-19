@@ -2,7 +2,7 @@
  * 振る舞いテスト: DeleteSpot
  *
  * 仕様根拠:
- *   - UseCase: DeleteSpot (UC-DS-01, UC-DS-E01 ~ UC-DS-E02)
+ *   - UseCase: DeleteSpot (UC-DS-01, UC-DS-E01 ~ UC-DS-E03)
  *   - Rule: Authentication (R-AU-02)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -40,6 +40,13 @@ describe('DeleteSpot', () => {
 
       expect(result.success).toBe(true);
       expect(repos.spot.deleted).toEqual([SPOT_ID]);
+    });
+
+    it('UC-DS-01: 大文字の UUID の形のスポットIDも、拒まずにリポジトリに渡す (リポジトリは小文字にして照らす)', async () => {
+      const result = await deleteSpot(SPOT_ID.toUpperCase(), 'test-admin-password');
+
+      expect(result.success).toBe(true);
+      expect(repos.spot.deleted).toEqual([SPOT_ID.toUpperCase()]);
     });
   });
 
