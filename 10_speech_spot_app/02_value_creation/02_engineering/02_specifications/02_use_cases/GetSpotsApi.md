@@ -19,7 +19,7 @@ API Consumer（外部アプリ開発者）
 - **Then:**
   - GeoJSON `FeatureCollection` 形式で全スポットが返却される
   - 座標は GeoJSON 準拠で `[経度, 緯度]` の順（DB の `lng`, `lat` と順序が逆であることに注意）
-  - メタデータ（帰属表示、ライセンス、生成日時、総件数）が含まれる
+  - メタデータ（帰属表示、ライセンスとその URL（この repo の直下の `LICENSE`）、生成日時、総件数）が含まれる
   - `Cache-Control: no-store` ヘッダーが付与される
 
 ---
