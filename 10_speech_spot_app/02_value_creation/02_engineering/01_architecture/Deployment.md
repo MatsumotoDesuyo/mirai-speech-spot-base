@@ -46,5 +46,5 @@
 - **Public:** buildの引数（repository variablesから渡す）。ブラウザに配るJSに焼き込まれる公開の値で、秘密ではない（[CICD.md](./CICD.md) の「buildの引数（公開の値）」）
 - **Server:** 起動の時の環境変数。platformが入れる。buildの引数にしない（[CICD.md](./CICD.md) の「起動の時の環境変数（秘密）」）
 - DBの接続の5つ（`DB_HOST`・`DB_PORT`・`DB_USER`・`DB_PASSWORD`・`DB_NAME`）も、起動の時の環境変数（[CICD.md](./CICD.md) の「DBの接続の5つ」）
-- 前のDBの2つ（`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）は、アプリが読まない（#73）。buildから外すのは #90 のD2
+- 前のDBの2つ（`NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`）は、アプリが読まない（#73）。buildの引数からの外しは #90 のD2（#93）
 - 手元の開発の値の例は、アプリのフォルダの `.env.local.example`（[docs/setup.md](../../../../docs/setup.md) の Step 3）
