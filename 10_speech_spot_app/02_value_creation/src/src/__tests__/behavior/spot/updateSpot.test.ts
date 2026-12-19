@@ -2,7 +2,7 @@
  * 振る舞いテスト: UpdateSpot
  *
  * 仕様根拠:
- *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E03)
+ *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E04)
  *   - Rule: SpotValidation (R-SV-01 ~ R-SV-07, R-SV-09)
  *   - Rule: Authentication (R-AU-01)
  */
@@ -23,6 +23,9 @@ vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
 const { updateSpot } = await import('@/app/actions/spot');
 
+// スポットの id は UUID の形 (UpdateSpotUseCase が、リポジトリの前に形を照らす。#98)
+const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
+
 describe('UpdateSpot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -38,7 +41,7 @@ describe('UpdateSpot', () => {
     it('UC-US-01: スポットの全項目を更新できる', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         title: '更新後のタイトル',
         rating: 9,
         existingImages: [],
@@ -46,9 +49,9 @@ describe('UpdateSpot', () => {
       const result = await updateSpot(formData);
 
       expect(result.success).toBe(true);
-      expect(result.data?.id).toBe('existing-spot-id');
+      expect(result.data?.id).toBe(SPOT_ID);
 
-      expect(repos.spot.updated[0]?.id).toBe('existing-spot-id');
+      expect(repos.spot.updated[0]?.id).toBe(SPOT_ID);
       const updateCall = repos.spot.updated[0]?.record;
       expect(updateCall?.title).toBe('更新後のタイトル');
       expect(updateCall?.rating).toBe(9);
@@ -57,7 +60,7 @@ describe('UpdateSpot', () => {
     it('UC-US-01: 更新時にbestTimeが昇順ソートされる', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         bestTime: [19, 8, 12],
         existingImages: [],
       });
@@ -70,7 +73,7 @@ describe('UpdateSpot', () => {
     it('UC-US-01: 更新時にaudienceAttributesが定義順でソートされる', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         audienceAttributes: ['高齢者', '学生', '主婦'],
         existingImages: [],
       });
@@ -83,7 +86,7 @@ describe('UpdateSpot', () => {
     it('UC-US-02: ピン位置（緯度・経度）を更新できる', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         lat: 34.6937,
         lng: 135.5023,
         existingImages: [],
@@ -98,7 +101,7 @@ describe('UpdateSpot', () => {
     it('UC-US-03: 既存画像を維持しつつ新規画像URLを追加できる', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: ['https://r2.example.com/spots/old-image.jpg'],
         imageUrls: ['https://r2.example.com/spots/new-image.jpg'],
       });
@@ -114,7 +117,7 @@ describe('UpdateSpot', () => {
     it('UC-US-01: updatedAtが更新される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: [],
       });
       await updateSpot(formData);
@@ -132,7 +135,7 @@ describe('UpdateSpot', () => {
     it('UC-US-E01 / R-AU-01: パスコードが不正な場合は拒否される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         passcode: 'wrong-passcode',
         existingImages: [],
       });
@@ -155,10 +158,40 @@ describe('UpdateSpot', () => {
       expect(repos.spot.updated).toHaveLength(0);
     });
 
+    it('UC-US-E04: スポットIDの形が正しくない場合は、リポジトリに渡さずに拒否される', async () => {
+      for (const spotId of [
+        'existing-spot-id',
+        SPOT_ID.replace(/-/g, ''),
+        `x${SPOT_ID}`,
+        `${SPOT_ID}x`,
+      ]) {
+        const result = await updateSpot(buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId,
+          existingImages: [],
+        }));
+
+        expect(result).toEqual({ success: false, error: 'スポットIDの形が正しくありません' });
+      }
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E04 / R-AU-01: パスコードが不正なら、スポットIDの形が違ってもパスコードの文言が返る (形はパスコードの後に照らす)', async () => {
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: 'existing-spot-id',
+        passcode: 'wrong-passcode',
+        existingImages: [],
+      }));
+
+      expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
     it('R-SV-01: タイトルが空の場合は拒否される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         title: '',
         existingImages: [],
       });
@@ -171,7 +204,7 @@ describe('UpdateSpot', () => {
     it('R-SV-03: carAccessibilityが不正値の場合は拒否される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         carAccessibility: 'invalid',
         existingImages: [],
       });
@@ -186,7 +219,7 @@ describe('UpdateSpot', () => {
       const imageUrls = Array.from({ length: 5 }, (_, i) => `https://r2.example.com/spots/new${i}.jpg`);
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages,
         imageUrls,
       });
@@ -200,7 +233,7 @@ describe('UpdateSpot', () => {
     it('UC-US-E03 / R-SV-09: 新しい画像の URL が画像の公開の URL の下に無ければ拒否される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: ['https://r2.example.com/spots/old-image.jpg'],
         imageUrls: ['https://images.example.org/spots/new-image.jpg'],
       });
@@ -214,7 +247,7 @@ describe('UpdateSpot', () => {
     it('UC-US-E03 / R-SV-09: 今ある画像として送られた URL も、画像の公開の URL の下に無ければ拒否される', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: ['https://images.example.org/spots/old-image.jpg'],
         imageUrls: [],
       });
@@ -230,7 +263,7 @@ describe('UpdateSpot', () => {
       for (const field of ['existingImages', 'imageUrls']) {
         const formData = buildSpotFormData({
           ...VALID_SPOT_DATA,
-          spotId: 'existing-spot-id',
+          spotId: SPOT_ID,
           existingImages: [],
           imageUrls: [],
         });
@@ -248,7 +281,7 @@ describe('UpdateSpot', () => {
         for (const value of ['"https://r2.example.com/spots/a.jpg"', '{"length":1}', 'null']) {
           const formData = buildSpotFormData({
             ...VALID_SPOT_DATA,
-            spotId: 'existing-spot-id',
+            spotId: SPOT_ID,
             existingImages: [],
             imageUrls: [],
           });
@@ -266,13 +299,13 @@ describe('UpdateSpot', () => {
       vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', '');
       const withImage = await updateSpot(buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: ['https://r2.example.com/spots/old-image.jpg'],
         imageUrls: [],
       }));
       const withoutImage = await updateSpot(buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: [],
         imageUrls: [],
       }));
@@ -289,7 +322,7 @@ describe('UpdateSpot', () => {
 
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
+        spotId: SPOT_ID,
         existingImages: [],
       });
       const result = await updateSpot(formData);

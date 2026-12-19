@@ -74,7 +74,7 @@ function expectReported(kind: string, err: unknown, alertP2: boolean, where: str
 }
 
 function updateForm() {
-  return buildSpotFormData({ ...VALID_SPOT_DATA, spotId: 'existing-spot-id' });
+  return buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID });
 }
 
 describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き込みの道と地図の一覧の読みだけ)', () => {
@@ -181,7 +181,7 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 99 }));
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, title: '' }));
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://other.example.com/a.jpg'] }));
-    await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 0, spotId: 'existing-spot-id' }));
+    await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 0, spotId: SPOT_ID }));
     await deleteSpot(SPOT_ID, 'wrong');
     await deleteSpot('not-a-uuid', 'test-admin-password');
     await getUploadUrls('wrong', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
@@ -238,10 +238,29 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
 
     for (const form of forms) {
       expect(await createSpot(form)).toEqual(INVALID);
-      form.set('spotId', 'existing-spot-id');
+      form.set('spotId', SPOT_ID);
       expect(await updateSpot(form)).toEqual(INVALID);
     }
     expect(repos.spot.inserted).toHaveLength(0);
+    expect(reportToSentry).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('編集の UUID の形でない spotId は、リポジトリより前に入力の誤りにし、送らない (#98)', async () => {
+    // 偽物のリポジトリを、本物 (MySqlSpotRepository) と同じく、UUID の形でない id なら包んだ誤りを投げる形にする。
+    // 偽物のままでは id の形を見ないので、照らしが無くても送られず、この test が落ちない
+    repos.spot.update = async (spot) => {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(spot.id)) {
+        throw new Error('データベースの更新に失敗しました', { cause: new Error('id の形が違う') });
+      }
+      return { id: spot.id };
+    };
+
+    expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: 'not-a-uuid' }))).toEqual({
+      success: false,
+      error: 'スポットIDの形が正しくありません',
+    });
+    expect(await updateSpot(updateForm())).toEqual({ success: true, data: { id: SPOT_ID } });
     expect(reportToSentry).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
