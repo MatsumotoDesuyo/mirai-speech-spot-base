@@ -1,7 +1,7 @@
 # アプリのコンテナのイメージ (#60)。build の context はこのフォルダ (10_speech_spot_app/02_value_creation/src)。
 # 使い方と、build の引数・起動の時の環境変数・health は CICD.md の「コンテナのイメージ」。
 #
-# 土台: Docker Official Image の node。Node の major は CI (ci.yml の node-version) と Vercel (package.json の engines) と同じ 24。
+# 土台: Docker Official Image の node。Node の major は CI (ci.yml の node-version) とアプリの package.json の engines と同じ 24。
 # tag と digest (複数の arch の index) の両方で固める。上げるときは両方を一緒に替える。
 FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS base
 ENV NEXT_TELEMETRY_DISABLED=1
