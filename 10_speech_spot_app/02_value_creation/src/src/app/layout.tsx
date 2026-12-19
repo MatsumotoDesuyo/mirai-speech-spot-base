@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import GoogleAnalytics from "@/components/analytics/GoogleAnalytics";
 import PrivacyPolicyLink from "@/components/site/PrivacyPolicyLink";
 import "./globals.css";
 
@@ -43,6 +44,7 @@ export default function RootLayout({
       >
         {children}
         <PrivacyPolicyLink />
+        <GoogleAnalytics />
       </body>
     </html>
   );
