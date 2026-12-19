@@ -25,9 +25,10 @@ Cloudflare R2 の鍵は、手元の開発では使いません（本番の秘密
 
 ```bash
 cd 10_speech_spot_app/02_value_creation/src
-cp .env.local.example .env.local
+cp -n .env.local.example .env.local
 ```
-*(※PowerShell では `Copy-Item .env.local.example .env.local`)*
+*(※PowerShell では `if (-not (Test-Path .env.local)) { Copy-Item .env.local.example .env.local }`)*
+*(※どちらも、既にある `.env.local` は上書きしません。既に `.env.local` がある人は、上書きせず、例と見比べて足りない名前だけを足してください)*
 
 写した `.env.local` の、次の値を替えてください。例の値はどれもダミーです。
 * `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN`: Step 2 で取った Mapbox の public のトークン（替えないと地図の絵が出ません）

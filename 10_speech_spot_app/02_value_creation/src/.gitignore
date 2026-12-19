@@ -33,7 +33,7 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 # 手元の開発の環境変数の例 (ダミーの値だけ。#90)。この名前 1 つだけを除外から外す
-!.env.local.example
+!/.env.local.example
 
 # vercel
 .vercel
