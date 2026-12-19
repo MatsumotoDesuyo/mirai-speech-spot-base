@@ -2,7 +2,7 @@
 
 DB は platform (my-server) の MySQL 8.4 の database `speech_spots` (既定の文字コード `utf8mb4`、照合順序 `utf8mb4_0900_bin`)。#73 で Supabase (Postgres) から入れ替えた。
 
-- **定義**: `src/db/migrations/` の素の SQL (今は `0001_init.sql`)。前の定義 (`src/supabase/schema.sql`・`migrations/**`) は、切り替えのデータの変換の元と戻すときのために、切り替えの後の片付け (#73 の計画の D) まで残す。
+- **定義**: `src/db/migrations/` の素の SQL (今は `0001_init.sql`)。前の定義 (`src/supabase/schema.sql`・`migrations/**`) は、戻すときのために、platform が前の DB を消した後 (my-server#1297 の段 2。2027-01-02 以降) の片付け (#90 の D3) まで残す。
 - **届くのはサーバーだけ**。ブラウザは DB を直に読まず、サーバーの API (`GET /api/spots` など) から受ける。接続は `src/infrastructure/db/pool.ts` (環境変数 `DB_HOST`・`DB_PORT`・`DB_USER`・`DB_PASSWORD`・`DB_NAME`。[CICD.md](./CICD.md) の「DBの接続の5つ」)。
 - **権限**: platform の利用者は `speech_spots` だけに `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES` (9 種)。trigger と stored function は作れない (binlog が有効で、全体の権限が無いため)。
 - **許容範囲の外**: `src/db/**` と、履歴を残す働きを持つ `src/src/infrastructure/repositories/MySqlSpotRepository.ts` は、`.claude/irreversible-paths` の DB の区画 (全行 MO)。
@@ -120,7 +120,7 @@ COMMIT;
 (この写しの時刻は、秒の小数を 6 桁のまま書く。アプリの写しは末尾の 0 を落とす。どちらも同じ時刻として読める)
 
 ## 切り替え (Supabase → MySQL) のデータの移し
-切り替え (my-server#1101 §12 の順 9) で使う道具は `src/db/convert/`。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
+切り替え (2026-12-05。my-server#1214) で使った道具は `src/db/convert/`。前の DB の最後の写し (dump) から変換し直す手として残す (#90 の計画の判断 7)。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
 1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
 2. `node src/db/convert/to-mysql.mjs export.jsonl [--image-base-from <前の頭> [--image-base-from <前の頭 2> …] --image-base-to <新しい公開の URL>] [--history-images] > import.sql`。値の形が違う行があれば、表と id と列だけを出して止まる。
    - 前の頭は複数渡せる (`--image-base-from` を繰り返す。どれも新しい公開の URL に替える)。渡したどの頭の下にも無い画像の URL があれば止まる。出力には、頭ごと (渡した順の番号) に替えた数を出す。
@@ -152,4 +152,4 @@ COMMIT;
 
 ## 戻すとき
 - 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
-- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。
+- 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。前の DB (Supabase) は platform が段 1 (2026-12-19) で止めた。戻すには platform が起こし直す必要があり、段 2 (2027-01-02 以降) で消した後は、この道は無い (my-server#1297)。
