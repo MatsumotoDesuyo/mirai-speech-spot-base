@@ -171,24 +171,47 @@ export function sanitizeEvent(event: ErrorEvent, hint: EventHint): ErrorEvent | 
 
 type StreamedSpan = Parameters<NonNullable<NodeOptions['beforeSendSpan']>>[0];
 
-/** L4: span に残す attributes (名前がこの一覧にあるか、印の頭 (sentry.・next.) で始まるもの) */
+/**
+ * L4: span に残す attributes。名を全部並べる (頭の字で通さない)。一覧に無い名は、SDK が後で足すものも含めて落ちる (event の側と同じ考え方)。
+ * 落とすものの例: `sentry.status.message` (誤りの文言。DB に届かないときの接続先の番地と口、問い合わせの誤りの文言の中の値)、
+ * `server.address`・`server.port`・`db.namespace` (DB の接続先と名)、`db.query.text`、`client.address`、`url.full`・`url.query`、
+ * `http.request.header.*`、`user_agent.original`。#88 のレビュー 2 回目の必須 1 で、`sentry.`・`next.` の頭で通す形をやめた。
+ */
 const SPAN_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
+  // Sentry の印 (手元の受け口で読めた名。`sentry.status.message` は通さない)
+  'sentry.origin',
+  'sentry.op',
+  'sentry.kind',
+  'sentry.trace_lifecycle',
+  'sentry.segment.name',
+  'sentry.segment.id',
+  'sentry.segment.name.source',
+  'sentry.sample_rate',
+  'sentry.sdk.name',
+  'sentry.sdk.version',
+  'sentry.sdk.integrations',
+  'sentry.release',
+  'sentry.environment',
+  // Next の印 (route と span の種類だけ)
+  'next.route',
+  'next.rsc',
+  'next.span_category',
+  'next.span_name',
+  'next.span_type',
+  // 要求 (方法・応答の番号・route の名・path。query は落とす)
   'http.request.method',
   'http.response.status_code',
   'http.route',
   'url.path',
+  // DB (種類・操作・表の名だけ)
   'db.system',
   'db.system.name',
   'db.operation.name',
   'db.collection.name',
 ]);
-const SPAN_ATTRIBUTE_PREFIXES = ['sentry.', 'next.'];
-/** 頭が合っても落とすもの (利用者・接続先・要求の中身を思わせる名前) */
-const SPAN_ATTRIBUTE_DENY = /user|ip|address|header|cookie|query|body|url\.full|client|peer|password|token|secret|key/i;
 
 export function isAllowedSpanAttribute(key: string): boolean {
-  if (SPAN_ATTRIBUTE_KEYS.has(key)) return true;
-  return SPAN_ATTRIBUTE_PREFIXES.some((prefix) => key.startsWith(prefix)) && !SPAN_ATTRIBUTE_DENY.test(key);
+  return SPAN_ATTRIBUTE_KEYS.has(key);
 }
 
 /** L4: span を、許す欄と許す attributes だけで作り直す (beforeSendSpan)。links は落とす */

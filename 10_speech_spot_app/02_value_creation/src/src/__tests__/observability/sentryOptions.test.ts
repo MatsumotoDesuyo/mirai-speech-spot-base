@@ -291,6 +291,11 @@ describe('sanitizeSpan: span の attributes を許す一覧に絞る (L4)', () =
       'db.query.text': 'SELECT * FROM spots WHERE id = ?',
       'db.system.name': 'mysql',
       'sentry.user.ip': '203.0.113.7',
+      'sentry.status.message': "connect ECONNREFUSED db.internal.example:3306 user 'app_user'",
+      'server.port': 3306,
+      'db.namespace': 'secret-db-name',
+      'sentry.some.future.field': 'extra-secret',
+      'next.some.future.field': 'extra-secret',
     },
     links: [{ context: { traceId: 'x', spanId: 'y' }, attributes: { secret: 'extra-secret' } } as never],
   };
@@ -298,7 +303,7 @@ describe('sanitizeSpan: span の attributes を許す一覧に絞る (L4)', () =
   it('利用者・接続先・要求の中身の attributes と links を落とし、名と path の query を落とす', () => {
     const sanitized = sanitizeSpan(span);
     const json = JSON.stringify(sanitized);
-    for (const secret of [...SECRETS, 'secret-agent', 'SELECT']) {
+    for (const secret of [...SECRETS, 'secret-agent', 'SELECT', 'ECONNREFUSED', '3306', 'secret-db-name']) {
       expect(json).not.toContain(secret);
     }
     expect(sanitized.name).toBe('GET /api/spots');
@@ -315,12 +320,16 @@ describe('sanitizeSpan: span の attributes を許す一覧に絞る (L4)', () =
     expect(sanitized).not.toHaveProperty('links');
   });
 
-  it('頭が sentry.・next. でも、利用者や要求の中身を思わせる名は落とす', () => {
+  it('名を一覧で通す。頭が sentry.・next. でも、一覧に無い名 (誤りの文言の sentry.status.message、SDK が後で足す名) は落とす', () => {
     expect(isAllowedSpanAttribute('sentry.release')).toBe(true);
     expect(isAllowedSpanAttribute('next.span_type')).toBe(true);
+    expect(isAllowedSpanAttribute('sentry.status.message')).toBe(false);
     expect(isAllowedSpanAttribute('sentry.user.ip')).toBe(false);
+    expect(isAllowedSpanAttribute('sentry.some.future.field')).toBe(false);
     expect(isAllowedSpanAttribute('next.request.header.cookie')).toBe(false);
     expect(isAllowedSpanAttribute('http.request.header.cookie')).toBe(false);
+    expect(isAllowedSpanAttribute('server.address')).toBe(false);
+    expect(isAllowedSpanAttribute('db.namespace')).toBe(false);
   });
 });
 

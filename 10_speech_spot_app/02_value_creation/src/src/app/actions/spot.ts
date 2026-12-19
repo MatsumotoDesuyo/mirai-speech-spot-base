@@ -55,6 +55,11 @@ function isUploadFileList(files: unknown): files is { fileName: string; mimeType
   );
 }
 
+/** 投稿と編集の FormData か (FormData で、値が字だけ。画像は R2 に直に上げるので、ファイルは来ない) */
+function isSpotFormData(formData: unknown): formData is FormData {
+  return formData instanceof FormData && [...formData.values()].every((value) => typeof value === 'string');
+}
+
 /**
  * FormData の JSON の欄を読む。字が壊れていれば BrokenInputError (#88)。
  * fallback を渡した欄は、空か無ければ fallback を読む (前と同じ)。
@@ -110,7 +115,7 @@ export async function getUploadUrls(
 
 export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: string }>> {
   try {
-    assertArguments(formData instanceof FormData);
+    assertArguments(isSpotFormData(formData));
     const passcode = formData.get('passcode') as string;
     const title = formData.get('title') as string;
     const description = formData.get('description') as string;
@@ -119,6 +124,8 @@ export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: 
     const lng = parseFloat(formData.get('lng') as string);
     const bestTime = parseJsonField(formData, 'bestTime') as number[];
     const audienceAttributes = parseJsonField(formData, 'audienceAttributes') as string[];
+    // 合言葉を知る者の送りでも、配列でない値で想定外の誤り (TypeError) を起こさせない (#88 のレビュー 2 回目の任意 3)
+    assertArguments(Array.isArray(bestTime) && Array.isArray(audienceAttributes));
     const carAccessibility = formData.get('carAccessibility') as string;
     const imageUrls = parseJsonField(formData, 'imageUrls', '[]') as string[];
 
@@ -162,7 +169,7 @@ export async function deleteSpot(
 
 export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: string }>> {
   try {
-    assertArguments(formData instanceof FormData);
+    assertArguments(isSpotFormData(formData));
     const passcode = formData.get('passcode') as string;
     const spotId = formData.get('spotId') as string;
     const title = formData.get('title') as string;
@@ -172,6 +179,8 @@ export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: 
     const lng = parseFloat(formData.get('lng') as string);
     const bestTime = parseJsonField(formData, 'bestTime') as number[];
     const audienceAttributes = parseJsonField(formData, 'audienceAttributes') as string[];
+    // 合言葉を知る者の送りでも、配列でない値で想定外の誤り (TypeError) を起こさせない (#88 のレビュー 2 回目の任意 3)
+    assertArguments(Array.isArray(bestTime) && Array.isArray(audienceAttributes));
     const carAccessibility = formData.get('carAccessibility') as string;
     const existingImages = parseJsonField(formData, 'existingImages', '[]') as string[];
     const imageUrls = parseJsonField(formData, 'imageUrls', '[]') as string[];

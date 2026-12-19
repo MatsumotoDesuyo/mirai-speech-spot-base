@@ -63,6 +63,18 @@ const ownServerTiming: Responder = (res) => {
   res.end('<html>ok</html>');
 };
 
+/** アプリが自分の Server-Timing を writeHead に渡す形 (object)。SDK は、その object の値に trace の印を足す */
+const ownServerTimingInWriteHeadObject: Responder = (res) => {
+  res.writeHead(404, { 'content-type': 'text/html', 'cache-control': 'no-store', 'server-timing': 'app;dur=3' });
+  res.end('<html>x</html>');
+};
+
+/** 同じく、配列の形 ([名, 値, 名, 値]) */
+const ownServerTimingInWriteHeadArray: Responder = (res) => {
+  res.writeHead(404, ['content-type', 'text/html', 'cache-control', 'no-store', 'server-timing', 'app;dur=3']);
+  res.end('<html>x</html>');
+};
+
 function leaked(headers: Record<string, string>): string[] {
   const text = JSON.stringify(headers);
   return ['sentry-trace', 'baggage', 'fakekey', 'sentry-org_id', 'sentry-public_key', 'outside'].filter((s) => text.includes(s));
@@ -112,5 +124,21 @@ describe('応答の Server-Timing (本物の SDK と、手元の HTTP サーバ�
     const headers = await headersOf(ownServerTiming);
     expect(headers['server-timing']).toBe('app;dur=12');
     expect(leaked(headers)).toEqual([]);
+  });
+
+  it('アプリが自分の Server-Timing を writeHead に渡す形 (object・配列) でも、SDK が足した項目だけが落ちる (#88 のレビュー 2 回目の任意 1)', async () => {
+    await startSentry({ env: { SENTRY_DSN: DSN }, extraOptions: { transport }, log: () => {} });
+    for (const respond of [ownServerTimingInWriteHeadObject, ownServerTimingInWriteHeadArray]) {
+      const headers = await headersOf(respond);
+      expect(headers['server-timing']).toBe('app;dur=3');
+      expect(leaked(headers)).toEqual([]);
+    }
+  });
+
+  it('対照: 歯止めが無いと、writeHead に渡した object の Server-Timing に、SDK が trace の印を足す', async () => {
+    Sentry.init(buildSentryOptions({ dsn: DSN, environment: 'dev', release: 'test' }, { transport }));
+    const headers = await headersOf(ownServerTimingInWriteHeadObject);
+    expect(headers['server-timing']).toContain('app;dur=3');
+    expect(headers['server-timing']).toContain('sentry-trace');
   });
 });

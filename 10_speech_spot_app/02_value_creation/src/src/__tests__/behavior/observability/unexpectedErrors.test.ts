@@ -218,6 +218,33 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     expect(reportToSentry).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it('合言葉を知る者の送りでも、FormData の形の違い (配列でない bestTime・audienceAttributes、ファイルの値) は入力の誤りにし、送らない', async () => {
+    const INVALID = { success: false, error: '入力の形が正しくありません' };
+    const forms: FormData[] = [];
+    for (const [field, value] of [
+      ['bestTime', 'null'],
+      ['bestTime', '"8"'],
+      ['audienceAttributes', 'null'],
+      ['audienceAttributes', '{"a":1}'],
+    ]) {
+      const form = buildSpotFormData(VALID_SPOT_DATA);
+      form.set(field, value);
+      forms.push(form);
+    }
+    const withFile = buildSpotFormData(VALID_SPOT_DATA);
+    withFile.set('title', new Blob(['x']), 'title.txt');
+    forms.push(withFile);
+
+    for (const form of forms) {
+      expect(await createSpot(form)).toEqual(INVALID);
+      form.set('spotId', 'existing-spot-id');
+      expect(await updateSpot(form)).toEqual(INVALID);
+    }
+    expect(repos.spot.inserted).toHaveLength(0);
+    expect(reportToSentry).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
 
 describe('内部の文言がそのまま画面に出る 4 つの形は、決まった文言に替える (#88 の J6)', () => {
