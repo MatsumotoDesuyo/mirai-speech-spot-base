@@ -7,11 +7,13 @@
  *   - #88 の J6: 内部の文言がそのまま画面に出る 4 つの形 (画像の上げ先の発行の SDK の誤り・DbConfigError・JSON.parse の
  *     SyntaxError・エンジンの誤り) だけを決まった文言に替え、今ある決まった文言 (例: 「削除に失敗しました」) は残す
  *   - #88 の「この機会に確かめてほしいこと」: 内部の誤りの文言を利用者の画面に出さない
+ *   - #76: 外部 API で保存の検査に通らない行を飛ばしたとき、stdout に 1 行 (数・規則・id) と、Sentry に種類だけを送る。行の値は出さない
  *
  * 送る手 (reportToSentry) は偽物にして、呼ばれ方を見る。送る前の event の中身は observability/sentryEvent.test.ts。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
+import type { SpotListItem } from '@/domain/repositories/ISpotRepository';
 import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
 import { DbConfigError } from '@/infrastructure/db/pool';
 import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
@@ -46,7 +48,7 @@ const { createSpot, updateSpot, deleteSpot, getUploadUrls } = await import('@/ap
 const { createApiKey, listApiKeys, toggleApiKey } = await import('@/app/actions/api-keys');
 const { GET: getMapSpots } = await import('@/app/api/spots/route');
 const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
-const { BrokenInputError } = await import('@/lib/observability/unexpectedError');
+const { BrokenInputError, INVALID_STORED_SPOTS_SENT_DAY_KEY } = await import('@/lib/observability/unexpectedError');
 
 const FIXED = '予期せぬエラーが発生しました';
 const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
@@ -128,7 +130,7 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
   it('GET /api/v1/spots: DB の失敗は api-v1-spots (alert=p2 なし)。応答は 500 と決まった文言', async () => {
     repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
     const err = new Error('Failed to fetch spots data.');
-    repos.spot.findAll = async () => {
+    repos.spot.findAllForMap = async () => {
       throw err;
     };
     const response = await getSpotsApi(
@@ -337,5 +339,167 @@ describe('内部の文言がそのまま画面に出る 4 つの形は、決ま�
       throw 'raw string';
     };
     expect(await updateSpot(updateForm())).toEqual({ success: false, error: FIXED });
+  });
+});
+
+describe('外部 API で保存の検査に通らない行を飛ばしたとき (#76)', () => {
+  const KIND = 'api-v1-spots-invalid-rows';
+  /** 作り物の id (UUID の形)。i 番目 */
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  /** i 日目の作った日時 (外部 API は古い順に返す) */
+  const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().replace('.000Z', '+00:00');
+
+  function apiRow(overrides: Partial<SpotListItem>): SpotListItem {
+    return {
+      id: uuid(0),
+      title: '題',
+      description: null,
+      rating: 5,
+      best_time: [10],
+      lat: 35,
+      lng: 139,
+      audience_attributes: ['学生'],
+      car_accessibility: 'allowed',
+      images: [],
+      created_at: day(0),
+      updated_at: day(0),
+      ...overrides,
+    };
+  }
+
+  /** findAllForMap と同じく、新しい順に置く */
+  function setRows(rows: SpotListItem[]) {
+    repos.spot.mapItems = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  function callApi() {
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+    return getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }));
+  }
+
+  beforeEach(() => {
+    // この種類を Sentry に送った日 (プロセスに 1 つ) を、テストごとに空にする
+    delete (globalThis as Record<string, unknown>)[INVALID_STORED_SPOTS_SENT_DAY_KEY];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stdout に 1 行 (数・規則ごとの数・id) を出し、Sentry に種類を送る (alert=p2 なし・外の枠)。行の値と誤りの文言は出さない', async () => {
+    const TITLE = '題の字の目印';
+    const DESCRIPTION = '説明の字の目印';
+    const AUDIENCE = '前の選択肢の目印';
+    setRows([
+      apiRow({ id: uuid(0), created_at: day(0) }),
+      apiRow({ id: uuid(1), created_at: day(1), title: TITLE, best_time: [20] }), // R-SV-05
+      apiRow({ id: uuid(2), created_at: day(2), description: DESCRIPTION, audience_attributes: [AUDIENCE] }), // R-SV-06
+      apiRow({ id: uuid(3), created_at: day(3), lat: 95.123, best_time: [7] }), // R-SV-04 と R-SV-05
+    ]);
+
+    const response = await callApi();
+    expect(response.status).toBe(200);
+    expect((await response.json()).features).toHaveLength(1);
+
+    expect(reportToSentry).toHaveBeenCalledTimes(1);
+    expect(reportToSentry).toHaveBeenCalledWith(KIND, expect.any(Error), { alertP2: false, pool: 'external' });
+    const sent = reportToSentry.mock.calls[0][1] as Error;
+    expect(sent.name).toBe('InvalidStoredSpotError');
+    expect(sent.cause).toBeUndefined();
+
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    const line = consoleError.mock.calls[0].join(' ');
+    expect(line).toBe(
+      `[GET /api/v1/spots] 保存の検査に通らない行を飛ばした (${KIND}): 3 件 / 全 4 件。` +
+        `規則: R-SV-04=1, R-SV-05=2, R-SV-06=1。id: ${uuid(1)}, ${uuid(2)}, ${uuid(3)}`,
+    );
+    for (const value of [TITLE, DESCRIPTION, AUDIENCE, '95.123', '不正な聴衆属性', 'おすすめ時間帯は', '緯度は']) {
+      expect(line).not.toContain(value);
+      expect(sent.message).not.toContain(value);
+    }
+  });
+
+  it('id は UUID の形のものだけを 20 件まで出し、残りは数だけを出す', async () => {
+    const bad = Array.from({ length: 22 }, (_, i) => apiRow({ id: uuid(i + 1), created_at: day(i + 1), best_time: [7] }));
+    setRows([
+      apiRow({ id: 'not-a-uuid-id', created_at: day(0), best_time: [7] }),
+      ...bad,
+      apiRow({ id: uuid(99), created_at: day(99) }),
+    ]);
+
+    expect((await callApi()).status).toBe(200);
+    const line = consoleError.mock.calls[0].join(' ');
+    expect(line).toContain('23 件 / 全 24 件。規則: R-SV-05=23。id: ');
+    for (let i = 1; i <= 20; i++) expect(line).toContain(uuid(i));
+    expect(line).not.toContain(uuid(21));
+    expect(line).not.toContain(uuid(22));
+    expect(line).not.toContain('not-a-uuid-id');
+    expect(line).toMatch(/ ほか 3 件$/);
+  });
+
+  it('送る数の抑えで送らなかったときは、stdout の行にそう書く', async () => {
+    reportToSentry.mockReturnValueOnce('interval');
+    setRows([apiRow({ id: uuid(1), best_time: [7] })]);
+
+    expect((await callApi()).status).toBe(200);
+    expect(consoleError.mock.calls[0].join(' ')).toMatch(/id: \S+ \(Sentry へは送らない: 同じ種類の間隔の内\)$/);
+  });
+
+  it('Sentry に送るのは UTC の 1 日に 1 件まで。同じ日の 2 回目からは送らず、stdout の行にそう書く。日が変わるとまた送る (レビュー 1 回目の推奨 1)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    reportToSentry.mockReturnValue('send');
+    setRows([apiRow({ id: uuid(1), best_time: [7] })]);
+
+    vi.setSystemTime(new Date('2026-12-23T00:00:00Z'));
+    expect((await callApi()).status).toBe(200);
+    vi.setSystemTime(new Date('2026-12-23T23:59:59Z')); // 同じ UTC の日 (60 秒の間隔の外)
+    expect((await callApi()).status).toBe(200);
+    vi.setSystemTime(new Date('2026-12-24T00:00:00Z')); // 次の UTC の日
+    expect((await callApi()).status).toBe(200);
+
+    expect(reportToSentry).toHaveBeenCalledTimes(2);
+    expect(reportToSentry).toHaveBeenNthCalledWith(1, KIND, expect.any(Error), { alertP2: false, pool: 'external' });
+    expect(reportToSentry).toHaveBeenNthCalledWith(2, KIND, expect.any(Error), { alertP2: false, pool: 'external' });
+    const lines = consoleError.mock.calls.map((call: unknown[]) => call.join(' '));
+    expect(lines).toHaveLength(3); // stdout の 1 行は毎回出す
+    expect(lines[0]).toMatch(/id: \S+$/);
+    expect(lines[1]).toMatch(/id: \S+ \(Sentry へは送らない: この種類は 1 日 1 件\)$/);
+    expect(lines[2]).toMatch(/id: \S+$/);
+  });
+
+  it('Sentry に送れなかった日 (送る数の抑えの内) は、同じ日にまた送る', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    reportToSentry.mockReturnValueOnce('interval').mockReturnValue('send');
+    setRows([apiRow({ id: uuid(1), best_time: [7] })]);
+
+    vi.setSystemTime(new Date('2026-12-23T00:00:00Z'));
+    await callApi();
+    vi.setSystemTime(new Date('2026-12-23T00:01:01Z'));
+    await callApi();
+    vi.setSystemTime(new Date('2026-12-23T00:02:02Z'));
+    await callApi();
+
+    expect(reportToSentry).toHaveBeenCalledTimes(2);
+    const lines = consoleError.mock.calls.map((call: unknown[]) => call.join(' '));
+    expect(lines[0]).toMatch(/\(Sentry へは送らない: 同じ種類の間隔の内\)$/);
+    expect(lines[1]).toMatch(/id: \S+$/);
+    expect(lines[2]).toMatch(/\(Sentry へは送らない: この種類は 1 日 1 件\)$/);
+  });
+
+  it('飛ばす行が無いときは、送らず、出さない', async () => {
+    setRows([apiRow({ id: uuid(1), created_at: day(1) }), apiRow({ id: uuid(2), created_at: day(2) })]);
+
+    expect((await callApi()).status).toBe(200);
+    expect(reportToSentry).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('検査でない誤り (配列でない時間帯) は、行を飛ばさずに api-v1-spots として送り、500', async () => {
+    setRows([apiRow({ id: uuid(1), created_at: day(1) }), apiRow({ id: uuid(2), created_at: day(2), best_time: 5 as unknown as number[] })]);
+
+    const response = await callApi();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expectReported('api-v1-spots', expect.any(TypeError), false, 'GET /api/v1/spots');
   });
 });
