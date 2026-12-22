@@ -108,7 +108,7 @@ src/
 | ID | ユースケース | テストファイル |
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
-| R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトが出力に届かないこと、縮め・白の下地・差し込み口（#23）の順と失敗。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
+| R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -269,12 +269,12 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 13 | 184 |
+| 振る舞いテスト | 13 | 193 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 3 | 22 |
-| **合計** | **34** | **350**（CIでは 328 が通り、22 が skipped） |
+| **合計** | **34** | **359**（CIでは 337 が通り、22 が skipped） |
 
 ## 7. 関連ドキュメント
 
