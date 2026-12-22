@@ -314,12 +314,13 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 
 ## 依存の更新（Renovate と Dependabot alerts）
 
-依存を上げる手と、依存の脆弱性を知る手。形は #99 で MO が決めた（#99 の M1・M3）。設定の理由は `renovate.json` の `description` にも書いてある。
+依存を上げる手と、依存の脆弱性を知る手。形は #99 で MO が決めた（#99 の M1・M3）。設定の理由は `renovate.json` の `description` にも書いてある。公開から7日の版だけを解く pnpm の設定（アプリの `pnpm-workspace.yaml`）は #106 で入れた。
 
 | 項目 | 形 |
 |:---|:---|
 | 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
-| 7日の待ち | Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、公開から7日たった版だけ（`minimumReleaseAge`）。**推移的な依存には効かない**（上げた直接の依存が連れてくる版は pnpm が解く）。範囲の外へ出る更新（0.x の `^` の minor など）も、範囲を書き換えて pnpm に解き直させるので、選んだ版より新しい版が入りうる。merge する AI が、lock に足された版の公開の時刻を引いて確かめる（#99 の PR-1 と同じ形）。lock の作り直し（`lockFileMaintenance`）は、推移的な依存に7日を及ぼす形が決まるまで入れない（#99 の X1） |
+| 7日の待ち | 2つの仕組みで守る（platform の `dependency-trust.md` の「版の選び方」: lock に新しく入る版は、推移的な版も含めて公開から7日以上）。(1) Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、`renovate.json` の `minimumReleaseAge`。(2) pnpm が解く版（推移的な依存を含む。手元の `pnpm add`・`update`・`install` と、Renovate の run の lock の更新）は、アプリの `pnpm-workspace.yaml` の `minimumReleaseAge`（10080分）。満たす版が無いときと、公開の時刻が無い版は、pnpm が `ERR_PNPM_NO_MATURE_MATCHING_VERSION`（か `ERR_PNPM_MISSING_TIME`）で止まる（Renovate の PR では artifact の誤りになる）。止まったら待つ。脆弱性の修正で待てないときだけ、要る版を `minimumReleaseAgeExclude` に名前@版で、外す日を添えて書く。CI と `Dockerfile` の `--frozen-lockfile` の install は版を解かないので照らさない（pnpm 10 は、lock に前からある版も照らし直さない）。設定なしで書いた lock も CI を通るので、merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる。lock の作り直し（`lockFileMaintenance`）は今は入れていない（入れるかは #106 で MO が決める） |
+| pnpm の設定を変えるとき | `pnpm-workspace.yaml` を直すPRと、pnpm の版（`packageManager`）が変わるPRは、下の「止まる」試しを流して、結果をPRに書く（pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字の誤りはこの試しでしか分からない） |
 | 承認してからPRにするもの | major。Dependency Dashboard で承認したときだけPRになる。Node の major は Renovate では上げない（`Dockerfile`・`ci.yml`・`engines`・`@types/node` を揃えて手で上げる） |
 | 見る範囲 | アプリ（`10_speech_spot_app/02_value_creation/src/`）と `.github/workflows/` だけ（`includePaths`）。manager も npm・dockerfile・github-actions の3つだけ（`enabledManagers`）。直下の `package.json`・`package-lock.json`（`tools/` の workspace）は、#90 の D3 で直るまで見ない |
 | merge | bot は merge しない（自動の merge を切っている）。mergeすると本番に出る（下の「パイプラインフロー」）ので、botのPRは AI が platform の「計画の無いPR」の手順（my-server の `ops/ai/issue-loop/merge.md`）で扱い、時期は MO が決める。承認の形は、PRが触れる行の区画で決まる（`.github/workflows/**` の振る舞いを変える行は MO。依存の区画は my-server の `ops/ai/dependency-trust.md` の赤信号か、答えが分かれるときは MO。どちらも、時期のほかは AI で決まるとは限らない） |
@@ -327,6 +328,18 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 | 知る | Dependabot alerts（repo の設定で、MO が有効にする。見られるのは repo の admin だけ）。Renovate の脆弱性のPR（勧告の細部を public のPRに書く）は切っている。警告に当たったら、直すPRを手で作り、勧告の番号と、脆弱性のある包みの名と版の組を public に書かない（`SECURITY.md`、#99 の J28 と同じ扱い） |
 | 知る手の無いもの | 土台のイメージの中の脆弱性（Renovate は digest を新しくするだけ。#48 の J62） |
 | 設定を変えるとき | `renovate.json` は platform の許容範囲の外（my-server の `ops/ai/envelope.md` の依存更新の bot の設定の区画）。取得先と自動の merge の範囲を広げる行は、PRに対して MO の承認が要る |
+
+### 「止まる」試し（pnpm の 7 日）
+
+手元の空のフォルダ（repo の外）に、次の 3 つを作り、`pnpm install --lockfile-only --ignore-scripts` を流す。どれもアプリの `pnpm-workspace.yaml` を写して置き、`package.json` の `packageManager` はアプリと同じにする。
+
+| 試し | `dependencies` | 期待 |
+|:---|:---|:---|
+| 直接 | 公開から7日未満の版を、版を固定して1つ | `ERR_PNPM_NO_MATURE_MATCHING_VERSION` で止まり（終わりの値 1）、lock を書かない |
+| 推移的 | `file:` の親を1つ。親の `dependencies` が、公開から7日未満の版を固定で求める | 同じく止まる（「while installing the dependencies of …」） |
+| 対照 | 直接の試しと同じで、`pnpm-workspace.yaml` を置かない | 通る（7日未満の版が入る） |
+
+7日未満の版は、npm の registry の `time`（`npm view <名> time --json`）で選ぶ。#106 の記録（PR-A）に、版と結果を残した。
 
 ## CI → CD の連携
 
