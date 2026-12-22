@@ -40,7 +40,8 @@ src/
 │   │   │   ├── apiKeyManagement.test.ts
 │   │   │   └── health.test.ts
 │   │   ├── config/
-│   │   │   └── nextConfig.test.ts
+│   │   │   ├── nextConfig.test.ts
+│   │   │   └── pnpmWorkspace.test.ts
 │   │   ├── analytics/
 │   │   │   └── googleAnalytics.test.ts
 │   │   └── observability/
@@ -113,6 +114,7 @@ src/
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhostと、画像の最適化の応答の検索の除外（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
+| DEP | 公開から7日の版だけを pnpm に解かせる設定（アプリの `pnpm-workspace.yaml` の3つの鍵の名と値。ユースケースではない。pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字で留める。pnpm が本当に止まることは、[CICD.md](./CICD.md) の「依存の更新」の「止まる」試しで確かめる。#106） | `behavior/config/pnpmWorkspace.test.ts` |
 | ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす。インラインの文は `node:vm` で走らせ、部品と `layout.tsx` はソースの字を読む（ANL-06）） | `behavior/analytics/googleAnalytics.test.ts` |
 | - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
 
@@ -259,16 +261,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-19時点（#98。#88 の後。`pnpm test` の結果）。
+2026-12-23時点（#106。#76・#16 の後。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 11 | 137 |
+| 振る舞いテスト | 12 | 160 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
-| Sentry のテスト | 6 | 50 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 3 | 19 |
-| **合計** | **32** | **299**（CIでは 280 が通り、19 が skipped） |
+| Sentry のテスト | 6 | 51 |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 3 | 20 |
+| **合計** | **33** | **324**（CIでは 304 が通り、20 が skipped） |
 
 ## 7. 関連ドキュメント
 
