@@ -7,7 +7,7 @@ import {
   InvalidImageUrlError,
 } from '@/application/usecases/CreateSpotUseCase';
 import { UpdateSpotUseCase } from '@/application/usecases/UpdateSpotUseCase';
-import { DeleteSpotUseCase, AdminAuthenticationError } from '@/application/usecases/DeleteSpotUseCase';
+import { DeleteSpotUseCase, AdminAuthenticationError, SpotNotFoundError } from '@/application/usecases/DeleteSpotUseCase';
 import { INVALID_ARGUMENTS_MESSAGE, ValidationError } from '@/domain/models/ValidationError';
 import { getSpotRepository } from '@/infrastructure/repositories';
 import { generatePresignedUploadUrl } from '@/lib/r2/client';
@@ -159,7 +159,7 @@ export async function deleteSpot(
     await useCase.execute(spotId, adminPassword);
     return { success: true };
   } catch (err) {
-    if (err instanceof AdminAuthenticationError || err instanceof ValidationError) {
+    if (err instanceof AdminAuthenticationError || err instanceof ValidationError || err instanceof SpotNotFoundError) {
       return { success: false, error: err.message };
     }
     reportUnexpectedError('spot-delete', err);

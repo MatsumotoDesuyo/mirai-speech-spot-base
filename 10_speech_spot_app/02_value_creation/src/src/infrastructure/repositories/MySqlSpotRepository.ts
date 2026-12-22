@@ -150,15 +150,16 @@ export class MySqlSpotRepository implements ISpotRepository {
     return { id };
   }
 
-  async delete(spotId: string): Promise<void> {
+  async delete(spotId: string): Promise<boolean> {
     const id = spotId.toLowerCase();
     try {
       if (!UUID.test(id)) throw new Error('id の形が違う');
-      await inTransaction(this.pool, async (connection) => {
+      return await inTransaction(this.pool, async (connection) => {
         const before = await this.lockRow(connection, id);
-        if (!before) return; // 無い id は、前と同じく何もせず成功
+        if (!before) return false; // 無い id は、何も変えずに false (呼び手が「見つからない」として拒む。#107)
         await this.writeHistory(connection, before, 'DELETE');
         await connection.execute('DELETE FROM spots WHERE id = ?', [id]);
+        return true;
       });
     } catch (err) {
       throw new Error('削除に失敗しました', { cause: err });
