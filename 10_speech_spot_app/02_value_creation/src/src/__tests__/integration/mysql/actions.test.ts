@@ -105,6 +105,52 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(unknown.status).toBe(401);
   });
 
+  it('外部 API: 保存の検査に通らない行は飛ばし、ほかの行を古い順に 200 で返す。地図の一覧は全部の行のまま (UC-GA-02。#76)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    const older = await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+    await sleep(5);
+    // 投稿と編集では入らない値 (前からの行や、選択肢を変えた後の行の形)。DB の CHECK はこれらの値を守らないので、SQL で直に入れる
+    const invalid = [
+      { id: '00000000-0000-4000-8000-000000000001', bestTime: [10], audience: ['主婦', '前の選択肢'], lat: 35 }, // R-SV-06
+      { id: '00000000-0000-4000-8000-000000000002', bestTime: [7, 10], audience: ['学生'], lat: 35 }, // R-SV-05
+      { id: '00000000-0000-4000-8000-000000000003', bestTime: [10], audience: ['学生'], lat: 95 }, // R-SV-04
+    ];
+    for (const spot of invalid) {
+      await getPool().query(
+        'INSERT INTO spots (id, title, rating, best_time, lat, lng, audience_attributes, car_accessibility) VALUES (?, ?, 5, ?, ?, 139, ?, ?)',
+        [spot.id, '前からの行', JSON.stringify(spot.bestTime), spot.lat, JSON.stringify(spot.audience), 'allowed'],
+      );
+      await sleep(5);
+    }
+    const newer = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, title: '新しい行' }));
+    expect(older.success && newer.success).toBe(true);
+
+    const created = await createApiKey('外のアプリ', 'test-api-admin-passcode');
+    const response = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', {
+      headers: { 'X-API-Key': created.data!.api_key },
+    }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual([older.data!.id, newer.data!.id]);
+    expect(body.metadata.total_count).toBe(2);
+    expect(body.features[0].properties).toMatchObject({ best_time: [8, 10, 14], audience_attributes: ['主婦', '学生', 'ファミリー'] });
+
+    const logs = await rows<RowDataPacket>('SELECT response_status FROM api_access_logs');
+    expect(logs).toEqual([expect.objectContaining({ response_status: 200 })]);
+
+    const lines = consoleError.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('api-v1-spots-invalid-rows'));
+    expect(lines).toEqual([
+      '[GET /api/v1/spots] 保存の検査に通らない行を飛ばした (api-v1-spots-invalid-rows): 3 件 / 全 5 件。' +
+        `規則: R-SV-04=1, R-SV-05=1, R-SV-06=1。id: ${invalid.map((spot) => spot.id).join(', ')}`,
+    ]);
+
+    // 地図の一覧 (鍵なし) は、今までどおり検査を通さずに全部の行を返す
+    expect(await (await mapRoute.GET()).json()).toHaveLength(5);
+    consoleError.mockRestore();
+  });
+
   it('1 日の上限 (10 回) を超えると 429 で、超えた分も 429 として記録する', async () => {
     const created = await createApiKey('上限', 'test-api-admin-passcode');
     const headers = { 'X-API-Key': created.data!.api_key };

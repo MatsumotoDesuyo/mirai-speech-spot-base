@@ -7,6 +7,8 @@
  * - Sentry に送る (初期化しているときだけ。送る数の抑えの内で)。送る前の event の中身は sentryOptions.ts が絞る
  *
  * 利用者に返す文言は messageForUnexpectedError で決める (#88 の J6)。
+ *
+ * 外部 API の一覧で、保存の検査に通らない行を飛ばしたときの知らせ (reportInvalidStoredSpots。#76) も、同じ送る手と抑えを使うのでここに置く。
  */
 import 'server-only';
 import { DbConfigError } from '@/infrastructure/db/pool';
@@ -51,13 +53,92 @@ export function reportUnexpectedError(kind: UnexpectedErrorKind, err: unknown): 
     err instanceof BrokenInputError
       ? reportToSentry(kind, err, { alertP2: false, limitKey: `${kind}:input`, pool: 'external' })
       : reportToSentry(kind, err, { alertP2 });
-  const note =
-    decision === 'interval'
-      ? ' (Sentry へは送らない: 同じ種類の間隔の内)'
-      : decision === 'daily-limit'
-        ? ' (Sentry へは送らない: 1 日の上限)'
-        : '';
-  console.error(`[${where}] 想定外の誤り (${kind}): ${describeError(err)}${note}`);
+  console.error(`[${where}] 想定外の誤り (${kind}): ${describeError(err)}${sentryNote(decision)}`);
+}
+
+/** 送る数の抑えで Sentry に送らなかったとき、stdout の行の末尾に足す字 */
+function sentryNote(decision: ReturnType<typeof reportToSentry>): string {
+  return decision === 'interval'
+    ? ' (Sentry へは送らない: 同じ種類の間隔の内)'
+    : decision === 'daily-limit'
+      ? ' (Sentry へは送らない: 1 日の上限)'
+      : '';
+}
+
+/** 外部 API の一覧で、保存の検査に通らない行を飛ばしたときの種類 (#76) */
+export const INVALID_STORED_SPOTS_KIND = 'api-v1-spots-invalid-rows';
+
+/** stdout の行に出す id の数の上限 (残りは数だけ) */
+export const INVALID_STORED_SPOT_IDS_SHOWN = 20;
+
+/**
+ * この種類を Sentry に送った UTC の日 (`YYYY-MM-DD`) の置き場の globalThis の名前。プロセスに 1 つ (再起動で空に戻る)。
+ * Next の build は route の組と Server Action の組で module を別々に持つので、module の変数ではなく globalThis に置く (sentry.ts と同じ形)。
+ */
+export const INVALID_STORED_SPOTS_SENT_DAY_KEY = '__miraiSpeechSpotInvalidStoredSpotsSentDay';
+
+const sentDayHolder = globalThis as typeof globalThis & { [INVALID_STORED_SPOTS_SENT_DAY_KEY]?: string };
+
+/** stdout の行に出してよい id の形 (アプリが作る UUID) */
+const SPOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 保存の検査に通らない行を飛ばしたことを、Sentry に送る誤り。文言は決まった字で、行の値を持たない
+ * (Sentry に届くのは名前だけ。sentryOptions.ts の sanitizeEvent が describeError の形に置き換える)。
+ */
+export class InvalidStoredSpotError extends Error {
+  readonly name = 'InvalidStoredSpotError';
+}
+
+/**
+ * 外部 API の一覧 (GET /api/v1/spots) で、保存の検査 (R-SV-02〜06) に通らずに飛ばした行を知らせる (UC-GA-02。#76)。
+ * - stdout に 1 行: 飛ばした数 / 全部の行の数、規則の番号ごとの数、id (UUID の形のものだけ、INVALID_STORED_SPOT_IDS_SHOWN 件まで。残りは数だけ)。
+ *   id は地図と外部 API で公開している値で、直す人が行を特定するために出す。行の値 (題・説明・聴衆の属性・時間帯・緯度・経度・画像) と、
+ *   検査の誤りの文言 (聴衆の属性の誤りの文言は、投稿の値を含む) は出さない
+ * - Sentry に、UTC の 1 日に 1 件まで (送る数の抑えの内で): 種類 INVALID_STORED_SPOTS_KIND、誤りの名前だけ。数・id・値は送らない。
+ *   alert=p2 は付けない (外部 API の読みは p2 の外。#88 の J3)。呼ぶ回数は鍵を持つ外の者が決めるので、外の枠 (external) で数える。
+ *   1 日 1 件にするのは、検査に通らない行が残る間、この種類が外の枠 (1 日 10 件) を使い切り、その日の catch の外の誤りと
+ *   SDK が自分で捕まえた誤りを Sentry に行かせなくしないため (PR #109 のレビュー 1 回目の推奨 1)。2 件目からは知らせを足さない
+ *   (数と id は stdout の行が毎回持つ)。送れた日だけを覚え、送る数の抑えで送れなかった日は、同じ日にまた送る
+ */
+export function reportInvalidStoredSpots(
+  skipped: readonly { id: string; rules: readonly string[] }[],
+  totalRows: number,
+): void {
+  if (skipped.length === 0) return;
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  let decision: ReturnType<typeof reportToSentry> | 'sent-today';
+  if (sentDayHolder[INVALID_STORED_SPOTS_SENT_DAY_KEY] === today) {
+    decision = 'sent-today';
+  } else {
+    decision = reportToSentry(
+      INVALID_STORED_SPOTS_KIND,
+      new InvalidStoredSpotError('保存の検査に通らない行を飛ばした'),
+      { alertP2: false, pool: 'external' },
+    );
+    if (decision === 'send') sentDayHolder[INVALID_STORED_SPOTS_SENT_DAY_KEY] = today;
+  }
+
+  const perRule = new Map<string, number>();
+  for (const { rules } of skipped) {
+    for (const rule of rules) perRule.set(rule, (perRule.get(rule) ?? 0) + 1);
+  }
+  const rules = [...perRule.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([rule, count]) => `${rule}=${count}`)
+    .join(', ');
+  const shown = skipped
+    .map(({ id }) => id)
+    .filter((id) => SPOT_ID.test(id))
+    .slice(0, INVALID_STORED_SPOT_IDS_SHOWN);
+  const rest = skipped.length - shown.length;
+  const ids = [shown.join(', '), rest > 0 ? `ほか ${rest} 件` : ''].filter(Boolean).join(' ');
+
+  console.error(
+    `[${UNEXPECTED_ERROR_KINDS['api-v1-spots'].where}] 保存の検査に通らない行を飛ばした (${INVALID_STORED_SPOTS_KIND}): ` +
+      `${skipped.length} 件 / 全 ${totalRows} 件。規則: ${rules}。id: ${ids}` +
+      (decision === 'sent-today' ? ' (Sentry へは送らない: この種類は 1 日 1 件)' : sentryNote(decision)),
+  );
 }
 
 /** 内部の文言がそのまま画面に出る形の誤りのとき、利用者に返す決まった文言 */
