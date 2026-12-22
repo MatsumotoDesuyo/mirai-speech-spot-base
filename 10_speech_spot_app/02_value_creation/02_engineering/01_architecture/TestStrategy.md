@@ -72,6 +72,7 @@ src/
 │   │       ├── testDb.ts
 │   │       ├── repositories.test.ts
 │   │       ├── actions.test.ts
+│   │       ├── rateLimit.test.ts
 │   │       └── sentrySpans.test.ts
 │   └── helpers/                     # テストヘルパー
 │       ├── inMemoryRepositories.ts
@@ -206,6 +207,7 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
   - UTC の0時の境の数え、FK、表の CHECK。
 - **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
+- **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは応答を変えない。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
 
@@ -259,16 +261,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-19時点（#98。#88 の後。`pnpm test` の結果）。
+2026-12-22時点（#78。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 11 | 137 |
+| 振る舞いテスト | 11 | 141 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
 | Sentry のテスト | 6 | 50 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 3 | 19 |
-| **合計** | **32** | **299**（CIでは 280 が通り、19 が skipped） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 4 | 26 |
+| **合計** | **33** | **310**（CIでは 284 が通り、26 が skipped） |
 
 ## 7. 関連ドキュメント
 

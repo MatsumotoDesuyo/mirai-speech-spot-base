@@ -15,7 +15,7 @@
 import type { Spot } from '@/domain/models/spot/Spot';
 import type { ISpotRepository, SpotListItem } from '@/domain/repositories/ISpotRepository';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
-import type { IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
+import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
 
 export class InMemorySpotRepository implements ISpotRepository {
   /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
@@ -95,12 +95,16 @@ export class InMemoryApiKeyRepository implements IApiKeyRepository {
 }
 
 export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
-  /** insert に渡されたもの */
+  /** 書いた記録 (insert と recordWithinDailyLimit が書いたもの) */
   readonly inserted: { apiKeyId: string; responseStatus: number; ipAddress: string | null }[] = [];
   /** countTodaySuccessful が返す数 */
   todayCount = 0;
-  /** true なら、数えるときに DB の失敗として投げる */
+  /** recordWithinDailyLimit が数え直したときの数。null なら todayCount (前の確かめの後に、ほかの要求が上限に達した形を作る。#78) */
+  recountedCount: number | null = null;
+  /** true なら、数えるときに DB の失敗として投げる (前の確かめと数え直しの両方) */
   failing = false;
+  /** true なら、数え直すときだけ DB の失敗として投げる */
+  failingRecount = false;
 
   async countTodaySuccessful(): Promise<number> {
     if (this.failing) throw new Error('An internal error occurred.');
@@ -109,6 +113,13 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
 
   async insert(data: { apiKeyId: string; responseStatus: number; ipAddress: string | null }): Promise<void> {
     this.inserted.push(data);
+  }
+
+  async recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome> {
+    if (this.failing || this.failingRecount) throw new Error('An internal error occurred.');
+    const outcome: DailyLimitOutcome = (this.recountedCount ?? this.todayCount) < data.limit ? 'success' : 'rate_limited';
+    this.inserted.push({ apiKeyId: data.apiKeyId, responseStatus: outcome === 'success' ? 200 : 429, ipAddress: data.ipAddress });
+    return outcome;
   }
 }
 

@@ -63,6 +63,7 @@ describe('GetSpotsApi', () => {
       isActive: true,
     });
     repos.accessLog.todayCount = 0;
+    repos.accessLog.recountedCount = null;
     repos.spot.spots = mockSpots();
   });
 
@@ -171,6 +172,64 @@ describe('GetSpotsApi', () => {
         apiKeyId: 'key-id-1',
         responseStatus: 429,
       });
+    });
+
+    it('R-RL-01: 前の確かめの後に、同時に届いたほかの要求が上限に達していたら、数え直しで429になり、429として記録する (#78)', async () => {
+      repos.accessLog.todayCount = 9; // 前の確かめでは上限の内
+      repos.accessLog.recountedCount = 10; // 数え直した時には、ほかの要求が 10 回目を記録していた
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY, 'X-Forwarded-For': '203.0.113.7' }));
+      const body = await response.json();
+
+      expect(response.status).toBe(429);
+      expect(body.error.code).toBe('RATE_LIMIT_EXCEEDED');
+      expect(body.features).toBeUndefined(); // 一覧は返さない
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(repos.accessLog.inserted).toEqual([
+        { apiKeyId: 'key-id-1', responseStatus: 429, ipAddress: '203.0.113.7' },
+      ]);
+    });
+
+    it('R-RL-01: 数え直しても上限の内なら200で、200として1回だけ記録する (#78)', async () => {
+      repos.accessLog.todayCount = 8;
+      repos.accessLog.recountedCount = 9;
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+
+      expect(response.status).toBe(200);
+      expect(repos.accessLog.inserted).toEqual([{ apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null }]);
+    });
+
+    it('R-RL-01: 一覧の読みが失敗したら500で、成功（200）を記録しない（500は数えない）', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        repos.spot.failing = true;
+
+        const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+        const body = await response.json();
+
+        expect(response.status).toBe(500);
+        expect(body.error.code).toBe('INTERNAL_ERROR');
+        expect(repos.accessLog.inserted).toEqual([]);
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
+    it('R-RL-01: 数え直しがDBの失敗で落ちたら500 (#78)', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        repos.accessLog.failingRecount = true;
+
+        const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+        const body = await response.json();
+
+        expect(response.status).toBe(500);
+        expect(body.error).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred.' });
+        expect(repos.accessLog.inserted).toEqual([]);
+      } finally {
+        consoleError.mockRestore();
+      }
     });
   });
 

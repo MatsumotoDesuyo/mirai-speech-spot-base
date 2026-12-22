@@ -35,7 +35,7 @@ export class GetSpotsApiUseCase {
       throw new ApiKeyDisabledError('This API key has been disabled.');
     }
 
-    // R-RL-01: レート制限チェック
+    // R-RL-01: レート制限チェック (前の確かめ。錠を取らない。上限に達した後の要求は、一覧を読まずに 429)
     const todayCount = await this.accessLogRepository.countTodaySuccessful(keyRecord.id);
     if (todayCount >= DAILY_RATE_LIMIT) {
       // 超過もログ記録
@@ -44,23 +44,29 @@ export class GetSpotsApiUseCase {
         responseStatus: 429,
         ipAddress,
       });
-      throw new RateLimitExceededError(
-        `Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`,
-      );
+      throw rateLimitExceeded();
     }
 
-    // スポットデータ取得
+    // スポットデータ取得 (落ちたら 500 で、成功を記録しない。R-RL-01 の「500 は数えない」)
     const spots = await this.spotRepository.findAll();
 
-    // アクセスログ記録（成功）
-    await this.accessLogRepository.insert({
+    // R-RL-01: 数え直して記録する。同じ鍵の要求を 1 本ずつに並べるので、同時に届いた要求でも 200 は上限を超えない (#78)。
+    // 前の確かめの後に、ほかの要求が上限に達していたら、429 として記録して 429
+    const outcome = await this.accessLogRepository.recordWithinDailyLimit({
       apiKeyId: keyRecord.id,
-      responseStatus: 200,
       ipAddress,
+      limit: DAILY_RATE_LIMIT,
     });
+    if (outcome === 'rate_limited') {
+      throw rateLimitExceeded();
+    }
 
     return { spots };
   }
+}
+
+function rateLimitExceeded(): RateLimitExceededError {
+  return new RateLimitExceededError(`Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`);
 }
 
 export class InvalidApiKeyError extends Error {
