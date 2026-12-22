@@ -48,7 +48,7 @@ const { createSpot, updateSpot, deleteSpot, getUploadUrls } = await import('@/ap
 const { createApiKey, listApiKeys, toggleApiKey } = await import('@/app/actions/api-keys');
 const { GET: getMapSpots } = await import('@/app/api/spots/route');
 const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
-const { BrokenInputError } = await import('@/lib/observability/unexpectedError');
+const { BrokenInputError, INVALID_STORED_SPOTS_SENT_DAY_KEY } = await import('@/lib/observability/unexpectedError');
 
 const FIXED = '予期せぬエラーが発生しました';
 const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
@@ -377,6 +377,15 @@ describe('外部 API で保存の検査に通らない行を飛ばしたとき (
     return getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }));
   }
 
+  beforeEach(() => {
+    // この種類を Sentry に送った日 (プロセスに 1 つ) を、テストごとに空にする
+    delete (globalThis as Record<string, unknown>)[INVALID_STORED_SPOTS_SENT_DAY_KEY];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('stdout に 1 行 (数・規則ごとの数・id) を出し、Sentry に種類を送る (alert=p2 なし・外の枠)。行の値と誤りの文言は出さない', async () => {
     const TITLE = '題の字の目印';
     const DESCRIPTION = '説明の字の目印';
@@ -434,6 +443,47 @@ describe('外部 API で保存の検査に通らない行を飛ばしたとき (
 
     expect((await callApi()).status).toBe(200);
     expect(consoleError.mock.calls[0].join(' ')).toMatch(/id: \S+ \(Sentry へは送らない: 同じ種類の間隔の内\)$/);
+  });
+
+  it('Sentry に送るのは UTC の 1 日に 1 件まで。同じ日の 2 回目からは送らず、stdout の行にそう書く。日が変わるとまた送る (レビュー 1 回目の推奨 1)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    reportToSentry.mockReturnValue('send');
+    setRows([apiRow({ id: uuid(1), best_time: [7] })]);
+
+    vi.setSystemTime(new Date('2026-12-23T00:00:00Z'));
+    expect((await callApi()).status).toBe(200);
+    vi.setSystemTime(new Date('2026-12-23T23:59:59Z')); // 同じ UTC の日 (60 秒の間隔の外)
+    expect((await callApi()).status).toBe(200);
+    vi.setSystemTime(new Date('2026-12-24T00:00:00Z')); // 次の UTC の日
+    expect((await callApi()).status).toBe(200);
+
+    expect(reportToSentry).toHaveBeenCalledTimes(2);
+    expect(reportToSentry).toHaveBeenNthCalledWith(1, KIND, expect.any(Error), { alertP2: false, pool: 'external' });
+    expect(reportToSentry).toHaveBeenNthCalledWith(2, KIND, expect.any(Error), { alertP2: false, pool: 'external' });
+    const lines = consoleError.mock.calls.map((call: unknown[]) => call.join(' '));
+    expect(lines).toHaveLength(3); // stdout の 1 行は毎回出す
+    expect(lines[0]).toMatch(/id: \S+$/);
+    expect(lines[1]).toMatch(/id: \S+ \(Sentry へは送らない: この種類は 1 日 1 件\)$/);
+    expect(lines[2]).toMatch(/id: \S+$/);
+  });
+
+  it('Sentry に送れなかった日 (送る数の抑えの内) は、同じ日にまた送る', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    reportToSentry.mockReturnValueOnce('interval').mockReturnValue('send');
+    setRows([apiRow({ id: uuid(1), best_time: [7] })]);
+
+    vi.setSystemTime(new Date('2026-12-23T00:00:00Z'));
+    await callApi();
+    vi.setSystemTime(new Date('2026-12-23T00:01:01Z'));
+    await callApi();
+    vi.setSystemTime(new Date('2026-12-23T00:02:02Z'));
+    await callApi();
+
+    expect(reportToSentry).toHaveBeenCalledTimes(2);
+    const lines = consoleError.mock.calls.map((call: unknown[]) => call.join(' '));
+    expect(lines[0]).toMatch(/\(Sentry へは送らない: 同じ種類の間隔の内\)$/);
+    expect(lines[1]).toMatch(/id: \S+$/);
+    expect(lines[2]).toMatch(/\(Sentry へは送らない: この種類は 1 日 1 件\)$/);
   });
 
   it('飛ばす行が無いときは、送らず、出さない', async () => {

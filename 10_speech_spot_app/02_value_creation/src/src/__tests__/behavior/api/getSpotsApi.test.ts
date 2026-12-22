@@ -127,6 +127,33 @@ describe('GetSpotsApi', () => {
       ]);
     });
 
+    it('UC-GA-01: 作った日時が同じスポットは id の順に並ぶ。秒の小数の桁が違っても日時の順に並ぶ (レビュー 1 回目の任意 1)', async () => {
+      const same = '2026-01-02T03:04:05.5+00:00';
+      // リポジトリの地図の一覧は新しい順で、同じ日時の中の順は決まっていない (ここでは id の逆の順に置く)
+      repos.spot.mapItems = [
+        row({ id: 'f-later', created_at: '2026-01-02T03:04:05.51+00:00' }),
+        row({ id: 'e-same', created_at: same }),
+        row({ id: 'D-same', created_at: same }),
+        row({ id: 'c-same', created_at: same }),
+        row({ id: 'b-same', created_at: same }),
+        row({ id: 'a-fraction', created_at: '2026-01-02T03:04:05.25+00:00' }),
+        row({ id: 'y-small', created_at: '2026-01-02T03:04:05.05+00:00' }),
+        row({ id: 'z-whole', created_at: '2026-01-02T03:04:05+00:00' }),
+      ];
+      const body = await (await GET(createRequest({ 'X-API-Key': VALID_API_KEY }))).json();
+
+      expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual([
+        'z-whole', // .0
+        'y-small', // .05
+        'a-fraction', // .25
+        'D-same', // .5 (id は字の符号の順。大文字は小文字の前。DB の utf8mb4_0900_bin と同じ)
+        'b-same',
+        'c-same',
+        'e-same',
+        'f-later', // .51
+      ]);
+    });
+
     it('UC-GA-01: 各スポットの属性は、保存の形 (時間帯は昇順、聴衆属性は定義順、空は null) で返る', async () => {
       repos.spot.mapItems = [
         row({ id: 'spot-2', best_time: [], audience_attributes: [], images: [], created_at: '2026-01-02T00:00:00+00:00' }),

@@ -53,6 +53,7 @@ vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
 const { createSpot } = await import('@/app/actions/spot');
 const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
+const { INVALID_STORED_SPOTS_SENT_DAY_KEY } = await import('@/lib/observability/unexpectedError');
 const { startSentry, stopSentry, reportRequestError } = await import('@/lib/observability/sentry');
 
 type Envelope = Parameters<ReturnType<NonNullable<Sentry.NodeOptions['transport']>>['send']>[0];
@@ -182,6 +183,8 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
 
   it('外部 API で保存の検査に通らない行を飛ばしたときは、種類を付けて 1 件送り、行の値と id と鍵は載らない (#76)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    // この種類を送った日 (UTC の 1 日に 1 件まで) を空にする
+    delete (globalThis as Record<string, unknown>)[INVALID_STORED_SPOTS_SENT_DAY_KEY];
     const apiKey = secret('ak');
     repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(apiKey), { id: 'key-id-1', appName: 'App', isActive: true });
     const audience = secret('au'); // 今の選択肢に無い聴衆の属性 (R-SV-06)

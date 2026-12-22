@@ -76,7 +76,7 @@ export class GetSpotsApiUseCase {
     const rows = await this.spotRepository.findAllForMap();
     const spots: Spot[] = [];
     const skipped: SkippedSpot[] = [];
-    for (const row of [...rows].reverse()) {
+    for (const row of [...rows].sort(byCreatedAtThenId)) {
       const result = toSpot(row);
       if (result.spot) spots.push(result.spot);
       else skipped.push({ id: row.id, rules: result.rules });
@@ -91,6 +91,18 @@ export class GetSpotsApiUseCase {
 
     return { spots, totalRows: rows.length, skipped };
   }
+}
+
+/**
+ * 外部 API の並び: 作った日時の古い順、同じ日時の中は id の順 (UC-GA-01)。
+ * 前の findAll (`ORDER BY created_at ASC`) で見えた並びと同じにする (PR #109 のレビュー 1 回目の任意 1)。
+ * - 作った日時は、API の時刻の字 (toApiTimestamp の形 `YYYY-MM-DDTHH:MM:SS[.小数]+00:00`。小数の末尾の 0 は落ちている) のまま
+ *   字の符号の順で比べる。この形では字の順が日時の順と同じ (`+` は `.` と数字より前なので、小数なし < 小数あり、`.5+` < `.51`)
+ * - id は字の符号の順で比べる (DB の照合順序 utf8mb4_0900_bin と同じ。localeCompare は使わない)
+ */
+function byCreatedAtThenId(a: SpotListItem, b: SpotListItem): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /**
