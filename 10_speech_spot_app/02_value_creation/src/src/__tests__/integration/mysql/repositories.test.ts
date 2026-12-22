@@ -2,7 +2,7 @@
  * 結合テスト: MySQL のリポジトリ (#73)。TEST_DB_* があるときだけ走る (testDb.ts)。
  *
  * 留めるもの: migration が platform と同じ権限の利用者で当たる、接続の照合順序と時刻帯、
- * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
+ * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
  */
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -35,6 +35,21 @@ async function rows<T extends RowDataPacket>(sql: string, params: unknown[] = []
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * spots の行を読むか消す文が、count 本そろって走っている (行の鍵を待っている) まで待つ (#107 のレビュー 1 回目の任意 2)。
+ * 同じ利用者の接続は、PROCESSLIST で見える (PROCESS の権限は要らない)。prepared statement は COMMAND が Execute で、INFO に文が出る。
+ */
+async function waitForStatementsOnSpots(count: number): Promise<void> {
+  for (let i = 0; i < 250; i++) {
+    const [r] = await rows<RowDataPacket>(
+      "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND IN ('Query', 'Execute') AND INFO LIKE '%FROM spots WHERE id%'",
+    );
+    if (Number(r.n) >= count) return;
+    await sleep(20);
+  }
+  throw new Error(`spots の行を待つ文が ${count} 本そろわない`);
+}
 
 describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
   beforeEach(async () => {
@@ -155,6 +170,42 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       await expect(repo.delete(id)).resolves.toBe(false); // もう消した id
       await expect(repo.delete('not-a-uuid')).rejects.toThrow('削除に失敗しました');
       expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(2); // INSERT と DELETE だけ
+    });
+
+    it('消す: 途中で落ちたら ROLLBACK し「削除に失敗しました」。行は残り、DELETE の履歴は無い (#107 のレビュー 1 回目の任意 1)', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+      const [before] = await repo.findAllForMap();
+      // この test の間だけ、DELETE の履歴を表の CHECK で拒ませる (表は次の test の前に作り直される)
+      await getPool().query("ALTER TABLE spot_history ADD CONSTRAINT spot_history_no_delete_for_test CHECK (operation <> 'DELETE')");
+
+      await expect(repo.delete(id)).rejects.toThrow('削除に失敗しました');
+
+      expect(await repo.findAllForMap()).toEqual([before]);
+      expect(await rows<RowDataPacket>("SELECT id FROM spot_history WHERE operation = 'DELETE'")).toHaveLength(0);
+    });
+
+    it('消す: 同じ id を同時に 2 つ消すと、1 つだけが消して true、もう 1 つは false。DELETE の履歴は 1 行 (行の鍵。#107 のレビュー 1 回目の任意 2)', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+
+      // 3 つ目の接続で行を押さえ、2 つの削除が鍵を待つのを見てから放す (2 つを必ず重ねる)
+      const holder = await getPool().getConnection();
+      let deletes: Promise<boolean[]>;
+      try {
+        await holder.beginTransaction();
+        await holder.query('SELECT id FROM spots WHERE id = ? FOR UPDATE', [id]);
+        deletes = Promise.all([repo.delete(id), repo.delete(id.toUpperCase())]);
+        await waitForStatementsOnSpots(2);
+      } finally {
+        await holder.rollback(); // 鍵を放す (待ちがそろわずに落ちたときも)
+        holder.release();
+      }
+      const results = await deletes;
+
+      expect([...results].sort()).toEqual([false, true]);
+      expect((await rows<RowDataPacket>("SELECT spot_id FROM spot_history WHERE operation = 'DELETE'")).map((r) => r.spot_id)).toEqual([id]);
+      expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
     });
 
     it('写しの小数は行と同じ double (MySQL が JSON の字から読むと 1 ulp ずれる 17 桁の値でも。#77)', async () => {
