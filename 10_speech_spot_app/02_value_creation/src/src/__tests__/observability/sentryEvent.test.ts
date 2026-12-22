@@ -1,7 +1,8 @@
 /**
  * 送る前の event (#88 の完了の条件 2)
  *
- * 本物の @sentry/nextjs を、記録するだけの transport (網に出ない) で初期化し、作り物の想定外の誤りで本物の Server Action を呼ぶ。
+ * 本物の @sentry/nextjs を、記録するだけの transport (網に出ない) で初期化し、作り物の想定外の誤りで本物の Server Action を呼ぶ
+ * (#76: 外部 API の route で、保存の検査に通らない行を飛ばしたときも)。
  * transport が受けた envelope (= Sentry に送る直前の形) を読み、#88 の「頼むこと」4 の送らないものが無いことを見る。
  *
  * 文脈は最悪に作る: 要求 (X-Forwarded-For・cookie・user-agent・query・本文)、利用者の IP、extra、ほかの tag、context、breadcrumb を
@@ -14,6 +15,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import * as Sentry from '@sentry/nextjs';
+import { NextRequest } from 'next/server';
+import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
+import type { SpotListItem } from '@/domain/repositories/ISpotRepository';
 import { repos, resetRepositories } from '../helpers/inMemoryRepositories';
 import { buildSpotFormData, VALID_SPOT_DATA } from '../helpers/formDataHelper';
 
@@ -48,6 +52,8 @@ vi.stubEnv('PASSCODE', S.passcode);
 vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
 const { createSpot } = await import('@/app/actions/spot');
+const { GET: getSpotsApi } = await import('@/app/api/v1/spots/route');
+const { INVALID_STORED_SPOTS_SENT_DAY_KEY } = await import('@/lib/observability/unexpectedError');
 const { startSentry, stopSentry, reportRequestError } = await import('@/lib/observability/sentry');
 
 type Envelope = Parameters<ReturnType<NonNullable<Sentry.NodeOptions['transport']>>['send']>[0];
@@ -171,6 +177,59 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
     expect(events[0].exception?.values?.[0]).toMatchObject({ type: 'BrokenInputError', value: 'BrokenInputError (code: なし)' });
     const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
     for (const [name, value] of Object.entries(S)) {
+      expect(json, name).not.toContain(value);
+    }
+  });
+
+  it('外部 API で保存の検査に通らない行を飛ばしたときは、種類を付けて 1 件送り、行の値と id と鍵は載らない (#76)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // この種類を送った日 (UTC の 1 日に 1 件まで) を空にする
+    delete (globalThis as Record<string, unknown>)[INVALID_STORED_SPOTS_SENT_DAY_KEY];
+    const apiKey = secret('ak');
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(apiKey), { id: 'key-id-1', appName: 'App', isActive: true });
+    const audience = secret('au'); // 今の選択肢に無い聴衆の属性 (R-SV-06)
+    const bad: SpotListItem = {
+      id: randomUUID(),
+      title: S.title,
+      description: S.description,
+      rating: 5,
+      best_time: [7], // R-SV-05
+      lat: 35,
+      lng: 139,
+      audience_attributes: [audience],
+      car_accessibility: 'allowed',
+      images: [`https://r2.example.com/spots/${S.imageName}.jpg`],
+      created_at: '2026-01-02T00:00:00+00:00',
+      updated_at: '2026-01-02T00:00:00+00:00',
+    };
+    const good: SpotListItem = {
+      ...bad,
+      id: randomUUID(),
+      best_time: [10],
+      audience_attributes: ['学生'],
+      created_at: '2026-01-01T00:00:00+00:00',
+    };
+    repos.spot.mapItems = [bad, good];
+
+    const response = await getSpotsApi(
+      new NextRequest(`https://speech.example/api/v1/spots?q=${S.query}`, {
+        headers: { 'X-API-Key': apiKey, 'x-forwarded-for': S.ip, cookie: `session=${S.cookie}`, 'user-agent': S.userAgent },
+      }),
+    );
+    await Sentry.flush(2000);
+
+    expect(response.status).toBe(200);
+    const events = sentItems('event') as Sentry.ErrorEvent[];
+    expect(events).toHaveLength(1);
+    expect(events[0].tags).toEqual({ kind: 'api-v1-spots-invalid-rows' });
+    expect(events[0].fingerprint).toBeUndefined();
+    expect(events[0].exception?.values).toHaveLength(1);
+    expect(events[0].exception?.values?.[0]).toMatchObject({
+      type: 'InvalidStoredSpotError',
+      value: 'InvalidStoredSpotError (code: なし)',
+    });
+    const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
+    for (const [name, value] of Object.entries({ ...S, apiKey, audience, badId: bad.id, goodId: good.id })) {
       expect(json, name).not.toContain(value);
     }
   });
