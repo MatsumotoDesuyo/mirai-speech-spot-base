@@ -24,7 +24,8 @@ export interface SpotListItem {
 export interface ISpotRepository {
   insert(spot: Spot): Promise<{ id: string }>;
   update(spot: Spot): Promise<{ id: string }>;
-  delete(spotId: string): Promise<void>;
+  /** 消したら true。行が無ければ何も変えずに false (UC-DS-E02。#107) */
+  delete(spotId: string): Promise<boolean>;
   /**
    * 全部の行を、保存の検査を通して Spot に直す。作った日時の古い順。
    * 検査に通らない行が 1 つでもあると、全体で投げる。外部 API は使わない (findAllForMap の行を use case が直す。#76)。

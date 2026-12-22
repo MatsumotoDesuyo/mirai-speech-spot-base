@@ -22,8 +22,10 @@ export class InMemorySpotRepository implements ISpotRepository {
   readonly inserted: Record<string, unknown>[] = [];
   /** update に渡された Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`) */
   readonly updated: { id: string; record: Record<string, unknown> }[] = [];
-  /** delete に渡された id */
+  /** delete で消した id (行の無い id は積まない) */
   readonly deleted: string[] = [];
+  /** 行の無い id。delete は何も変えずに false を返す (本物と同じく、小文字にして照らす。#107) */
+  readonly missingIds = new Set<string>();
   /** findAll が返すもの */
   spots: Spot[] = [];
   /** findAllForMap が返すもの */
@@ -45,9 +47,11 @@ export class InMemorySpotRepository implements ISpotRepository {
     return { id: spot.id };
   }
 
-  async delete(spotId: string): Promise<void> {
+  async delete(spotId: string): Promise<boolean> {
     if (this.failing) throw new Error('削除に失敗しました');
+    if (this.missingIds.has(spotId.toLowerCase())) return false;
     this.deleted.push(spotId);
+    return true;
   }
 
   async findAll(): Promise<Spot[]> {
