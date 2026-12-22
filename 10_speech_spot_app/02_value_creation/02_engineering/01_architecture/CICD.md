@@ -319,8 +319,8 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 | 項目 | 形 |
 |:---|:---|
 | 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
-| 7日の待ち | 2つの仕組みで守る（platform の `dependency-trust.md` の「版の選び方」: lock に新しく入る版は、推移的な版も含めて公開から7日以上）。(1) Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、`renovate.json` の `minimumReleaseAge`。(2) pnpm が解く版（推移的な依存を含む。手元の `pnpm add`・`update`・`install` と、Renovate の run の lock の更新）は、アプリの `pnpm-workspace.yaml` の `minimumReleaseAge`（10080分）。満たす版が無いときと、公開の時刻が無い版は、pnpm が `ERR_PNPM_NO_MATURE_MATCHING_VERSION`（か `ERR_PNPM_MISSING_TIME`）で止まる（Renovate の PR では artifact の誤りになる）。止まったら待つ。脆弱性の修正で待てないときだけ、要る版を `minimumReleaseAgeExclude` に名前@版で、外す日を添えて書く。CI と `Dockerfile` の `--frozen-lockfile` の install は版を解かないので照らさない（pnpm 10 は、lock に前からある版も照らし直さない）。設定なしで書いた lock も CI を通るので、merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる。lock の作り直し（`lockFileMaintenance`）は今は入れていない（入れるかは #106 で MO が決める） |
-| pnpm の設定を変えるとき | `pnpm-workspace.yaml` を直すPRと、pnpm の版（`packageManager`）が変わるPRは、下の「止まる」試しを流して、結果をPRに書く（pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字の誤りはこの試しでしか分からない） |
+| 7日の待ち | 2つの仕組みで守る（platform の `dependency-trust.md` の「版の選び方」: lock に新しく入る版は、推移的な版も含めて公開から7日以上）。(1) Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、`renovate.json` の `minimumReleaseAge`。(2) pnpm が解く版（推移的な依存を含む。手元の `pnpm add`・`update`・`install` と、Renovate の run の lock の更新）は、アプリの `pnpm-workspace.yaml` の `minimumReleaseAge`（10080分）。満たす版が無いときと、公開の時刻が無い版は、pnpm が `ERR_PNPM_NO_MATURE_MATCHING_VERSION`（か `ERR_PNPM_MISSING_TIME`）で止まる（Renovate の PR では artifact の誤りになる）。止まったら待つ。脆弱性の修正で待てないときだけ、要る版を `minimumReleaseAgeExclude` に名前@版で、外す日を添えて書く。CI と `Dockerfile` の `--frozen-lockfile` の install は版を解かないので照らさない（pnpm 10 は、lock に前からある版も照らし直さない）。設定なしで書いた lock（古い pnpm で書いたもの、命令の引数 `--config.minimumReleaseAge=0` で上書きして書いたものなど。命令の引数は yaml に勝つ。環境変数とフォルダの `.npmrc` は勝たない）も CI を通るので、merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる。lock の作り直し（`lockFileMaintenance`）は今は入れていない（入れるかは #106 で MO が決める） |
+| pnpm の設定を変えるとき | `pnpm-workspace.yaml` を直すPRと、pnpm の版（`packageManager`）が変わるPRは、下の「止まる」試しを流して、結果をPRに書く。pnpm 10 は yaml の知らない鍵を黙って読み飛ばす（鍵の字を誤ると、7日の門が黙って外れる）。鍵の名と値は、テスト `behavior/config/pnpmWorkspace.test.ts`（DEP-01）が CI の `pnpm test` で留める。手元では、アプリのフォルダで `pnpm config get minimumReleaseAge` が `10080` を返すことでも分かる（字を誤ると `undefined`） |
 | 承認してからPRにするもの | major。Dependency Dashboard で承認したときだけPRになる。Node の major は Renovate では上げない（`Dockerfile`・`ci.yml`・`engines`・`@types/node` を揃えて手で上げる） |
 | 見る範囲 | アプリ（`10_speech_spot_app/02_value_creation/src/`）と `.github/workflows/` だけ（`includePaths`）。manager も npm・dockerfile・github-actions の3つだけ（`enabledManagers`）。直下の `package.json`・`package-lock.json`（`tools/` の workspace）は、#90 の D3 で直るまで見ない |
 | merge | bot は merge しない（自動の merge を切っている）。mergeすると本番に出る（下の「パイプラインフロー」）ので、botのPRは AI が platform の「計画の無いPR」の手順（my-server の `ops/ai/issue-loop/merge.md`）で扱い、時期は MO が決める。承認の形は、PRが触れる行の区画で決まる（`.github/workflows/**` の振る舞いを変える行は MO。依存の区画は my-server の `ops/ai/dependency-trust.md` の赤信号か、答えが分かれるときは MO。どちらも、時期のほかは AI で決まるとは限らない） |
@@ -331,7 +331,8 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 
 ### 「止まる」試し（pnpm の 7 日）
 
-手元の空のフォルダ（repo の外）に、次の 3 つを作り、`pnpm install --lockfile-only --ignore-scripts` を流す。どれもアプリの `pnpm-workspace.yaml` を写して置き、`package.json` の `packageManager` はアプリと同じにする。
+先に、アプリのフォルダで `pnpm config get minimumReleaseAge` が `10080` を返すことを見る。
+次に、手元の空のフォルダ（repo の外）に、下の 3 つを作り、`pnpm install --lockfile-only --ignore-scripts` を流す。直接と推移的の試しにはアプリの `pnpm-workspace.yaml` を写して置き（対照には置かない）、3 つとも `package.json` の `packageManager` はアプリと同じにする。
 
 | 試し | `dependencies` | 期待 |
 |:---|:---|:---|
