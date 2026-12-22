@@ -44,6 +44,20 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: imageRemotePatterns(process.env.NEXT_PUBLIC_R2_PUBLIC_URL),
   },
+  // 投稿の画像を Google 検索に載せない (#16)。画像の最適化の応答 (/_next/image) にだけ X-Robots-Tag: noindex を付ける。
+  // 投稿の顔の写った写真の直しが済むまで。
+  // - 頁は layout.tsx の metadata の robots (meta の noindex) で外している。頁と API には、ここでは付けない。
+  // - 画像の公開のホスト (NEXT_PUBLIC_R2_PUBLIC_URL) の元の URL の分は、platform がそのホストの応答に付ける (#108)。
+  // - robots.txt で塞がない (塞ぐと Google はこの見出しを読めない)。
+  // - 戻すとき (写真の直しが済んだら): この headers() を消す。画像の公開のホストの分 (#108) と同じ時に外す。
+  async headers() {
+    return [
+      {
+        source: '/_next/image',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex' }],
+      },
+    ];
+  },
   turbopack: {
     // 絶対パスで書く (相対だと build が警告を出す。#60)。追跡の root (outputFileTracingRoot) もこの値になる
     root: path.resolve(__dirname),
