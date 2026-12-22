@@ -7,9 +7,10 @@ FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4f
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # 依存を lock のとおりに入れる。pnpm の版は package.json の packageManager から読む (版を書くのは 1 か所)
+# pnpm の設定 (pnpm-workspace.yaml。公開から 7 日の版だけを解く。#106) も写し、CI と同じ設定で入れる
 FROM base AS deps
 WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install -g "$(node -p "require('./package.json').packageManager")" \
  && pnpm install --frozen-lockfile
 
