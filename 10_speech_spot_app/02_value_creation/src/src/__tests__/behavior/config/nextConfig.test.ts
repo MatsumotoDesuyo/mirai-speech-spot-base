@@ -40,12 +40,19 @@ function allows(patterns: Awaited<ReturnType<typeof load>>['patterns'], url: str
   return hasRemoteMatch([], patterns, new URL(url));
 }
 
-/** path に当たる headers() の規則の見出しを、Next が規則を照らすのと同じ形で集める */
+/**
+ * path に当たる headers() の規則の見出しを、Next が規則を照らすのと同じ形で集める。
+ * この照らしは path だけを見る。Next は規則の has・missing (query・header などの条件) も照らすので、
+ * それを持つ規則が来たら、照らしが外れたまま緑にならないよう止める
+ */
 async function headersFor(pathname: string) {
   const { config } = await load('https://images.example.com');
   const rules = (await config.headers?.()) ?? [];
   return rules
     .filter((rule) => {
+      if (rule.has || rule.missing) {
+        throw new Error(`headers() の規則 ${rule.source} に has・missing がある。この照らしは path だけを見るので、照らし方を足すこと`);
+      }
       const match = getPathMatch(rule.source, {
         strict: true,
         removeUnnamedParams: true,
@@ -137,8 +144,18 @@ describe('next.config の headers (画像の最適化の応答の検索の除外
     expect(await headersFor('/_next/image')).toEqual([{ key: 'X-Robots-Tag', value: 'noindex' }]);
   });
 
-  // 頁は layout.tsx の meta の noindex で外す。頁と API の応答の見出しは変えない
-  it.each([['/'], ['/admin'], ['/admin/api-keys'], ['/api/spots'], ['/api/v1/spots'], ['/api/health']])(
+  // 頁は layout.tsx の meta の noindex で外す。頁と API の応答の見出しは変えない。
+  // /_next/ の下のほかの path (JS・CSS、似た名前) にも付けない (/_next/image にだけ付ける)
+  it.each([
+    ['/'],
+    ['/admin'],
+    ['/admin/api-keys'],
+    ['/api/spots'],
+    ['/api/v1/spots'],
+    ['/api/health'],
+    ['/_next/static/chunks/x.js'],
+    ['/_next/images'],
+  ])(
     'IMG-04: %s には見出しを付けない',
     async (pathname) => {
       expect(await headersFor(pathname)).toEqual([]);
