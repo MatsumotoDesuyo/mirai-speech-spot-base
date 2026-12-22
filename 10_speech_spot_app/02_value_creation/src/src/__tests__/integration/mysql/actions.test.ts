@@ -35,7 +35,7 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     if (hasTestDb) await getPool().end();
   });
 
-  it('投稿 → 地図の一覧 → 編集 → 削除。履歴は INSERT・UPDATE・DELETE の 3 行', async () => {
+  it('投稿 → 地図の一覧 → 編集 → 削除 → もう一度の削除は拒む。履歴は INSERT・UPDATE・DELETE の 3 行', async () => {
     const created = await createSpot(buildSpotFormData({
       ...VALID_SPOT_DATA,
       imageUrls: ['https://r2.example.com/spots/1764400000000-a.jpg'],
@@ -62,6 +62,8 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(await deleteSpot(id, 'wrong')).toMatchObject({ success: false });
     expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
     expect(await (await mapRoute.GET()).json()).toEqual([]);
+    // もう消した id は、見つからないとして拒む。DB は変わらない (UC-DS-E02。#107)
+    expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: false, error: '指定されたスポットが見つかりません' });
 
     const history = await rows<RowDataPacket>('SELECT operation FROM spot_history ORDER BY created_at, operation');
     expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);

@@ -139,19 +139,20 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(await rows<RowDataPacket>("SELECT id FROM spot_history WHERE operation = 'UPDATE'")).toHaveLength(0);
     });
 
-    it('消す: 消す前の行の写し (DELETE) を残して消す。無い id は何もせず成功、形の違う id は「削除に失敗しました」', async () => {
+    it('消す: 消す前の行の写し (DELETE) を残して消し、true を返す。無い id は何も変えずに false (#107)、形の違う id は「削除に失敗しました」', async () => {
       const repo = getSpotRepository();
       const { id } = await repo.insert(newSpot());
       const [before] = await repo.findAllForMap();
 
-      await repo.delete(id.toUpperCase());
+      await expect(repo.delete(id.toUpperCase())).resolves.toBe(true);
       expect(await repo.findAllForMap()).toEqual([]);
       const history = await rows<RowDataPacket>("SELECT spot_id, snapshot FROM spot_history WHERE operation = 'DELETE'");
       expect(history).toHaveLength(1);
       expect(history[0].spot_id).toBe(id);
       expect(history[0].snapshot).toEqual(before);
 
-      await expect(repo.delete('00000000-0000-4000-8000-000000000000')).resolves.toBeUndefined();
+      await expect(repo.delete('00000000-0000-4000-8000-000000000000')).resolves.toBe(false);
+      await expect(repo.delete(id)).resolves.toBe(false); // もう消した id
       await expect(repo.delete('not-a-uuid')).rejects.toThrow('削除に失敗しました');
       expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(2); // INSERT と DELETE だけ
     });

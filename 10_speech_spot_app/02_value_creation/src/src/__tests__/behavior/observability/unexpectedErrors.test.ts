@@ -176,7 +176,9 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
 });
 
 describe('想定した誤り (認証・入力・回数の制限) は送らない', () => {
-  it('合言葉の誤り・入力の検査の誤り・画像の誤り・id の形・API の鍵', async () => {
+  it('合言葉の誤り・入力の検査の誤り・画像の誤り・id の形・行の無い id の削除・API の鍵', async () => {
+    const missingId = '7c2e9a4d-1f3b-4c5e-8d6a-2b9f0e1c3d47';
+    repos.spot.missingIds.add(missingId);
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 99 }));
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, title: '' }));
@@ -184,6 +186,7 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 0, spotId: SPOT_ID }));
     await deleteSpot(SPOT_ID, 'wrong');
     await deleteSpot('not-a-uuid', 'test-admin-password');
+    expect(await deleteSpot(missingId, 'test-admin-password')).toEqual({ success: false, error: '指定されたスポットが見つかりません' });
     await getUploadUrls('wrong', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
     await createApiKey('  ', 'test-api-admin-passcode');
     await createApiKey('App', 'wrong');
