@@ -112,7 +112,7 @@ src/
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
-| IMG | 画像の最適化が取りに行ってよいhost（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
+| IMG | 画像の最適化が取りに行ってよいhostと、画像の最適化の応答の検索の除外（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 | ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす。インラインの文は `node:vm` で走らせ、部品と `layout.tsx` はソースの字を読む（ANL-06）） | `behavior/analytics/googleAnalytics.test.ts` |
 | - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
 
