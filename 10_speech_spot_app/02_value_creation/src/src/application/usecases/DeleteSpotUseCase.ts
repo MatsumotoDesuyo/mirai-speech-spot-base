@@ -16,10 +16,19 @@ export class DeleteSpotUseCase {
     // UC-DS-E03: スポットIDの形 (UUID)。リポジトリより前、パスワードの後に照らす (パスワードを知らない者に、照らしの結果を見せない)
     assertSpotIdFormat(spotId);
 
-    await this.spotRepository.delete(spotId);
+    // UC-DS-E02: 行が無ければ、リポジトリは何も変えずに false を返す (#107)
+    const deleted = await this.spotRepository.delete(spotId);
+    if (!deleted) {
+      throw new SpotNotFoundError('指定されたスポットが見つかりません');
+    }
   }
 }
 
 export class AdminAuthenticationError extends Error {
   readonly name = 'AdminAuthenticationError';
+}
+
+/** 消すスポットが無い (打ち間違い・もう消した id など)。入力の誤りとして扱い、Sentry に送らない (#107) */
+export class SpotNotFoundError extends Error {
+  readonly name = 'SpotNotFoundError';
 }

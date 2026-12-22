@@ -121,7 +121,9 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 | IMG-01 | 画像の最適化は、この値のprotocol・host・portの画像だけを取りに行く。pathでは絞らない。上がる画像のURLは許される |
 | IMG-02 | ほかのhost・protocol・portの画像は取りに行かない（本番では `/_next/image` が400を返し、その画像だけが出ない）。hostに `*` を使わない |
 | IMG-03 | 値が無いか、http・httpsのURLでないか、hostに `*` などのglobの字があるときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
+| IMG-04 | 画像の最適化の応答（`/_next/image`）に `X-Robots-Tag: noindex` を付け、投稿の画像をGoogle検索に載せない（`next.config.ts` の `headers()`。#16）。頁とAPIの応答には付けない（頁は `layout.tsx` の meta の noindex で外す） |
 
+- IMG-04は、投稿の顔の写った写真の直しが済むまで。画像の公開のホストの元のURLの分は、platformがそのホストの応答に付ける（#108）。`robots.txt` で塞がない（塞ぐとGoogleは見出しを読めない）。戻すときは `headers()` を消し、画像の公開のホストの分と同じ時に外す
 - DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなり、その画像を持つスポットは編集で拒まれる（R-SV-09）。hostを移すときは、DBのURLのhostも合わせて替える
 
 ### 起動の時の環境変数（秘密）
@@ -168,7 +170,8 @@ platform（my-server）は、Sentry（アプリの信号のerrorsとtraces。pla
   - Nextが受けた、catchの外の誤り（`onRequestError`）と、SDKが自分で捕まえた誤り（unhandled rejectionなど）
   - traces（率は0.1。`/api/health` は外す）と、要求の数の集計（release health の session。数だけ）
   - 書き込みの道（投稿・編集・削除・画像の上げ先の発行）と地図の一覧の読みの誤りには、tag `alert=p2` と、種類ごとの固定のfingerprint `["speech-spots", "<種類>"]` を付ける（新規のissueで、platformの知らせが1回鳴る）。ただし、受けた入力のJSONの字が壊れているときの誤り（`BrokenInputError`。合言葉を照らす前に起き、利用者の側か細工されたclientが起こす）は、送るが `alert=p2` を付けない
-  - 送る数の抑え（プロセスの中の数え）: 同じ種類は60秒に1件まで。1日（UTC）の上限は2つの枠で別々に数える。本物の想定外の誤りは50件まで。外の者（合言葉を知らない者・細工されたclient）が起こせる誤り（壊れた入力のJSON・catchの外の誤り・SDKが自分で捕まえた誤り）は、別の枠で10件まで。外の者が何をしても、本物の想定外の誤りの枠と間隔は減らない。ただし、外の枠は外の者が1日のうちに使い切れる。使い切った日は、本物の `onRequestError`（catchの外の誤り）とSDKが自分で捕まえた誤りも、UTCの日が変わるまでSentryに行かない（stdoutには残る。本物の想定外の誤りの枠50と `alert=p2` は減らない）
+  - 送る数の抑え（プロセスの中の数え）: 同じ種類は60秒に1件まで。1日（UTC）の上限は2つの枠で別々に数える。本物の想定外の誤りは50件まで。外の者（合言葉を知らない者・細工されたclient）が起こせる誤り（壊れた入力のJSON・catchの外の誤り・SDKが自分で捕まえた誤り）と、外部APIで飛ばした行の知らせ（下の項。1日1件まで）は、別の枠で10件まで。外の者が何をしても、本物の想定外の誤りの枠と間隔は減らない。ただし、外の枠は外の者が1日のうちに使い切れる。使い切った日は、本物の `onRequestError`（catchの外の誤り）とSDKが自分で捕まえた誤りも、UTCの日が変わるまでSentryに行かない（stdoutには残る。本物の想定外の誤りの枠50と `alert=p2` は減らない）
+  - 外部APIの一覧（`GET /api/v1/spots`）で、保存の検査に通らない行を飛ばしたとき（GetSpotsApi の UC-GA-02。#76）: 種類 `api-v1-spots-invalid-rows` で、誤りの名前（`InvalidStoredSpotError`）だけを送る（数・id・行の値は送らない）。`alert=p2` は付けない（外部APIの読みは、ほかの誤りも `alert=p2` の外）。呼ぶ回数は鍵を持つ外の者が決めるので、外の者が起こせる側の枠で数える。Sentryに送るのはUTCの1日に1件まで（検査に通らない行が残る間に、この種類が外の枠を使い切らないため。送れた日の2回目からは送らず、stdoutの行の末尾に `(Sentry へは送らない: この種類は 1 日 1 件)` と書く。数とidはstdoutの行が毎回持つ）。stdoutには、飛ばすたびに1行（`[GET /api/v1/spots] 保存の検査に通らない行を飛ばした (api-v1-spots-invalid-rows): <数> 件 / 全 <数> 件。規則: <番号>=<数>, …。id: <id>, …`。idはUUIDの形のものだけ20件まで、残りは数だけ。行の値と、検査の誤りの文言は出さない）
   - 外から来たtrace（要求の `sentry-trace`・`baggage`）は、組織の番号が合うときだけ続く（`strictTraceContinuation`。DSNのhostに組織の番号が無いときは比べられず続く）。外から決められるのはtraceの番号と親の番号だけで、率は0.1のまま
 - **送らないもの**: 利用者のIP・cookie・header・要求の本文・Server Actionの引数と返り値・URLのquery・APIの鍵・スタックのローカル変数・誤りの文言（名前とcodeだけを送る。`src/lib/describeError.ts` の形）。集める範囲を既定に頼らず全部の鍵で書いて切り、送る前のeventとspanを許す一覧で作り直す（`src/lib/observability/sentryOptions.ts`）。spanの欄は名を並べた一覧だけを残す（頭の字では通さない。誤りの文言の `sentry.status.message`、DBの接続先の番地・口・DBの名、SQLの字は落とす）。SentryのLogsとmetricsは送らない（ログはstdout）。SDKが応答の `Server-Timing` に足すtraceの印（`sentry-trace`・`baggage`。baggageにはDSNの鍵の部分と組織の番号が入る）は、どの応答からも落とす（`src/lib/observability/serverTiming.ts`）
 - Server Actionは、ブラウザに配るJSにあるidで誰でも、どの値でも呼べるので、口の最初で引数の形を照らす。形が違えば入力の誤り（「入力の形が正しくありません」。送らない）
@@ -314,12 +317,13 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 
 ## 依存の更新（Renovate と Dependabot alerts）
 
-依存を上げる手と、依存の脆弱性を知る手。形は #99 で MO が決めた（#99 の M1・M3）。設定の理由は `renovate.json` の `description` にも書いてある。
+依存を上げる手と、依存の脆弱性を知る手。形は #99 で MO が決めた（#99 の M1・M3）。設定の理由は `renovate.json` の `description` にも書いてある。公開から7日の版だけを解く pnpm の設定（アプリの `pnpm-workspace.yaml`）は #106 で入れた。
 
 | 項目 | 形 |
 |:---|:---|
 | 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
-| 7日の待ち | Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、公開から7日たった版だけ（`minimumReleaseAge`）。**推移的な依存には効かない**（上げた直接の依存が連れてくる版は pnpm が解く）。範囲の外へ出る更新（0.x の `^` の minor など）も、範囲を書き換えて pnpm に解き直させるので、選んだ版より新しい版が入りうる。merge する AI が、lock に足された版の公開の時刻を引いて確かめる（#99 の PR-1 と同じ形）。lock の作り直し（`lockFileMaintenance`）は、推移的な依存に7日を及ぼす形が決まるまで入れない（#99 の X1） |
+| 7日の待ち | 2つの仕組みで守る（platform の `dependency-trust.md` の「版の選び方」: lock に新しく入る版は、推移的な版も含めて公開から7日以上）。(1) Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、`renovate.json` の `minimumReleaseAge`。(2) pnpm が解く版（推移的な依存を含む。手元の `pnpm add`・`update`・`install` と、Renovate の run の lock の更新）は、アプリの `pnpm-workspace.yaml` の `minimumReleaseAge`（10080分）。満たす版が無いときと、公開の時刻が無い版は、pnpm が `ERR_PNPM_NO_MATURE_MATCHING_VERSION`（か `ERR_PNPM_MISSING_TIME`）で止まる（Renovate の PR では artifact の誤りになる）。止まったら待つ。脆弱性の修正で待てないときだけ、要る版を `minimumReleaseAgeExclude` に名前@版で、外す日を添えて書く。CI と `Dockerfile` の `--frozen-lockfile` の install は版を解かないので照らさない（pnpm 10 は、lock に前からある版も照らし直さない）。設定なしで書いた lock（古い pnpm で書いたもの、命令の引数 `--config.minimumReleaseAge=0` で上書きして書いたものなど。命令の引数は yaml に勝つ。環境変数とフォルダの `.npmrc` は勝たない）も CI を通るので、merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる。lock の作り直し（`lockFileMaintenance`）は今は入れていない（入れるかは #106 で MO が決める） |
+| pnpm の設定を変えるとき | `pnpm-workspace.yaml` を直すPRと、pnpm の版（`packageManager`）が変わるPRは、下の「止まる」試しを流して、結果をPRに書く。pnpm 10 は yaml の知らない鍵を黙って読み飛ばす（鍵の字を誤ると、7日の門が黙って外れる）。鍵の名と値は、テスト `behavior/config/pnpmWorkspace.test.ts`（DEP-01）が CI の `pnpm test` で留める。手元では、アプリのフォルダで `pnpm config get minimumReleaseAge` が `10080` を返すことでも分かる（字を誤ると `undefined`） |
 | 承認してからPRにするもの | major。Dependency Dashboard で承認したときだけPRになる。Node の major は Renovate では上げない（`Dockerfile`・`ci.yml`・`engines`・`@types/node` を揃えて手で上げる） |
 | 見る範囲 | アプリ（`10_speech_spot_app/02_value_creation/src/`）と `.github/workflows/` だけ（`includePaths`）。manager も npm・dockerfile・github-actions の3つだけ（`enabledManagers`）。直下の `package.json`・`package-lock.json`（`tools/` の workspace）は、#90 の D3 で直るまで見ない |
 | merge | bot は merge しない（自動の merge を切っている）。mergeすると本番に出る（下の「パイプラインフロー」）ので、botのPRは AI が platform の「計画の無いPR」の手順（my-server の `ops/ai/issue-loop/merge.md`）で扱い、時期は MO が決める。承認の形は、PRが触れる行の区画で決まる（`.github/workflows/**` の振る舞いを変える行は MO。依存の区画は my-server の `ops/ai/dependency-trust.md` の赤信号か、答えが分かれるときは MO。どちらも、時期のほかは AI で決まるとは限らない） |
@@ -327,6 +331,19 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 | 知る | Dependabot alerts（repo の設定で、MO が有効にする。見られるのは repo の admin だけ）。Renovate の脆弱性のPR（勧告の細部を public のPRに書く）は切っている。警告に当たったら、直すPRを手で作り、勧告の番号と、脆弱性のある包みの名と版の組を public に書かない（`SECURITY.md`、#99 の J28 と同じ扱い） |
 | 知る手の無いもの | 土台のイメージの中の脆弱性（Renovate は digest を新しくするだけ。#48 の J62） |
 | 設定を変えるとき | `renovate.json` は platform の許容範囲の外（my-server の `ops/ai/envelope.md` の依存更新の bot の設定の区画）。取得先と自動の merge の範囲を広げる行は、PRに対して MO の承認が要る |
+
+### 「止まる」試し（pnpm の 7 日）
+
+先に、アプリのフォルダで `pnpm config get minimumReleaseAge` が `10080` を返すことを見る。
+次に、手元の空のフォルダ（repo の外）に、下の 3 つを作り、`pnpm install --lockfile-only --ignore-scripts` を流す。直接と推移的の試しにはアプリの `pnpm-workspace.yaml` を写して置き（対照には置かない）、3 つとも `package.json` の `packageManager` はアプリと同じにする。
+
+| 試し | `dependencies` | 期待 |
+|:---|:---|:---|
+| 直接 | 公開から7日未満の版を、版を固定して1つ | `ERR_PNPM_NO_MATURE_MATCHING_VERSION` で止まり（終わりの値 1）、lock を書かない |
+| 推移的 | `file:` の親を1つ。親の `dependencies` が、公開から7日未満の版を固定で求める | 同じく止まる（「while installing the dependencies of …」） |
+| 対照 | 直接の試しと同じで、`pnpm-workspace.yaml` を置かない | 通る（7日未満の版が入る） |
+
+7日未満の版は、npm の registry の `time`（`npm view <名> time --json`）で選ぶ。#106 の記録（PR-A）に、版と結果を残した。
 
 ## CI → CD の連携
 

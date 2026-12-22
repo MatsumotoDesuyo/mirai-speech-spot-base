@@ -1,0 +1,13 @@
+# pnpm の設定 (#106)。このフォルダ (アプリ 1 つ) を pnpm の root にする。packages は書かない。
+# 公開から 7 日 (10080 分) たっていない版を、lock に新しく入れない (直接と推移的な依存のどちらも)。
+# platform の依存の信頼の基準 (my-server の ops/ai/dependency-trust.md の「版の選び方」) を pnpm に守らせる。
+# 形と試し方は CICD.md の「依存の更新」。
+# 効くのは pnpm が版を解くとき (手元の pnpm add・update・install と、Renovate の run)。CI と Dockerfile の
+# --frozen-lockfile の install は版を解かないので、ここでは照らさない。pnpm 10 は lock に前からある版も照らし直さない。
+# pnpm 10 は知らない鍵を黙って読み飛ばす (字を誤ると効かない)。このファイルを直したら、CICD.md の「止まる」試しを流し直す。
+minimumReleaseAge: 10080
+# 満たす版が無いときは、古い側へ逃げずに失敗で止まる。公開の時刻が registry に無い版は、満たさない版として扱う。
+# pnpm 10 はこの 2 行を読まない (10 は既にこの動き)。11 以降の既定 (時刻の無い版を照らさない) で緩まないよう、今から書く。
+minimumReleaseAgeStrict: true
+minimumReleaseAgeIgnoreMissingTime: false
+# 除外 (minimumReleaseAgeExclude) は、脆弱性の修正に要る版だけを、名前@版で、外す日 (7 日を満たす日) を添えて書く。今は無い。

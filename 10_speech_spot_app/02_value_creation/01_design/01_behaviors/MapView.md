@@ -43,6 +43,7 @@
 
 ### 全頁に共通（layout）
 - **検索エンジンに載せない:** 全頁の `<head>` に `<meta name="robots" content="noindex">` を出す（`src/app/layout.tsx` の `metadata` の `robots`。#16・#87）。投稿の顔の写った写真の直しが済むまで。戻すときは、この項を消す。`robots.txt` で頁を塞がない（塞ぐと noindex が読まれない）。
+  - 投稿の画像も載せない（#16）。頁の画像は画像の最適化（`/_next/image`）から出し、その応答に `X-Robots-Tag: noindex` を付ける（`next.config.ts` の `headers()`。CICD.md の IMG-04）。画像の公開のホストの元の URL の分は、platform がそのホストの応答に付ける（#108）。頁の `noimageindex` は使わない（頁に埋めた画像にだけ効き、ほかから見つかった同じ画像には効かないため）。戻すときは、画像の 2 つの口を同じ時に外す。
 - **プライバシーポリシーへのリンク:** 右下の現在地ボタンのすぐ上に、小さな字の「プライバシーポリシー」を地図の上に重ねて出す（`src/components/site/PrivacyPolicyLink.tsx`。#87）。画面の下の端には置かない（スマホの幅で Mapbox の帰属の表示を開くと、その字が下の端を横切って重なるため）。下からの高さは rem で決め、ブラウザの文字の大きさの設定を上げて現在地ボタンが伸びても、重ならないようにする。行き先は組織のポリシー（https://soncho-works.com/privacy/ 。直下の `ORGANIZATION.md` の「プライバシーポリシー」の項）で、新しいタブで開く。サーバーの HTML に出す（地図の部品の外の layout に置く）。シート（とその中の画像の拡大）を開いている間は、その下に隠れる。位置の調整の画面では隠れないが、その画面の部品とは置き場で重ならない。
 - **計測（Google アナリティクス）:** 全頁に GA4 のタグを置く（`src/components/analytics/GoogleAnalytics.tsx`、中身は `src/lib/analytics/googleAnalytics.ts`。#21・#87）。
   - ANL-01: 測定 ID と公開のホストは、直下の `ORGANIZATION.md` の「計測の識別子」と「カタログ」の、このアプリの行と同じ。
