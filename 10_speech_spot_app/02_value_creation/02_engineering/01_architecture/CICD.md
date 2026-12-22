@@ -121,7 +121,9 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 | IMG-01 | 画像の最適化は、この値のprotocol・host・portの画像だけを取りに行く。pathでは絞らない。上がる画像のURLは許される |
 | IMG-02 | ほかのhost・protocol・portの画像は取りに行かない（本番では `/_next/image` が400を返し、その画像だけが出ない）。hostに `*` を使わない |
 | IMG-03 | 値が無いか、http・httpsのURLでないか、hostに `*` などのglobの字があるときは、`next.config.ts` の読み込みで止まる（`next build`・`next dev` が始まらない） |
+| IMG-04 | 画像の最適化の応答（`/_next/image`）に `X-Robots-Tag: noindex` を付け、投稿の画像をGoogle検索に載せない（`next.config.ts` の `headers()`。#16）。頁とAPIの応答には付けない（頁は `layout.tsx` の meta の noindex で外す） |
 
+- IMG-04は、投稿の顔の写った写真の直しが済むまで。画像の公開のホストの元のURLの分は、platformがそのホストの応答に付ける（#108）。`robots.txt` で塞がない（塞ぐとGoogleは見出しを読めない）。戻すときは `headers()` を消し、画像の公開のホストの分と同じ時に外す
 - DBの画像の列（`spots.images`）は、hostつきの完全なURLを持つ。値だけを替えると、前のhostの画像は最適化で許されなくなり、その画像を持つスポットは編集で拒まれる（R-SV-09）。hostを移すときは、DBのURLのhostも合わせて替える
 
 ### 起動の時の環境変数（秘密）
