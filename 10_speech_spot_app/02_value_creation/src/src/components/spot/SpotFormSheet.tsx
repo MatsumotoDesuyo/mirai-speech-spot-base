@@ -117,6 +117,11 @@ export default function SpotFormSheet({
   // 閉じる前の問い (書いた中身があるときに、外の押し・Esc・✕ で出す。#130)
   const [confirmOpen, setConfirmOpen] = useState(false);
   const keepButtonRef = useRef<HTMLButtonElement | null>(null);
+  // 問いが閉じたら、focus を投稿の画面 (シートの中身) に置く (body に落とさない。PR #132 のレビュー 1 回目の任意 1)。
+  // 問いを開く前の欄には戻さない: 欄に戻すと、Esc → Enter の後の Enter の 2 回目・押し続けが、題・パスコードの欄では投稿を始め、
+  // 補足情報の欄では改行を足した (headless の Edge で測った)。シートの中身なら Enter は何もせず、Tab で欄に入れる
+  const sheetContentRef = useRef<HTMLDivElement | null>(null);
+  const focusSheetOnConfirmClose = useRef(false);
   // 問いの「続ける」を押した後の短い覆い (二度押しの 2 回目を、下にある投稿の画面の物に届かせない。KEEP_EDITING_SHIELD_MS)
   const [keepShield, setKeepShield] = useState(false);
   const keepShieldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,7 +148,9 @@ export default function SpotFormSheet({
     if (shieldTimer.current) clearTimeout(shieldTimer.current);
     shieldTimer.current = null;
     setManualShield(true);
-    // 問いの間に手でぼかす流れが始まったら、問いを閉じる (「続ける」と同じ。中身は残る。手でぼかす画面と覆いが先に立つ)
+    // 問いの間に手でぼかす流れが始まったら、問いを閉じる (「続ける」と同じ。中身は残る。手でぼかす画面と覆いが先に立つ)。
+    // focus は手でぼかす画面に任せる (投稿の画面に置かない)
+    focusSheetOnConfirmClose.current = false;
     setConfirmOpen(false);
   }, []);
   const [error, setError] = useState<string | null>(null);
@@ -361,12 +368,16 @@ export default function SpotFormSheet({
   // 外の押し・Esc・✕ で閉じる頼みを受けた: 守りの間・送信の間は何もしない。中身があれば問い、無ければすぐ閉じる (#130)
   const requestClose = () => {
     const decision = decideClose({ open, shield: manualShield, submitting: isSubmitting, unsaved });
-    if (decision === 'ask') setConfirmOpen(true);
-    else if (decision === 'close') closeNow();
+    if (decision === 'ask') {
+      focusSheetOnConfirmClose.current = true;
+      setConfirmOpen(true);
+    } else if (decision === 'close') closeNow();
   };
 
   // ピン位置調整を要求
   const handleAdjustPosition = () => {
+    // 送信の間は離れない (送信は裏で続き、済むと位置の調整のまま残るため。PR #132 のレビュー 1 回目の推奨 1)
+    if (isSubmitting) return;
     const currentLoc = locationOverride
       ?? (isEditMode ? { lat: editSpot!.lat, lng: editSpot!.lng } : initialLocation);
     if (currentLoc && onRequestPositionAdjust) {
@@ -507,8 +518,9 @@ export default function SpotFormSheet({
       onOpenChange(true);
     }}>
       <SheetContent
+        ref={sheetContentRef}
         side="bottom"
-        className="h-[85vh] overflow-y-auto rounded-t-xl"
+        className="h-[85vh] overflow-y-auto rounded-t-xl outline-none"
         // 覆いの間は、外側の押し・Esc で閉じない (手でぼかす画面のボタンの二度押しで、書いた中身を消さない)。受けたら覆いを延ばす
         onInteractOutside={(e) => {
           if (!manualShield) return;
@@ -781,6 +793,7 @@ export default function SpotFormSheet({
                   size="sm"
                   className="ml-2 h-7 shrink-0 text-xs"
                   onClick={handleAdjustPosition}
+                  disabled={isSubmitting}
                 >
                   位置を調整
                 </Button>
@@ -832,6 +845,13 @@ export default function SpotFormSheet({
             onInteractOutside={(e) => e.preventDefault()}
             onEscapeKeyDown={(e) => {
               if (e.repeat) e.preventDefault();
+            }}
+            onCloseAutoFocus={(e) => {
+              // 投稿の画面 (シートの中身) に置く。Radix の既定は開いた釦に戻すが、この問いには開いた釦が無く、body に落ちる
+              e.preventDefault();
+              if (!focusSheetOnConfirmClose.current) return;
+              focusSheetOnConfirmClose.current = false;
+              sheetContentRef.current?.focus({ preventScroll: true });
             }}
             onOpenAutoFocus={(e) => {
               e.preventDefault();
