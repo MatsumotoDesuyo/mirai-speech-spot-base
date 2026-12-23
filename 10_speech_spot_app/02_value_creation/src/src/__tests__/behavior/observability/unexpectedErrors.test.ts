@@ -8,6 +8,7 @@
  *     SyntaxError・エンジンの誤り) だけを決まった文言に替え、今ある決まった文言 (例: 「削除に失敗しました」) は残す
  *   - #88 の「この機会に確かめてほしいこと」: 内部の誤りの文言を利用者の画面に出さない
  *   - #76: 外部 API で保存の検査に通らない行を飛ばしたとき、stdout に 1 行 (数・規則・id) と、Sentry に種類だけを送る。行の値は出さない
+ *   - #119: 外部 API の鍵を照らせない誤りは外の枠で送り、利用の記録を書けない誤りは main で送る (前の確かめの 429 の記録は 429 のまま)
  *
  * 送る手 (reportToSentry) は偽物にして、呼ばれ方を見る。送る前の event の中身は observability/sentryEvent.test.ts。
  */
@@ -16,6 +17,8 @@ import { NextRequest } from 'next/server';
 import type { SpotListItem } from '@/domain/repositories/ISpotRepository';
 import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
 import { DbConfigError } from '@/infrastructure/db/pool';
+import { ApiKeyLookupError } from '@/domain/repositories/IApiKeyRepository';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
 
@@ -141,6 +144,55 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
     expectReported('api-v1-spots', err, false, 'GET /api/v1/spots');
   });
 
+  it('GET /api/v1/spots: 鍵を照らせない (ApiKeyLookupError) は 500。api-v1-spots を、数えの名 api-v1-spots:key-lookup と外の枠で送る (alert=p2 なし。#119)', async () => {
+    // 鍵を確かめる前に起きるので、DB が落ちている間は、鍵を持たない誰でも起こせる。本物の想定外の誤りの枠 (main) を減らさない
+    const err = new ApiKeyLookupError('An internal error occurred.', {
+      cause: Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:3306'), { code: 'ECONNREFUSED' }),
+    });
+    repos.apiKey.findByHash = async () => {
+      throw err;
+    };
+    const response = await getSpotsApi(
+      new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': 'any-key' } }),
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expect(reportToSentry).toHaveBeenCalledTimes(1);
+    expect(reportToSentry).toHaveBeenCalledWith('api-v1-spots', err, {
+      alertP2: false,
+      limitKey: 'api-v1-spots:key-lookup',
+      pool: 'external',
+    });
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError.mock.calls[0].join(' ')).toBe(
+      '[GET /api/v1/spots] 想定外の誤り (api-v1-spots): ApiKeyLookupError (code: ECONNREFUSED)',
+    );
+  });
+
+  it('GET /api/v1/spots: 成功の記録を書けない (AccessLogWriteError) は 500。api-v1-spots (main、alert=p2 なし) で送る (#119)', async () => {
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+    repos.accessLog.failingWrite = true;
+    const response = await getSpotsApi(
+      new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }),
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expectReported('api-v1-spots', expect.any(AccessLogWriteError), false, 'GET /api/v1/spots');
+    expect(consoleError.mock.calls[0].join(' ')).toContain('AccessLogWriteError (code: なし)');
+  });
+
+  it('GET /api/v1/spots: 前の確かめで上限を超えた要求の 429 の記録を書けないときは、429 を返し、記録の失敗を api-v1-spots (main) で送る (#119)', async () => {
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+    repos.accessLog.todayCount = 10;
+    repos.accessLog.failingWrite = true;
+    const response = await getSpotsApi(
+      new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }),
+    );
+    expect(response.status).toBe(429);
+    expect((await response.json()).error.code).toBe('RATE_LIMIT_EXCEEDED');
+    expectReported('api-v1-spots', expect.any(AccessLogWriteError), false, 'GET /api/v1/spots');
+  });
+
   it('createApiKey・listApiKeys・toggleApiKey: DB の失敗は apikey-* (alert=p2 なし)。決まった文言は今のまま返す', async () => {
     repos.apiKey.failing = true;
 
@@ -201,6 +253,13 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     await toggleApiKey(SPOT_ID, true, 'wrong');
     await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots'));
     await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': 'unknown' } }));
+    // 回数の制限 (前の確かめと数え直しの 429。記録は書けた)
+    repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+    repos.accessLog.todayCount = 10;
+    expect((await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }))).status).toBe(429);
+    repos.accessLog.todayCount = 9;
+    repos.accessLog.recountedCount = 10;
+    expect((await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }))).status).toBe(429);
 
     expect(reportToSentry).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();

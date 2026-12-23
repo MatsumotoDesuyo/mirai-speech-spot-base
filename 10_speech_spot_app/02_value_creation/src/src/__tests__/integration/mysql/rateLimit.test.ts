@@ -3,7 +3,8 @@
  *
  * 留めるもの: 同じ鍵に同時に送った要求のうち、200 はちょうど 10 で、残りは 429 (429 も記録する。R-RL-01)。
  * 前の日の 200 は数えない (R-RL-02)。鍵をまたいで混ざらない。管理の画面の切り替え (同じ鍵の行の錠) と重なっても 500 にならない。
- * 別の pool 2 つ (deploy の入れ替えで並ぶ 2 つのコンテナの形) からでも 10。記録の INSERT だけが落ちたときは応答を変えない。
+ * 別の pool 2 つ (deploy の入れ替えで並ぶ 2 つのコンテナの形) からでも 10。記録の INSERT だけが落ちたときは、取引を取り消して投げ、
+ * route は 500 を返す (記録の無い 200 を返さない。前の確かめの 429 の記録だけは、書けなくても 429。#119)。
  * 隔離の水準は、MySQL 8.4 の既定 (REPEATABLE READ) と READ COMMITTED の両方の mysqld で走らせて、PR に記録する (#78)。
  * 競りは回ごとに揺れうるので、同時の回は繰り返す (ROUNDS)。
  */
@@ -13,6 +14,8 @@ import mysql from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2/promise';
 import { hasTestDb, resetSchema } from './testDb';
 import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
+import { describeError } from '@/lib/describeError';
 import { toDbDateTime, startOfTodayUtc } from '@/infrastructure/db/timestamps';
 
 const apiRoute = await import('@/app/api/v1/spots/route');
@@ -121,6 +124,39 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
     }
   });
 
+  it('UC-GA-E06 / R-RL-01: 記録を書けない要求 (route を通す) は 200 にならず (500 か、前の確かめの 429)、記録も残らない。ふつうの要求の 200 はちょうど 10 (#119)', async () => {
+    const key = await newKey();
+    const original = console.error;
+    const errors: string[] = [];
+    console.error = (...a: unknown[]) => {
+      errors.push(a.join(' '));
+    };
+    let statuses: number[];
+    try {
+      // 記録を書けない要求 (ip_address の列に入らない長さの X-Forwarded-For) と、ふつうの要求を同時に送る
+      const responses = await Promise.all(
+        Array.from({ length: 30 }, (_, i) =>
+          apiRoute.GET(
+            new NextRequest('http://localhost/api/v1/spots', {
+              headers: { 'X-API-Key': key.raw, 'X-Forwarded-For': i % 2 === 0 ? 'x'.repeat(70000) : '203.0.113.7' },
+            }),
+          ),
+        ),
+      );
+      statuses = responses.map((r) => r.status);
+    } finally {
+      console.error = original;
+    }
+    // 書けない 15 本は 200 にならない: 数え直しまで進めば 500、前の確かめで上限を超えていれば 429 (その記録は書けなくても 429)。
+    // ふつうの 15 本は、200 がちょうど 10 で、残り 5 は 429 (書けない要求は 200 を数えに足さない)
+    const bad = statuses.filter((_, i) => i % 2 === 0);
+    const ok = statuses.filter((_, i) => i % 2 === 1);
+    expect(bad.filter((s) => s !== 500 && s !== 429)).toEqual([]);
+    expect({ 200: ok.filter((s) => s === 200).length, 429: ok.filter((s) => s === 429).length }).toEqual({ 200: 10, 429: 5 });
+    expect(await logged(key.id)).toEqual({ 200: 10, 429: 5 });
+    expect(errors.join('\n')).toContain('[GET /api/v1/spots] 想定外の誤り (api-v1-spots): AccessLogWriteError (code: ER_DATA_TOO_LONG)');
+  });
+
   it('R-RL-01: 同時の要求の間に、管理の画面が同じ鍵の有効・無効を切り替えても (同じ行の錠)、200 はちょうど 10 で、500 は 0', async () => {
     const keys = getApiKeyRepository();
     for (let round = 0; round < ROUNDS; round++) {
@@ -161,25 +197,34 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
       }
     });
 
-    it('記録の INSERT だけが落ちたときは、前と同じく応答を変えない (stdout にだけ残す)。錠は外れ、次の呼び出しは通る', async () => {
+    it('記録の INSERT だけが落ちたときは、取引を取り消して AccessLogWriteError を投げる (記録の無い success を返さない。#119)。錠は外れ、次の呼び出しは通る', async () => {
       const logs = getApiAccessLogRepository();
       const key = await newKey();
-      const original = console.error;
-      const errors: string[] = [];
-      console.error = (...a: unknown[]) => {
-        errors.push(a.join(' '));
-      };
-      try {
-        // ip_address (TEXT) に入らない長さ (65535 バイトを超える)。strict の sql_mode で、その INSERT だけが落ちる
-        await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: 'x'.repeat(70000), limit: 10 })).resolves.toBe('success');
-      } finally {
-        console.error = original;
-      }
-      expect(errors.join('\n')).toContain('ER_DATA_TOO_LONG');
+      // ip_address (TEXT) に入らない長さ (65535 バイトを超える)。strict の sql_mode で、その INSERT だけが落ちる
+      const err = await logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: 'x'.repeat(70000), limit: 10 }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AccessLogWriteError);
+      expect(describeError(err)).toBe('AccessLogWriteError (code: ER_DATA_TOO_LONG)');
       expect(await logged(key.id)).toEqual({});
 
       await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: '203.0.113.7', limit: 10 })).resolves.toBe('success');
       expect(await logged(key.id)).toEqual({ 200: 1 });
+    });
+
+    it('上限に達した鍵の 429 の記録が数え直しの中で落ちたときも、取引を取り消して投げる。記録は増えない (#119)', async () => {
+      const logs = getApiAccessLogRepository();
+      const key = await newKey();
+      for (let i = 0; i < 10; i++) {
+        await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe('success');
+      }
+      await expect(
+        logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: 'x'.repeat(70000), limit: 10 }),
+      ).rejects.toBeInstanceOf(AccessLogWriteError);
+      expect(await logged(key.id)).toEqual({ 200: 10 });
+      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe('rate_limited');
+      expect(await logged(key.id)).toEqual({ 200: 10, 429: 1 });
     });
 
     it('鍵の行が無いときは投げる (500。決まった文言)。錠は残らない', async () => {

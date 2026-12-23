@@ -59,15 +59,21 @@ function writeExport(name: string, newline: string): string {
   return file;
 }
 
+/** 子の process (道具) を待つ上限。手元で vitest を 5 本同時に流すと、子を起こす test が最大 17 秒かかった (#120 の測り) ので、20 秒から延ばした */
+const CHILD_TIMEOUT_MS = 60_000;
+
 function run(tool: string, args: string[], env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [path.join(CONVERT_DIR, tool), ...args], {
     encoding: 'utf8',
     env: { ...process.env, ...env },
-    timeout: 20000,
+    timeout: CHILD_TIMEOUT_MS,
   });
 }
 
-describe('切り替えの道具の、書き出しの読み方', () => {
+// 子の process を同期で起こすので、起動の時間 (ふだん 0.5〜1.3 秒) が test の時間になる。手元で vitest を何本も同時に流すと、
+// CPU の取り合いで起動が延び、既定の 5 秒で時間切れになった (#48 の J79。vitest は同期で止まった test も、終わった後に経過の時間で切る)。
+// 上限は子の上限より長くする: 子が止まったときは、vitest の時間切れではなく spawnSync の時間切れ (status が null) で落ちる (#120)
+describe('切り替えの道具の、書き出しの読み方', { timeout: CHILD_TIMEOUT_MS + 10_000 }, () => {
   it('前提: 書き出しの字の中に U+2028・U+2029 がそのまま入っている (JSON.stringify は逃がさない)', () => {
     const text = fs.readFileSync(writeExport('check.jsonl', '\n'), 'utf8');
     expect(text).toContain(LINE_SEPARATOR);

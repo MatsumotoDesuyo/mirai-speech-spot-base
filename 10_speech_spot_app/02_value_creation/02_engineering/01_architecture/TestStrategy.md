@@ -62,7 +62,8 @@ src/
 │   │       ├── Spot.test.ts
 │   │       ├── ImagePublicUrl.test.ts
 │   │       └── ApiKeyValue.test.ts
-│   ├── infrastructure/              # インフラのテスト（DBの pool・取り出し口・時刻の形）
+│   ├── infrastructure/              # インフラのテスト（DBの pool・取り出し口・時刻の形・外部APIのリポジトリの誤り）
+│   │   ├── apiRepositories.test.ts
 │   │   ├── convertTools.test.ts
 │   │   ├── dbPool.test.ts
 │   │   ├── repositoriesEntry.test.ts
@@ -74,7 +75,7 @@ src/
 │   │   ├── sentryEvent.test.ts
 │   │   ├── sentrySpans.test.ts
 │   │   └── serverTiming.test.ts
-│   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
+│   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは結合テストのステップで走る）
 │   │   └── mysql/
 │   │       ├── testDb.ts
 │   │       ├── repositories.test.ts
@@ -126,7 +127,7 @@ src/
 | IMG | 画像の最適化が取りに行ってよいhostと、画像の最適化の応答の検索の除外（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 | DEP | 公開から7日の版だけを pnpm に解かせる設定（アプリの `pnpm-workspace.yaml` の3つの鍵の名と値。ユースケースではない。pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字で留める。pnpm が本当に止まることは、[CICD.md](./CICD.md) の「依存の更新」の「止まる」試しで確かめる。#106） | `behavior/config/pnpmWorkspace.test.ts` |
 | ANL | Google アナリティクスのタグ（ユースケースではない。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「全頁に共通（layout）」の「計測」。測定IDと公開のホストは、repoの直下の `ORGANIZATION.md` を読んで照らす。インラインの文は `node:vm` で走らせ、部品と `layout.tsx` はソースの字を読む（ANL-06）） | `behavior/analytics/googleAnalytics.test.ts` |
-| - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
+| - | catchの中の想定外の誤り（ユースケースではない。#88）。9つの口ごとに、想定外の誤りを種類を付けて送り、想定した誤り（認証・入力・回数の制限）は送らないこと。利用者に返す文言（今ある決まった文言は残し、内部の文言がそのまま出る4つの形だけを決まった文言に替える）。外部APIのキーを照らせない誤りは外の者が起こせる側の枠、利用の記録を書けない誤りは本物の想定外の誤りの枠で送ること（#119）。仕様は [CICD.md](./CICD.md) の「Sentryの3つ」 | `behavior/observability/unexpectedErrors.test.ts` |
 
 #### テスト対象外（振る舞いテストのスコープ外）
 
@@ -195,10 +196,11 @@ DDDの戦術パターン（Value Object, Entity）が正しく設計・実装さ
 
 ### 3.3. インフラのテスト（Infrastructure Tests）
 
-DBの pool の設定、リポジトリの取り出し口、時刻の形、切り替えの道具の書き出しの読み方を、DBに繋がずに留める（#73）。
+DBの pool の設定、リポジトリの取り出し口、時刻の形、切り替えの道具の書き出しの読み方、外部APIのリポジトリの誤りの扱いを、DBに繋がずに留める（#73・#119）。
 
 | テストファイル | 対象 | モック方法 |
 |:---|:---|:---|
+| `infrastructure/apiRepositories.test.ts` | 外部APIの2つのリポジトリ（`MySqlApiKeyRepository`・`MySqlApiAccessLogRepository`）の誤りの扱い（#119）。キーを照らす DB の誤りを `null`（キーが無い）にせず `ApiKeyLookupError` で投げる、利用の記録を書けない誤りを飲み込まず `AccessLogWriteError` で投げる、数え直しの取引では記録を書けなければ COMMIT せずに ROLLBACK して接続を返す、錠・数え・COMMIT の失敗は今のまま決まった文言で包む。どの `execute` も SQL の `?` の数と値の数が同じで、値に `undefined` が無い（7つの文を全部通す。IP の無い記録は `null` で渡す。本物では、値が多いと道具が、少ないとサーバーが、`undefined` があると道具が誤りにする。値の数の誤りは、振る舞いテストでは捕まらず、前は記録の書き込みで飲み込まれた。PR #113 のレビュー2回目の変異 MX6・MX7）。本物の `mysql2` で閉じた口（127.0.0.1 の 1 番）に繋がせ、同じ型と code（`ECONNREFUSED`）になること | 偽の pool と接続（`execute`・取引の始めと終わり・接続を返すことを記録する）。閉じた口の 1 件だけ本物の `mysql2`（DB には繋がない） |
 | `infrastructure/dbPool.test.ts` | DBの pool の設定（`src/infrastructure/db/pool.ts` の `buildPoolOptions`）。本数 5、5つの環境変数、無いときは名前だけを出して止める、照合順序と時刻帯をそろえる問い合わせ、`mysql2` を 3.26 以降に上げたら `allowPublicKeyRetrieval` を明示しているか | 要らない（設定を作るだけ） |
 | `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、pool.ts のモジュールが2つあっても pool はプロセスに1つ（Next の build は Route Handler と Server Action の組でモジュールを別々に持つ。#77 のレビュー1回目）、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
 | `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
@@ -208,7 +210,8 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形、切り
 
 MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MySQL につないで留める（#73）。
 
-- **走るとき**: 環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD`・`TEST_DB_NAME` が全部あるときだけ。無ければ skipped（**CIでは走らない**。CIで走らせるのは後の子。#48 §12）。
+- **走るとき**: 環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD`・`TEST_DB_NAME` が全部あるときだけ。無ければ skipped。
+- **CI**: `ci.yml` の `Lint, Type Check, Test & Build` が、service container の `mysql`（本番の mysqld と同じ版）に向けて、隔離の水準ごと（REPEATABLE READ・READ COMMITTED）に 1 回ずつ流す。skipped が 1 件でもあれば CI は落ちる（#120。形は [CICD.md](./CICD.md) の「MySQLの結合テスト」）。その前の `pnpm test` では skipped になる。
 - **宛先**: `127.0.0.1` か `localhost` だけ（テストが表を落として作り直すため。本番の `DB_*` とは名前を分けている）。テストのファイルは並べて走らせない（`vitest.config.ts` の `fileParallelism`）。
 - **用意**: [docs/setup.md](../../../../docs/setup.md) の Step 4 と同じ `mysql:8.4`（database `speech_spots` を `utf8mb4_0900_bin` で、利用者に platform と同じ9種の権限）。migration はテストが当て直す。
 - **留めるもの** (`integration/mysql/repositories.test.ts`):
@@ -219,12 +222,12 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
   - 編集が行の鍵を待つ間に行が消されると、編集は「無い」（`null`）になり、何も変えず、`UPDATE` の履歴を残さない（編集の途中の削除。#121）。
   - 写しの小数が行と同じ double であること（MySQL が JSON の字から読むと 1 ulp ずれる 17 桁の値で。#77）。
   - 無い id・形の違う id の扱い、JSON の行き来（日本語・引用符・改行・`\`・絵文字）、浮動小数の値。
-  - UTC の0時の境の数え、FK、表の CHECK。
+  - UTC の0時の境の数え、FK（無いキーへの記録は入らず、`AccessLogWriteError` を投げる。#119）、表の CHECK。
 - **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、削除したスポットの編集は拒み DB を変えない（UC-US-E02。#121）、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
-- **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは応答を変えない。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
+- **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは取引を取り消して `AccessLogWriteError` を投げ（200 の記録でも 429 の記録でも。錠は外れ、次の呼び出しは通る）、route を通すと記録を書けない要求は 200 にならず、記録は残らない（#119）。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
-- `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
+- `mysql2` を上げる PR では、CI の結合テストが、作り直したばかりの mysqld に入る（run ごとに新しい mysqld なので、`testDb.ts` の接続が RSA の公開鍵の受け渡しの道を通る。アプリの pool の設定（`allowPublicKeyRetrieval` の足し忘れ）は `infrastructure/dbPool.test.ts` が留める）。CI のログで結合テストが全件通ったことを見て、PR に書く（#120 の前は、手元で走らせる約束だった）。
 
 ### 3.5. Sentry のテスト（Observability Tests）
 
@@ -265,6 +268,12 @@ pnpm test:coverage
 - プルリクエスト時: 全テスト実行が必須
 - マージ条件: 全テストグリーン
 
+### 4.3. 上限（手元で並べて流すとき）
+
+- 1 件の test の上限は 30 秒（`vitest.config.ts` の `testTimeout`。既定の 5 秒から延ばした）。`beforeEach`・`beforeAll` などの上限も 30 秒（`hookTimeout`。既定の 10 秒から延ばした）。上限は仕様ではなく、止まった test を見つけるための値。
+- 理由: 同じ作業 PC で vitest を何本も同時に流すと、CPU の取り合いで、子の process を起こす test（`convertTools.test.ts`）や、中で重いモジュールを読む test が 5 秒を超えて落ちた（#48 の J79。測りは #120 の PR #125）。負荷のあるときは、結合テストの `beforeEach`（表の作り直し）も 10 秒で切れた（PR #125 のレビュー 1 回目）。
+- `convertTools.test.ts` は、子の process を 60 秒まで待ち、test の上限はそれより 10 秒長い（子が止まったときは、子の時間切れとして落ちる）。
+
 ## 5. アプリケーション層テストの方針
 
 振る舞いテストがユースケースの入力→出力を既にカバーしているため、**現時点では振る舞いテスト + 構造テストの2層で十分**とする。
@@ -276,16 +285,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-23時点（#25。#78・#76・#16・#106・#107・#23・#63・#121・#57〜#59 の後。`pnpm test` の結果。種別ごとの数は、vitest の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-23時点（#57〜#59。#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 18 | 303 |
+| 振る舞いテスト | 18 | 312 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 4 | 23 |
+| インフラのテスト | 5 | 38 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 4 | 31 |
-| **合計** | **40** | **478**（CIでは 447 が通り、31 が skipped） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 33 |
+| **合計** | **41** | **504**（CIの `pnpm test` では 471 が通り、33 が skipped。結合テストのステップで 33 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
