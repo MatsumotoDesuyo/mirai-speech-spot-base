@@ -143,7 +143,7 @@ src/
 | 外部依存 | モック方法 | 備考 |
 |:---|:---|:---|
 | DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73）。DBを Supabase から platform の MySQL に替えたとき（#73 の PR-C）も、振る舞いテストは変えていない（health のテストだけ、触れないことを見る相手を `mysql2` に替えた） |
-| Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
+| Cloudflare R2 | `vi.mock('@aws-sdk/client-s3')` と `vi.mock('@aws-sdk/s3-request-presigner')` で SDK を偽物にする | 上げ先の URL の発行（`getSignedUrl`）の戻り値と誤りを決める（`behavior/spot/getUploadUrls.test.ts`・`behavior/observability/unexpectedErrors.test.ts`）。ほかの Server Action のテストは `src/lib/r2/client.ts` を偽物にせずに読む（読むときは client を作るだけで、R2 には届かない）。サーバーで画像を上げる手は無い（画像はブラウザが presigned URL で直に上げる。使われていなかった `uploadImage` は #63 で消した） |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 | ブラウザの Canvas と画像・heic-convert | `vi.stubGlobal('document' / 'Image')` で偽物にし（Canvas は呼ばれた手を記録し、`toBlob` は決まったバイトを返す）、`vi.mock('heic-convert/browser')` | `behavior/spot/compressImage.test.ts` だけ。テストの環境は node のまま（jsdom・canvas の道具は入れない。#25） |
 | 顔のぼかしの Worker と Canvas の ctx | `createFaceBlurrer` に偽物の Worker を渡し（頼みを記録し、決めた答え・時間切れ・落ちるを返す）、ctx も偽物にする（読んだ画素と描き戻した画素を記録する） | `behavior/spot/faceBlur.test.ts` と `behavior/spot/imageIntake.test.ts`（流れのテストは、本物の `createFaceBlurrer` に偽物の Worker を渡し、1 枚の描き直しを門で待つ偽物にする）。顔のモデルは偽物にせず、本物を onnxruntime-web（Node の WASM）で読み込む（`behavior/spot/faceBlurDetect.test.ts`。#23） |
