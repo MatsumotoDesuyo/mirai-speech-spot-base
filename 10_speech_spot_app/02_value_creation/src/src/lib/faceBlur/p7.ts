@@ -76,25 +76,98 @@ export function gaussBoxSizes(sigma: number): number[] {
   return Array.from({ length: n }, (_, i) => (i < m ? wl : wu));
 }
 
-/** 1 本の並び (src の start から step おきに len 個) を、半径 r の箱で平均して dst に書く。端の外は端の値を延ばす */
-function boxLine(src: Float32Array, dst: Float32Array, start: number, step: number, len: number, r: number): void {
+// ぼかしの回り方 (#23 の PR-3 で速くした。手でぼかす大きな範囲のため)。
+// 前の実装 (1 本の並びごとに、端を延ばす添字の丸めを 1 つずつ関数で呼んでいた) と、足す順と式は同じにしてあり、
+// 出力は 1 画素も変わらない (テスト src/__tests__/behavior/spot/faceBlurP7.test.ts が、前の実装の写しと突き合わせる)。
+// - 端の外は端の値を延ばす (添字を 0〜len-1 に丸める)。
+// - 縦の向きは、行ごとに進み、列ごとの足しの値を並べて持つ (飛び飛びの読みをしない)。列ごとの足す順は前と同じ。
+
+const clampIndex = (i: number, len: number) => (i < 0 ? 0 : i > len - 1 ? len - 1 : i);
+
+/** 横の箱ぼかし (半径 r。色の 3 つ)。行ごと・色ごとに、前の boxLine と同じ順で足す */
+function boxHorizontal(src: Float32Array, dst: Float32Array, width: number, height: number, r: number): void {
   const inv = 1 / (2 * r + 1);
-  const at = (i: number) => src[start + Math.min(len - 1, Math.max(0, i)) * step];
-  let acc = 0;
-  for (let i = -r - 1; i < r; i++) acc += at(i);
-  for (let i = 0; i < len; i++) {
-    acc += at(i + r) - at(i - r - 1);
-    dst[start + i * step] = acc * inv;
+  for (let y = 0; y < height; y++) {
+    for (let c = 0; c < 3; c++) {
+      const base = y * width * 4 + c;
+      let acc = 0;
+      for (let i = -r - 1; i < r; i++) acc += src[base + clampIndex(i, width) * 4];
+      for (let x = 0; x < width; x++) {
+        acc += src[base + clampIndex(x + r, width) * 4] - src[base + clampIndex(x - r - 1, width) * 4];
+        dst[base + x * 4] = acc * inv;
+      }
+    }
   }
 }
 
-/** 1 本の並びを、ガウスの重み (半径 ceil(3σ)、和を 1 に) で畳んで dst に書く。端の外は端の値を延ばす */
-function kernelLine(src: Float32Array, dst: Float32Array, start: number, step: number, len: number, kernel: Float32Array): void {
+/** 縦の箱ぼかし (半径 r。色の 3 つ)。行ごとに進み、列ごと・色ごとの足しの値を acc (幅 × 3) に持つ */
+function boxVertical(src: Float32Array, dst: Float32Array, width: number, height: number, r: number, acc: Float64Array): void {
+  const inv = 1 / (2 * r + 1);
+  const rowStride = width * 4;
+  acc.fill(0);
+  for (let i = -r - 1; i < r; i++) {
+    const row = clampIndex(i, height) * rowStride;
+    for (let x = 0; x < width; x++) {
+      const s = row + x * 4, a = x * 3;
+      acc[a] += src[s];
+      acc[a + 1] += src[s + 1];
+      acc[a + 2] += src[s + 2];
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    const ra = clampIndex(y + r, height) * rowStride;
+    const rb = clampIndex(y - r - 1, height) * rowStride;
+    const out = y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const k = x * 4, a = x * 3;
+      acc[a] += src[ra + k] - src[rb + k];
+      dst[out + k] = acc[a] * inv;
+      acc[a + 1] += src[ra + k + 1] - src[rb + k + 1];
+      dst[out + k + 1] = acc[a + 1] * inv;
+      acc[a + 2] += src[ra + k + 2] - src[rb + k + 2];
+      dst[out + k + 2] = acc[a + 2] * inv;
+    }
+  }
+}
+
+/** 横のガウスの重みの畳み込み (色の 3 つ)。前の kernelLine と同じ順で足す */
+function kernelHorizontal(src: Float32Array, dst: Float32Array, width: number, height: number, kernel: Float32Array): void {
   const r = (kernel.length - 1) / 2;
-  for (let i = 0; i < len; i++) {
-    let acc = 0;
-    for (let k = -r; k <= r; k++) acc += kernel[k + r] * src[start + Math.min(len - 1, Math.max(0, i + k)) * step];
-    dst[start + i * step] = acc;
+  for (let y = 0; y < height; y++) {
+    for (let c = 0; c < 3; c++) {
+      const base = y * width * 4 + c;
+      for (let x = 0; x < width; x++) {
+        let acc = 0;
+        for (let k = -r; k <= r; k++) acc += kernel[k + r] * src[base + clampIndex(x + k, width) * 4];
+        dst[base + x * 4] = acc;
+      }
+    }
+  }
+}
+
+/** 縦のガウスの重みの畳み込み (色の 3 つ)。行ごとに、重みの順 (k の小さい方から) で、列ごとの足しの値を acc に持つ */
+function kernelVertical(src: Float32Array, dst: Float32Array, width: number, height: number, kernel: Float32Array, acc: Float64Array): void {
+  const r = (kernel.length - 1) / 2;
+  const rowStride = width * 4;
+  for (let y = 0; y < height; y++) {
+    acc.fill(0);
+    for (let k = -r; k <= r; k++) {
+      const w = kernel[k + r];
+      const row = clampIndex(y + k, height) * rowStride;
+      for (let x = 0; x < width; x++) {
+        const s = row + x * 4, a = x * 3;
+        acc[a] += w * src[s];
+        acc[a + 1] += w * src[s + 1];
+        acc[a + 2] += w * src[s + 2];
+      }
+    }
+    const out = y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const k = out + x * 4, a = x * 3;
+      dst[k] = acc[a];
+      dst[k + 1] = acc[a + 1];
+      dst[k + 2] = acc[a + 2];
+    }
   }
 }
 
@@ -116,24 +189,17 @@ function gaussKernel(sigma: number): Float32Array {
  */
 export function gaussianBlurRgba(buf: Float32Array, width: number, height: number, sigma: number): void {
   const tmp = new Float32Array(buf.length);
-  const horizontal = (src: Float32Array, dst: Float32Array, line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void) => {
-    for (let y = 0; y < height; y++) for (let c = 0; c < 3; c++) line(src, dst, y * width * 4 + c, 4, width);
-  };
-  const vertical = (src: Float32Array, dst: Float32Array, line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void) => {
-    for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) line(src, dst, x * 4 + c, width * 4, height);
-  };
+  const acc = new Float64Array(width * 3);
   if (sigma >= P7_PARAMS.boxBlurMinSigma) {
     for (const size of gaussBoxSizes(sigma)) {
       const r = (size - 1) / 2;
-      const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => boxLine(s, d, start, step, len, r);
-      horizontal(buf, tmp, line);
-      vertical(tmp, buf, line);
+      boxHorizontal(buf, tmp, width, height, r);
+      boxVertical(tmp, buf, width, height, r, acc);
     }
   } else {
     const kernel = gaussKernel(sigma);
-    const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => kernelLine(s, d, start, step, len, kernel);
-    horizontal(buf, tmp, line);
-    vertical(tmp, buf, line);
+    kernelHorizontal(buf, tmp, width, height, kernel);
+    kernelVertical(tmp, buf, width, height, kernel, acc);
   }
 }
 

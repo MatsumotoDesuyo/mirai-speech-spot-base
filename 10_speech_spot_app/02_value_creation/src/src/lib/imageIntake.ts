@@ -9,6 +9,9 @@
  * - 位置の調整の往復 (画面が一時的に閉じる) では、区切りを変えず、道具も手放さない (処理を続け、戻ったら画像がある)。
  * - 道具の読み込みを待つ間は、投稿者が「やめる」でき (cancel)、その組の画像は付けずに、画面を使える状態に戻す。
  *   読み込みは裏で続ける (次に画像を選んだときに使う)。遅い回線で数分かかることがあるため (PR #116 のレビュー 2 回目の必須 1)。
+ * - 自動でぼかせなかった画像 (道具が読めない・1 枚の時間切れなど。isBlurFailure が真のもの) は、自動の組の後に、
+ *   1 枚ずつ手でぼかす道 (processManually) に回す (#23 の G (改め)。PR-3)。読めない画像・書き出しの失敗は回さない。
+ *   「やめる」は手でぼかす道に入らない (MO の答え G1。src/lib/manualBlur/policy.ts)。自動のぼかしは、画面の操作では飛ばせない。
  */
 
 /** 画面に出す処理の段 */
@@ -16,7 +19,9 @@ export type IntakePhase =
   /** ぼかしの道具を読み込んでいる (初めての 1 回は数 MB を取る) */
   | { kind: 'loading' }
   /** total 枚のうち current 枚目を処理している */
-  | { kind: 'processing'; current: number; total: number };
+  | { kind: 'processing'; current: number; total: number }
+  /** 自動でぼかせなかった total 枚のうち、current 枚目を手でぼかしている */
+  | { kind: 'manual'; current: number; total: number };
 
 /** 同じ文言の失敗の数 */
 export interface IntakeFailure {
@@ -41,6 +46,20 @@ export interface ImageIntakeDeps {
   whenReady: () => Promise<void>;
   /** ぼかしの道具を手放す */
   release: () => void;
+  /**
+   * 自動でぼかせなかった画像を、手でぼかす (PR-3)。画面に出す直前に numbering を 1 回呼び、何枚目か (1 から) と、手でぼかす画像の数を得る
+   * (画面に出す前に失敗した画像 (読めない画像など) は数えない。PR #127 のレビュー 1 回目の任意 2)。
+   * 投稿者が付けないと選んだときは、isManualSkip が真の誤りで reject する (rest が真なら残りも付けない)。省くと、手でぼかす道は無い
+   */
+  processManually?: (file: File, guard: () => void, numbering: () => { index: number; total: number }) => Promise<File>;
+  /** 自動のぼかしの失敗か (手でぼかす道に回すか) */
+  isBlurFailure?: (e: unknown) => boolean;
+  /** 投稿者が付けないと選んだ誤りか。rest が真なら、残りも付けない */
+  isManualSkip?: (e: unknown) => { rest: boolean } | null;
+  /** 区切りが変わったときに、手でぼかす画面への頼みを止める */
+  cancelManual?: () => void;
+  /** 読み込みを待つ間の「やめる」で、手でぼかす道に入るか (MO の答え G1 は false) */
+  manualOnLoadCancel?: boolean;
 }
 
 export interface ImageIntake {
@@ -100,10 +119,12 @@ export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
     },
     close() {
       session++;
+      deps.cancelManual?.();
       deps.release();
     },
     newSession() {
       session++;
+      deps.cancelManual?.();
     },
     cancel() {
       for (const c of [...cancels]) c();
@@ -139,21 +160,72 @@ export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
         cancels.delete(onCancel);
       }
       if (!current()) return null;
+      const manualAvailable = deps.processManually !== undefined;
+      const isBlurFailure = deps.isBlurFailure ?? (() => false);
+      /** 手でぼかす道に回す画像 (選んだ順) */
+      const manual: File[] = [];
       if (cancelled) {
-        return { added, failures: countFailures(files.map(() => INTAKE_CANCELLED_MESSAGE)) };
-      }
-      if (notReady !== null) {
-        // 道具を読み込めなければ、どの画像もぼかせない (1 枚ずつ読み直して待たせない)
-        return { added, failures: countFailures(files.map(() => messageOf(notReady))) };
+        if (!(manualAvailable && deps.manualOnLoadCancel)) {
+          return { added, failures: countFailures(files.map(() => INTAKE_CANCELLED_MESSAGE)) };
+        }
+        manual.push(...files);
+      } else if (notReady !== null) {
+        // 道具を読み込めなければ、どの画像も自動ではぼかせない (1 枚ずつ読み直して待たせない)
+        if (!(manualAvailable && isBlurFailure(notReady))) {
+          return { added, failures: countFailures(files.map(() => messageOf(notReady))) };
+        }
+        manual.push(...files);
+      } else {
+        for (let i = 0; i < files.length; i++) {
+          if (!current()) return null;
+          onPhase({ kind: 'processing', current: i + 1, total: files.length });
+          try {
+            added.push(await deps.processFile(files[i], guard));
+          } catch (e) {
+            if (!current()) return null;
+            if (manualAvailable && isBlurFailure(e)) {
+              manual.push(files[i]);
+              continue;
+            }
+            console.error('Image processing error:', messageOf(e));
+            failed.push(messageOf(e));
+          }
+        }
       }
 
-      for (let i = 0; i < files.length; i++) {
+      // 自動でぼかせなかった画像を、1 枚ずつ手でぼかす (投稿者が確定した画像だけを足す)
+      // 数は、画面に出した画像で数える。画面に出す前に失敗した画像は、全体の数から除く
+      let shownCount = 0;
+      let dropped = 0;
+      let lastPhase = '';
+      const manualPhase = (n: number, total: number) => {
+        if (lastPhase === `${n}/${total}`) return;
+        lastPhase = `${n}/${total}`;
+        onPhase({ kind: 'manual', current: n, total });
+      };
+      for (let i = 0; i < manual.length && deps.processManually; i++) {
         if (!current()) return null;
-        onPhase({ kind: 'processing', current: i + 1, total: files.length });
+        manualPhase(shownCount + 1, manual.length - dropped);
+        let numbered = false;
+        const numbering = () => {
+          if (!numbered) {
+            numbered = true;
+            shownCount++;
+          }
+          const n = { index: shownCount, total: manual.length - dropped };
+          manualPhase(n.index, n.total);
+          return n;
+        };
         try {
-          added.push(await deps.processFile(files[i], guard));
+          added.push(await deps.processManually(manual[i], guard, numbering));
         } catch (e) {
           if (!current()) return null;
+          if (!numbered) dropped++;
+          const skip = deps.isManualSkip?.(e) ?? null;
+          if (skip) {
+            if (skip.rest) break;
+            continue; // 投稿者の選び。文言は出さない
+          }
           console.error('Image processing error:', messageOf(e));
           failed.push(messageOf(e));
         }

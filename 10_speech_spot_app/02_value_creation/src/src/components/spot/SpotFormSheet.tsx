@@ -27,24 +27,20 @@ import {
 } from '@/lib/constants';
 import { compressImage } from '@/lib/imageCompression';
 import { faceBlur } from '@/lib/faceBlur';
-import { createImageIntake, formatFailures, type IntakePhase } from '@/lib/imageIntake';
+import { formatFailures, type IntakePhase, type IntakeResult } from '@/lib/imageIntake';
+import { createManualBlurController, MANUAL_SHIELD_AFTER_MS } from '@/lib/manualBlur/controller';
+import { createSpotImageIntake } from '@/lib/spotImageIntake';
+import ManualBlurEditor from '@/components/spot/ManualBlurEditor';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
 
+// 手でぼかす画面への頼み (自動でぼかせなかった画像。R-SV-11。#23 の PR-3)
+const manualBlur = createManualBlurController();
+
 // 画像を受け取る流れ (1 枚ずつ描き直して顔をぼかす。画面の中身の区切りを持つ。R-SV-10・R-SV-11。#23)
 // ぼかしの道具に頼む直前に guard を呼び、画面が閉じた・新しい中身になった後は、道具に頼まない (Worker を作り直さない)
-const imageIntake = createImageIntake({
-  processFile: (file, guard) =>
-    compressImage(file, {
-      beforeEncode: (ctx, width, height) => {
-        guard();
-        return faceBlur.beforeEncode(ctx, width, height);
-      },
-    }),
-  preload: () => faceBlur.preload(),
-  whenReady: () => faceBlur.whenReady(),
-  release: () => faceBlur.release(),
-});
+// 自動でぼかせなかった画像 (FaceBlurError) だけを、手でぼかす画面に回す。「やめる」は回さない (MO の答え G1)。つなぎは spotImageIntake.ts
+const imageIntake = createSpotImageIntake({ compress: compressImage, faceBlur, manualBlur });
 
 interface SpotFormSheetProps {
   open: boolean;
@@ -87,6 +83,35 @@ export default function SpotFormSheet({
   const [isCompressing, setIsCompressing] = useState(false);
   // 画像の処理の段 (読み込み中か、何枚目か)。処理していないときは null
   const [phase, setPhase] = useState<IntakePhase | null>(null);
+  // 手でぼかす流れの間と、その後 MANUAL_SHIELD_AFTER_MS は、投稿の画面を外側の押し・Esc で閉じず、中の物も押させない (覆い)。
+  // 手でぼかす画面の答えのボタンの二度押しの 2 回目が、消えた画面の後ろに当たって、書いた中身を消さないため (PR #127 のレビュー 2 回目の必須 1)
+  const [manualShield, setManualShield] = useState(false);
+  const shieldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropShield = useCallback(() => {
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = null;
+    setManualShield(false);
+  }, []);
+  // 覆いを外す時を、今から MANUAL_SHIELD_AFTER_MS 後に掛け直す (流れが終わったとき)
+  const releaseShieldLater = useCallback(() => {
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = setTimeout(() => {
+      shieldTimer.current = null;
+      setManualShield(false);
+    }, MANUAL_SHIELD_AFTER_MS);
+  }, []);
+  // 覆いの間に押し・Esc を受けた: 流れが終わった後なら、外す時をそこから MANUAL_SHIELD_AFTER_MS に延ばす
+  // (押し・Esc を続ける間は外さない。PR #127 のレビュー 3 回目の推奨 2・任意 1)。流れの間 (外す時がまだ無い) は、そのまま
+  const extendShield = useCallback(() => {
+    if (shieldTimer.current) releaseShieldLater();
+  }, [releaseShieldLater]);
+  const onPhase = useCallback((next: IntakePhase) => {
+    setPhase(next);
+    if (next.kind !== 'manual') return;
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = null;
+    setManualShield(true);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   
   // フォーム状態
@@ -129,7 +154,8 @@ export default function SpotFormSheet({
     imageIntake.newSession();
     setIsCompressing(false);
     setPhase(null);
-  }, [editSpot]);
+    dropShield();
+  }, [editSpot, dropShield]);
 
   // シートが開いたとき、またはeditSpotが変わったときに初期化
   useEffect(() => {
@@ -173,7 +199,13 @@ export default function SpotFormSheet({
     if (files.length === 0) return;
     setIsCompressing(true);
     setError(null);
-    const result = await imageIntake.add(files, setPhase);
+    let result: IntakeResult | null = null;
+    try {
+      result = await imageIntake.add(files, onPhase);
+    } finally {
+      // 手でぼかした組の後は、しばらく覆いを残す。思わぬ誤りで終わったときも、覆いは必ず外れる (PR #127 のレビュー 3 回目の任意 2)
+      releaseShieldLater();
+    }
     if (!result) return;
     if (result.added.length > 0) {
       const added: ImagePreview[] = result.added.map((file) => ({ file, preview: URL.createObjectURL(file) }));
@@ -182,7 +214,7 @@ export default function SpotFormSheet({
     if (result.failures.length > 0) setError(formatFailures(result.failures, files.length));
     setPhase(null);
     setIsCompressing(false);
-  }, []);
+  }, [onPhase, releaseShieldLater]);
 
   // 画像ドロップゾーン
   const onDrop = useCallback((acceptedFiles: File[]) => addImages(acceptedFiles), [addImages]);
@@ -272,6 +304,7 @@ export default function SpotFormSheet({
     imageIntake.newSession();
     setIsCompressing(false);
     setPhase(null);
+    dropShield();
   };
 
   // ピン位置調整を要求
@@ -411,7 +444,21 @@ export default function SpotFormSheet({
       if (isOpen && editSpot) initializeForm();
       onOpenChange(isOpen);
     }}>
-      <SheetContent side="bottom" className="h-[85vh] overflow-y-auto rounded-t-xl">
+      <SheetContent
+        side="bottom"
+        className="h-[85vh] overflow-y-auto rounded-t-xl"
+        // 覆いの間は、外側の押し・Esc で閉じない (手でぼかす画面のボタンの二度押しで、書いた中身を消さない)。受けたら覆いを延ばす
+        onInteractOutside={(e) => {
+          if (!manualShield) return;
+          e.preventDefault();
+          extendShield();
+        }}
+        onEscapeKeyDown={(e) => {
+          if (!manualShield) return;
+          e.preventDefault();
+          extendShield();
+        }}
+      >
         <SheetHeader className="text-left">
           <SheetTitle>{isEditMode ? 'スポットを編集' : '新しいスポットを登録'}</SheetTitle>
           <SheetDescription>
@@ -492,6 +539,8 @@ export default function SpotFormSheet({
                 <span>
                   {phase?.kind === 'loading'
                     ? '顔をぼかす準備をしています...'
+                    : phase?.kind === 'manual'
+                    ? `手でぼかしています...${phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`
                     : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
                 </span>
                 {/* 読み込みを待つ間だけ、待たずにやめられる (その画像は付けず、画面は使える。#23。PR #116 のレビュー 2 回目) */}
@@ -708,6 +757,8 @@ export default function SpotFormSheet({
             </Button>
           </div>
         </form>
+        {/* 自動でぼかせなかった画像を、手でぼかす画面 (全画面の重ね) */}
+        <ManualBlurEditor controller={manualBlur} shield={manualShield} onShieldPress={extendShield} />
       </SheetContent>
     </Sheet>
   );
