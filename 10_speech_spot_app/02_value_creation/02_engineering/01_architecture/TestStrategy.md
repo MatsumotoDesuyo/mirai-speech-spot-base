@@ -39,7 +39,8 @@ src/
 │   │   │   ├── faceBlur.test.ts
 │   │   │   ├── faceBlurDetect.test.ts
 │   │   │   ├── faceBlurP7.test.ts
-│   │   │   └── imageIntake.test.ts
+│   │   │   ├── imageIntake.test.ts
+│   │   │   └── lightboxBackground.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -116,6 +117,7 @@ src/
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
 | R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。投稿の画面の側のつなぎ（`SpotFormSheet.tsx` の guard、位置の調整の見分け、`newSession`、「やめる」の手）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts` |
+| VD-LB | 画像の拡大表示（Lightbox）の背景のタップの判定（ユースケースではない。UC-VD の一部。部品 `ImageLightbox` が使う純粋な関数 `src/lib/lightboxBackground.ts`。#58）。`object-contain` で見えている画像の矩形（箱より小さい画像は拡大して収める。拡大・移動を含んだ矩形でも、その中に収める）、帯の上は閉じて画像の上（境を含む）は閉じないこと、タップを始めた時かクリックの時のどちらかで拡大中なら閉じないこと（ダブルタップで1倍に戻す2回目と、拡大する2回目）、開いてから500 ms より前に始めたタップでは閉じないこと（シートの写真のダブルタップの2回目）、ボタンの上は閉じないこと、画像が見えていないときは全面を背景とみなすこと。閉じた直後のタップを受け止める覆いは部品の側で、ブラウザで確かめた（PR の本文）。仕様は [SpotDetail.md](../../01_design/01_behaviors/SpotDetail.md) の「画像の全画面表示（Lightbox）」 | `behavior/spot/lightboxBackground.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -134,7 +136,7 @@ src/
 | ID | ユースケース | 除外理由 |
 |:---|:---|:---|
 | UC-BM | BrowseMap（UC-BM-05 を除く） | Mapbox/Geolocation API等のブラウザAPI依存。E2Eテストで担保。 |
-| UC-VD | ViewSpotDetail | UIコンポーネントの表示ロジック。E2Eテストで担保。 |
+| UC-VD | ViewSpotDetail | UIコンポーネントの表示ロジック。E2Eテストで担保。拡大表示の背景のタップの判定（純粋な関数）だけは VD-LB で留める。部品の配線（ESCの行き先、カルーセルのscrollのlistener、クリックが判定に届くこと、タップを始めた時の倍率と矩形を覚えること、開いた時刻を覚えること、背景のタップで閉じた直後の覆い、拡大表示と覆いが画面の下の端まで覆うこと）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（#57・#58・#59 の PR の本文）。 |
 
 #### モック戦略
 
@@ -283,16 +285,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-23時点（#120。#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-23時点（#57〜#59。#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 17 | 295 |
+| 振る舞いテスト | 18 | 312 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 5 | 38 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 33 |
-| **合計** | **40** | **487**（CIの `pnpm test` では 454 が通り、33 が skipped。結合テストのステップで 33 が 2 回通る） |
+| **合計** | **41** | **504**（CIの `pnpm test` では 471 が通り、33 が skipped。結合テストのステップで 33 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
