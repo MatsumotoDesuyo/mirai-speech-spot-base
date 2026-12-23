@@ -260,8 +260,8 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
     const BEFORE = { batch_images_new: 0, batch_images_old: 3, old_in_spots: 3, old_in_history: 4, new_in_history: 0 };
     const AFTER = { batch_images_new: 3, batch_images_old: 0, old_in_spots: 0, old_in_history: 3, new_in_history: 4 };
     const outcomes: string[] = [];
-    // 頭の設定と印の文の所、spot の文の中、終わりの確定の前後 (後ろから 10 文が確定と誤りの文)
-    for (const cut of [1, 2, 3, 4, Math.floor(n / 2), ...Array.from({ length: 10 }, (_, i) => n - 10 + i)]) {
+    // 頭の設定と印の文の所、spot の文の中、終わりの確定の前後 (後ろから 11 文が確定と誤りの文)
+    for (const cut of [1, 2, 3, 4, Math.floor(n / 2), ...Array.from({ length: 11 }, (_, i) => n - 11 + i)]) {
       await seed();
       await runContinuing(sql, [cut], "SET time_zone = '+09:00'");
       const v = await verify();
@@ -283,6 +283,31 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
     expect(outcomes.slice(2, 5)).toEqual(['before', 'before', 'before']);
     expect(outcomes.at(-1)).toBe('after');
   }, 120_000);
+
+  it('PREPARE が通らない形 (prepared statement の上限など) で続きを流しても、確定しない (合わない前提でも正しい前提でも何も変わらない)', async () => {
+    // サーバーが PREPARE を断る形を、PREPARE の文を通らない文に替えて作る (誤りで止まらずに続きを流す、--force・source の形)
+    const broken = (sql: string) => sql.split('\n').map((l) => (/^PREPARE n24_(end|fail) FROM @n24_(end|fail);$/.test(l) ? l.replace(/FROM @n24_\w+;$/, "FROM 'NOT A STATEMENT';") : l)).join('\n');
+    const fwd = broken(batchSql({ batch: 'trial', items: ITEMS }).sql);
+    const rev = broken(batchSql({ batch: 'trial', items: ITEMS, reverse: true }).sql);
+    expect(fwd).toContain("PREPARE n24_end FROM 'NOT A STATEMENT';");
+    const unchanged = async (sql: string) => {
+      const before = await snapshot();
+      const r = await runContinuing(sql);
+      expect(r.errors.length).toBeGreaterThan(0);
+      expect(await snapshot()).toEqual(before);
+    };
+    // 正しい前提: COMMIT の文が動かないので、条件なしの ROLLBACK で取り消され、次の autocommit = 1 も確定にならない
+    await unchanged(fwd);
+    // 合わない前提 (流す前に投稿者が直した)
+    await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([old('b1'), old('x')]), B]);
+    await unchanged(fwd);
+    // 逆向き: ふつうに前向きを流した後に、正しい前提と合わない前提で
+    await seed();
+    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBeNull();
+    await unchanged(rev);
+    await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([NEW.b1, old('x')]), B]);
+    await unchanged(rev);
+  });
 
   it('流した出力に行が出ない (行の鍵は INTO で取る。spot の id を出さない)', async () => {
     const r = await runContinuing(batchSql({ batch: 'trial', items: ITEMS }).sql);

@@ -25,6 +25,7 @@
 | 9 | **cache と後の照らし**: 画像のホストの cache (最長 4 時間) を消す (platform)。アプリの画像の最適化の cache は、次の deploy で消える。消した翌朝の NAS の回は「消えた」で 1 回知らせが出る (期待どおり)。1 週間後に `diff` と `verify.sql` で、古い URL を指す画像が 0 のまま (開いたままの編集の画面が古い並びで保存すると戻りうるため) | platform と AI | (cache) | — |
 
 - 試しの回 (2026-12-24 の計画): spot 5、画像 8。残りの回: spot 474、画像 802。
+- **承認する人は、承認に出す命令の全文の `--origin` が本番のアプリの origin であることを見る。** `--origin` は、`delete`・`delete-new`・`diff` が読む公開の一覧の拠り所で、道具は形 (`http(s)://ホスト`) だけを見る (違う origin で回の spot が一覧に無ければ、`delete`・`delete-new` は止まる)。
 
 ### DB に流す命令 (段 5。この形だけで流す)
 
@@ -36,7 +37,7 @@ mysql --default-character-set=utf8mb4 --skip-reconnect <接続の引数> <databa
 ```
 
 - **標準入力で渡す。`--force`・`source`・対話の形 (`mysql>` に貼る) を使わない。** 終了コードを見る。0 でなければ `verify.sql` を流し、「流す前の見込み」のまま (何も確定していない) か、「流した後の見込み」か (確定した直後に接続が切れた形) を見て、数を PM と MO に知らせる。どちらでもない数なら、続けて何も流さずに PM と MO に返す。
-- SQL は、照らしが合わなければ、流し方によらずサーバーの側で `ROLLBACK` を選び、その後に誤り (`ERROR 1146 … n24_check_failed_rolled_back_fwd`) を出す。`--force` と `source` の形でも、何も確定しないことを手元で試した (下の「手元の試し」)。それでも上の形に固定する (誤りで止まり、終了コードで分かる形がいちばん読みやすい)。
+- SQL は、照らしが合わなければ、流し方によらずサーバーの側で `ROLLBACK` を選び、その後に誤り (`ERROR 1146 … n24_check_failed_rolled_back_fwd`) を出す。選んだ確定の後には条件なしの `ROLLBACK` を置くので、`PREPARE` が通らないとき (prepared statement の上限など) も、開いたままの transaction は取り消され、続く `autocommit = 1` で確定しない。`--force`・`source` (対話の形を含む) と `PREPARE` が通らない形でも、何も確定しないことを手元で試した (下の「手元の試し」)。それでも上の形に固定する (誤りで止まり、終了コードで分かる形がいちばん読みやすい)。
 - 書く文はどれも、この流しの接続が頭で立てた印 (`@n24_run = 1`) の行にだけ当たる。途中で接続が切れて CLI が繋ぎ直しても、新しい接続では印が無いので、続きの文は何も書かない (`--skip-reconnect` で繋ぎ直しもさせない)。印は、自動の確定を止める設定 (`autocommit = 0`) と、字の読み (`sql_mode`・`collation_connection`)・時刻 (`time_zone`) の設定と同じ 1 つの文で立てる。印を立てる文そのものが新しい接続で流し直されても、書く文が 1 文ずつ確定することはなく、`updated_at` の時刻も同じになる (印のある接続は、必ず transaction と設定を持つ)。結合テストで、照らしが合わないときはどの文の所で繋ぎ直しても何も変わらないこと、正しい前提ではどこで繋ぎ直しても「何も変わらない」か「全部替わる」のどちらかで、接続の既定の時刻帯が UTC でなくても `updated_at` が UTC であることを留めた。
 
 ### 止まったとき・数が合わないとき
@@ -52,7 +53,7 @@ mysql --default-character-set=utf8mb4 --skip-reconnect <接続の引数> <databa
 
 ### 戻す手 (どれも MO の承認の後。承認された並びの hash を `--confirm` で渡したときだけ動く)
 
-- **`delete-new --batch <回> --origin <origin> --confirm <keys の new.confirm>`**: 回の新しい object を消す (段 3 の戻す手。段 5 の前、または逆向きの SQL の後)。公開の一覧が回の新しい URL を 1 つでも指していれば、何も消さない。消した後に読めないことを読む。
+- **`delete-new --batch <回> --origin <origin> --confirm <keys の new.confirm>`**: 回の新しい object を消す (段 3 の戻す手。段 5 の前、または逆向きの SQL の後)。公開の一覧に回の spot が全部あり (空の一覧・欠けた一覧・違う origin では止まる)、回の新しい URL を 1 つも指していないときだけ消す。消した後に読めないことを読む。
 - **`restore-old --batch <回> --confirm <keys の old.confirm>`**: 消した古い object を、作業のフォルダの元 (`in/`。取り込んだときの sha256 と照らす) から同じ key・同じ型で上げ直す (段 8 の戻す手)。同じものがあれば上げない、違う中身があれば上書きしない。作業 PC の元が無いときは、NAS の写しから (platform と所有者の手)。続けて `reverse.sql` を流す。
 - 承認の hash (`keys` の `confirm`) は、並びの種類 (`old`・`new`)・key の並びの sha256 (`keysSha256`)・台帳の sha256 (`manifestSha256`) から作る。並びか台帳が変われば値が変わり、道具は動かない。
 
@@ -101,6 +102,8 @@ SET @n24_end = IF(@n24_ok = 1, 'COMMIT', 'ROLLBACK');
 PREPARE n24_end FROM @n24_end;
 EXECUTE n24_end;
 DEALLOCATE PREPARE n24_end;
+-- 確定の後なら何もしない。PREPARE が通らなかったときは取り消す (次の autocommit = 1 を確定にしない)
+ROLLBACK;
 SET SESSION autocommit = 1;
 -- 合わなかったときは、取り消した後に誤りを出して止める (無い表を読む)
 SET @n24_fail = IF(@n24_ok = 1, 'DO 0', 'SELECT 1 FROM n24_check_failed_rolled_back_fwd');
@@ -150,6 +153,6 @@ DEALLOCATE PREPARE n24_fail;
 
 ## 手元の試し
 
-- `src/__tests__/infrastructure/dbImagesTool.test.ts`: SQL の値の照らしと形 (条件なしの COMMIT が無い、行を返さない、`@n24_run` の印)、回、作り直しの照らし、承認の hash、公開の一覧の見分け、誤りの字。`apply.mjs` を手元の偽物 (S3 の口・公開の GET・公開の一覧) に向けて走らせる流れ: 照らしの前は門で止まる、毎回置き場を読む (記録を消しても・宛先を替えても正しく扱う)、口が 2 つなら止まる、上書きしない・上げた後の読み直し、公開の URL の照らし、見分け、消す前の公開の一覧と新しい object の中身の読み、消しても残るものの数え、`restore-old`・`delete-new`、台帳の変わり・key の重なりで止まる、spot を選んだ回、誤りの字に口のホストを出さない。
-- `src/__tests__/integration/mysql/imagesSql.test.ts` (TEST_DB_* があるとき): 前向き、止まる形 4 つ (投稿者の直し・2 度目・位置 10 以上・回の外の spot が古い URL を指す)、続きを流す形 (`--force`・`source`) と繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも変わらない、正しい前提ではどこで繋ぎ直しても「変わらない」か「全部替わる」のどちらか (時刻は UTC)、出力に行が出ない、回の外の履歴は替えない、逆向き、照らしの数。
-- 2026-12-24 に、手元の使い捨ての MySQL 8.4.13 に本番の公開の一覧の 679 spot (画像 810) と作り物の履歴を入れ、作った SQL を `mysql` の CLI で、標準入力・`--force`・`-e "source …"` の 3 つの形で流した (PR の本文)。
+- `src/__tests__/infrastructure/dbImagesTool.test.ts`: SQL の値の照らしと形 (条件なしの COMMIT が無い、行を返さない、`@n24_run` の印)、回、作り直しの照らし、承認の hash、公開の一覧の見分け、誤りの字。`apply.mjs` を手元の偽物 (S3 の口・公開の GET・公開の一覧) に向けて走らせる流れ: 照らしの前は門で止まる、毎回置き場を読む (記録を消しても・宛先を替えても正しく扱う)、口が 2 つなら止まる、上書きしない・上げた後の読み直し、公開の URL の照らし、見分け、消す前の公開の一覧 (空の一覧でも止まる) と新しい object の中身の読み、消しても残るものの数え (消した直後に無くても、最後の読みで有れば終了 3)、`restore-old` (取り込んだときの型で戻す)・`delete-new` (回の spot が一覧に全部あるときだけ)、台帳の変わり・key の重なりで止まる、spot を選んだ回、誤りの字に口のホストを出さない。
+- `src/__tests__/integration/mysql/imagesSql.test.ts` (TEST_DB_* があるとき): 前向き、止まる形 4 つ (投稿者の直し・2 度目・位置 10 以上・回の外の spot が古い URL を指す)、続きを流す形 (`--force`・`source`) と繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも変わらない、正しい前提ではどこで繋ぎ直しても「変わらない」か「全部替わる」のどちらか (時刻は UTC)、`PREPARE` が通らない形で続きを流しても確定しない (正しい前提でも合わない前提でも、前向き・逆向きとも)、出力に行が出ない、回の外の履歴は替えない、逆向き、照らしの数。
+- 2026-12-24 に、手元の使い捨ての MySQL 8.4.13 に本番の公開の一覧の 679 spot (画像 810) と作り物の履歴を入れ、作った SQL を `mysql` の CLI で、標準入力・`--force`・`-e "source …"`・対話の `mysql>` の `source` (pty) の形で流した。サーバーの `max_prepared_stmt_count` を 0 にした形でも流した (PR の本文)。

@@ -46,7 +46,8 @@ export function cleanMessage(message, env = process.env) {
     if (v && v.length >= 3) s = s.split(v).join('<…>');
   }
   s = s.replace(/https?:\/\/[^\s'")]+/g, '<URL>');
-  s = s.replace(/\b(?:[A-Za-z0-9-]+\.)+(?:com|net|org|dev|io|jp|app|cloud|invalid|local|internal)\b/g, '<host>');
+  // ホストの名の形 (点で繋がった名で、最後の区切りが字で始まる)。末尾を決め打ちにしない。前が / か \ のもの (パスの中のファイルの名) は残す
+  s = s.replace(/(?<![\\/\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?![\w-])/g, '<host>');
   return s;
 }
 

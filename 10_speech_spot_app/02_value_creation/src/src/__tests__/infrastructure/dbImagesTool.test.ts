@@ -108,9 +108,10 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       const { sql, guardTable } = batchSql({ batch: 'trial', items });
       expect(sql).not.toMatch(/^COMMIT;$/m);
       expect(sql).not.toMatch(/schema_migrations/);
-      const tail = sql.trim().split('\n').slice(-10);
+      const tail = sql.trim().split('\n').filter((l) => !l.startsWith('--')).slice(-10);
       expect(tail[0]).toBe("SET @n24_end = IF(@n24_ok = 1, 'COMMIT', 'ROLLBACK');");
-      expect(tail.slice(1, 5)).toEqual(['PREPARE n24_end FROM @n24_end;', 'EXECUTE n24_end;', 'DEALLOCATE PREPARE n24_end;', 'SET SESSION autocommit = 1;']);
+      // 確定の後に条件なしの ROLLBACK (PREPARE が通らなかったときに、次の autocommit = 1 を確定にしない)
+      expect(tail.slice(1, 6)).toEqual(['PREPARE n24_end FROM @n24_end;', 'EXECUTE n24_end;', 'DEALLOCATE PREPARE n24_end;', 'ROLLBACK;', 'SET SESSION autocommit = 1;']);
       expect(tail[6]).toBe(`SET @n24_fail = IF(@n24_ok = 1, 'DO 0', 'SELECT 1 FROM ${guardTable}');`);
       // 印 (@n24_run) は、字の読み・時刻・自動の確定を止める設定と同じ 1 つの文で立てる (印だけが立つ接続を作らない)
       const marker = sql.split('\n').filter((l) => l.includes('@n24_run = 1,'));
@@ -201,15 +202,21 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       const env = { N24_R2_ENDPOINT: 'http://secret-host.invalid:9', N24_R2_BUCKET: 'secret-bucket', N24_R2_ACCOUNT_ID: '' };
       const m = cleanMessage('getaddrinfo ENOTFOUND secret-host.invalid at http://secret-host.invalid:9/secret-bucket/x and abc.example.com', env);
       expect(m).not.toMatch(/secret|example\.com/);
+      // 末尾を決め打ちにしない (ホストの名の形で外す)。パスの中のファイルの名は残す
+      const m2 = cleanMessage("getaddrinfo ENOTFOUND other-host.xyz; connect a.b.c.example:9; open 'C:\\w\\state\\compare.json'", { N24_R2_ENDPOINT: '', N24_R2_BUCKET: '', N24_R2_ACCOUNT_ID: '' });
+      expect(m2).not.toMatch(/other-host|xyz|a\.b\.c/);
+      expect(m2).toContain('compare.json');
     });
   });
 
   describe('R2 と公開の口 (apply.mjs を、手元の偽物に向けて走らせる)', () => {
     type Obj = { body: Buffer; etag: string; type: string };
-    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string> };
+    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string>; reappear: Set<string> };
     // 1 つの server で、道の形の S3 (/<bucket>/<key>)、公開の GET (/spots/…)、公開の一覧 (/api/spots) を受ける
     function fake(): Promise<Fake> {
-      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>() };
+      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>(), reappear: new Set<string>() };
+      // reappear: 消した直後の 1 回の HEAD だけ無いと答え、その後はまた有る (消した後に別の手が置き直した形)
+      const ghosts = new Map<string, { obj: Obj; heads: number }>();
       const server = createServer((req, res) => {
         const p = decodeURIComponent((req.url ?? '').split('?')[0]);
         if (p === '/api/spots') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(f.publicSpots)); return; }
@@ -223,6 +230,9 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         const key = p.slice(1); // <bucket>/<key>
         f.log.push(`${req.method} ${key}`);
         if (req.method === 'HEAD') {
+          const g = ghosts.get(key);
+          if (g && g.heads > 0) { g.heads--; res.writeHead(404); res.end(); return; }
+          if (g) { f.store.set(key, g.obj); ghosts.delete(key); }
           const o = f.store.get(key);
           if (!o) { res.writeHead(404); res.end(); return; }
           res.writeHead(200, { 'Content-Length': o.body.length, ETag: `"${o.etag}"`, 'Content-Type': o.type });
@@ -244,6 +254,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
           return;
         }
         if (req.method === 'DELETE') {
+          if (f.reappear.has(key) && f.store.has(key)) ghosts.set(key, { obj: f.store.get(key)!, heads: 1 });
           if (!f.undeletable.has(key)) f.store.delete(key);
           res.writeHead(204);
           res.end();
@@ -279,10 +290,11 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       ];
       const out = (n: number) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, n, 0xff, 0xd9]);
       const inp = (n: number) => Buffer.from(`original-${n}`);
+      const typeOf = (n: number) => (n === 2 ? 'image/png' : 'image/jpeg'); // 取り込んだときの型 (2 番は png として記録)
       const make = (withVersion: boolean, keyOf = (n: number) => newKey(n)) => {
         const w = tempDir('n24-apply-');
         put(path.join(w, 'manifest.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-        put(path.join(w, 'state', 'fetch.jsonl'), rows.map((r) => JSON.stringify({ n: r.n, size: inp(r.n).length, sha256: sha256(inp(r.n)), type: 'image/jpeg' })).join('\n') + '\n');
+        put(path.join(w, 'state', 'fetch.jsonl'), rows.map((r) => JSON.stringify({ n: r.n, size: inp(r.n).length, sha256: sha256(inp(r.n)), type: typeOf(r.n) })).join('\n') + '\n');
         for (const r of rows) {
           put(path.join(w, 'out', `${r.n}.jpg`), out(r.n));
           put(path.join(w, 'in', `${r.n}.jpg`), inp(r.n));
@@ -293,11 +305,11 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         })).join('\n') + '\n');
         return w;
       };
-      return { commit, rows, out, inp, ou, nu: (n: number) => `${base}/${newKey(n)}`, reviewed: make(false), work: make(true), make };
+      return { commit, rows, out, inp, typeOf, ou, nu: (n: number) => `${base}/${newKey(n)}`, reviewed: make(false), work: make(true), make };
     }
     const envFor = (f: Fake, extra: Record<string, string> = {}) => ({ N24_R2_ENDPOINT: f.url, N24_R2_ACCESS_KEY_ID: 'test', N24_R2_SECRET_ACCESS_KEY: 'test', N24_R2_BUCKET: 'bucket', ...extra });
     const seedOld = (f: Fake, x: ReturnType<typeof folders>) => {
-      for (const r of x.rows) f.store.set(`bucket/${r.oldKey}`, { body: x.inp(r.n), etag: md5(x.inp(r.n)), type: 'image/jpeg' });
+      for (const r of x.rows) f.store.set(`bucket/${r.oldKey}`, { body: x.inp(r.n), etag: md5(x.inp(r.n)), type: x.typeOf(r.n) });
       f.publicSpots = [{ id: A, images: [x.ou('a1'), x.ou('a2')] }, { id: B, images: [x.ou('b1')] }];
     };
 
@@ -345,6 +357,11 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         const cp = await run(['check-public', '--work', x.work, '--batch', 'trial']);
         expect(cp.code).toBe(3);
         expect(json(cp.out)).toMatchObject({ wrongHash: 1 });
+        // 中身が同じでも、型が image/jpeg でなければ数えない
+        f.store.set(`bucket/${newKey(2)}`, { ...saved, type: 'image/png' });
+        const ct = await run(['check-public', '--work', x.work, '--batch', 'trial']);
+        expect(ct.code).toBe(3);
+        expect(json(ct.out)).toMatchObject({ ok: 1, wrongType: 1 });
         f.store.set(`bucket/${newKey(2)}`, saved);
 
         // 見分け: DB を替える前は old
@@ -360,6 +377,10 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         expect((await del(keys.new.confirm)).code).toBe(3); // 新しい並びの hash では消さない
         expect(f.log.length).toBe(before);
         // 公開の一覧が、まだ古い並び (DB を替えていない) なら消さない
+        expect((await del(keys.old.confirm)).code).toBe(1);
+        expect(f.store.has('bucket/spots/1700000000000-a1.jpg')).toBe(true);
+        // 公開の一覧が空 (違う origin・欠けた一覧) なら、古い URL を指す画像が 0 でも消さない (回の spot が全部新しい並び、を見る)
+        f.publicSpots = [];
         expect((await del(keys.old.confirm)).code).toBe(1);
         expect(f.store.has('bucket/spots/1700000000000-a1.jpg')).toBe(true);
         // DB を替えた後の形
@@ -380,6 +401,12 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         expect(d1.code).toBe(3);
         expect(d1.out).toContain('"stillThere":1');
         f.undeletable.clear();
+        // 消した直後の読みでは無くても、最後の読みで有れば (置き直された)、失敗 0 でも終了 3
+        f.reappear.add('bucket/spots/1700000000000-a2.jpg');
+        const dr = await del(keys.old.confirm);
+        expect(dr.code).toBe(3);
+        expect(dr.out).toContain('"failed":0,"stillThere":1');
+        f.reappear.clear();
         const d2 = await del(keys.old.confirm);
         expect(d2.code).toBe(0);
         expect(f.store.has('bucket/spots/1700000000000-a1.jpg')).toBe(false);
@@ -395,6 +422,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         expect(ro.out).toContain('"uploaded":1');
         expect(ro.out).toContain('"failed":1');
         expect(f.store.has('bucket/spots/1700000000000-a1.jpg')).toBe(false);
+        expect(f.store.get('bucket/spots/1700000000000-a2.jpg')?.type).toBe('image/png'); // 取り込んだときの型で戻す
         put(path.join(x.work, 'in', '1.jpg'), x.inp(1));
         expect((await run(['restore-old', '--work', x.work, '--batch', 'trial', '--confirm', keys.old.confirm], env)).out).toContain('"uploaded":1,"already":1');
         expect(f.store.get('bucket/spots/1700000000000-a1.jpg')?.body.toString()).toBe('original-1');
@@ -417,6 +445,33 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         // 照らしの後に出力が変わったら、門で止まる
         put(path.join(x.work, 'out', '3.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
         expect((await run(['upload', '--work', x.work, '--batch', 'rest'], env)).code).toBe(1);
+      } finally {
+        await new Promise((r) => f.server.close(r));
+      }
+    });
+
+    it('新しい object を消す前に、回の spot が公開の一覧に全部あることを見る (空の一覧・一部の一覧では消さない)', async () => {
+      const f = await fake();
+      try {
+        const x = folders(f.url);
+        seedOld(f, x);
+        const env = envFor(f);
+        expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
+        expect((await run(['plan', '--work', x.work, '--batch', 'all', '--rest'])).code).toBe(0);
+        expect((await run(['upload', '--work', x.work, '--batch', 'all'], env)).code).toBe(0);
+        const keys = json((await run(['keys', '--work', x.work, '--batch', 'all'])).out);
+        const dn = () => run(['delete-new', '--work', x.work, '--batch', 'all', '--origin', f.url, '--confirm', keys.new.confirm], env);
+        const newLeft = () => [1, 2, 3].filter((n) => f.store.has(`bucket/${newKey(n)}`)).length;
+        f.publicSpots = []; // 空の一覧 (違う origin・欠けた一覧)
+        const e1 = await dn();
+        expect(e1.code).toBe(1);
+        expect(e1.err).toMatch(/全部は無い/);
+        f.publicSpots = [{ id: A, images: [x.ou('a1'), x.ou('a2')] }]; // 一部の一覧 (回の B が無い)
+        expect((await dn()).code).toBe(1);
+        expect(newLeft()).toBe(3);
+        f.publicSpots = [{ id: A, images: [x.ou('a1'), x.ou('a2')] }, { id: B, images: [x.ou('b1')] }];
+        expect((await dn()).code).toBe(0);
+        expect(newLeft()).toBe(0);
       } finally {
         await new Promise((r) => f.server.close(r));
       }

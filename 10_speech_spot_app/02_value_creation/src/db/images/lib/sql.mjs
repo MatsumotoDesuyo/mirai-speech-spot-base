@@ -8,10 +8,12 @@
 //      (位置は 0〜9。アプリの画像の上限が 10 枚。その外に古い URL が残れば、下の照らしで止まる)。
 //   3. 変える前の行を spot_history に書く (DatabaseSchema.md の「手で変えるとき」と同じ形。この行は古い URL を持つ。変えた記録)。
 //   4. spots の画像の並びを新しい並びに替え、updated_at を上げる (MO の決め H)。2〜4 は「今の並びが台帳の古い並びと同じ」の行だけに当たる。
-// 最後に数を照らし、その結果で COMMIT か ROLLBACK かをサーバーの側で選ぶ (PREPARE)。合わなければ ROLLBACK の後に誤りを出して
-// 止める (無い表を読む。終了コードを 0 にしない)。流し方 (--force・source・対話) によらず、合わないときは確定しない
-// (PR #134 のレビュー 1 回目の必須 1)。どの書く文も @n24_run = 1 の行にだけ当たるので、途中で接続が切れて CLI が繋ぎ直しても
-// (新しい接続では @n24_run が NULL)、続きの文は何も書かない。印を立てる文は、autocommit = 0 と、字の読み・時刻の設定も同じ 1 つの文で立てる:
+// 最後に数を照らし、その結果で COMMIT か ROLLBACK かをサーバーの側で選ぶ (PREPARE)。続けて条件なしの ROLLBACK を置く: 確定の後なら
+// 何もせず、PREPARE が通らなかったとき (prepared statement の上限など) は、開いたままの transaction を取り消す (次の autocommit = 1 が
+// 確定にならない。PR #134 のレビュー 2 回目の推奨 1)。合わなければ取り消した後に誤りを出して止める (無い表を読む。終了コードを 0 にしない)。
+// 流し方 (--force・source・対話) によらず、合わないときは確定しない (PR #134 のレビュー 1 回目の必須 1)。
+// どの書く文も @n24_run = 1 の行にだけ当たるので、途中で接続が切れて CLI が繋ぎ直しても (新しい接続では @n24_run が NULL)、
+// 続きの文は何も書かない。印を立てる文は、autocommit = 0 と、字の読み・時刻の設定も同じ 1 つの文で立てる:
 // 印を立てる文そのものが新しい接続で流し直されても (CLI は切れた文を繋ぎ直した後にもう 1 度流す)、書く文が 1 文ずつ確定することはなく、
 // 時刻 (updated_at) と字の読みも同じになる (印のある接続は、必ず transaction と設定を持つ)。
 // 行の鍵は FOR UPDATE INTO @n24_lock で取る (行を返さない。流した出力に spot の id を出さない)。
@@ -140,6 +142,8 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
   out.push('PREPARE n24_end FROM @n24_end;');
   out.push('EXECUTE n24_end;');
   out.push('DEALLOCATE PREPARE n24_end;');
+  out.push('-- 確定の後なら何もしない。PREPARE が通らなかったときは取り消す (次の autocommit = 1 を確定にしない)');
+  out.push('ROLLBACK;');
   out.push('SET SESSION autocommit = 1;');
   out.push(`-- 合わなかったときは、取り消した後に誤りを出して止める (無い表 ${guardTable} を読む)`);
   out.push(`SET @n24_fail = IF(@n24_ok = 1, 'DO 0', 'SELECT 1 FROM ${guardTable}');`);

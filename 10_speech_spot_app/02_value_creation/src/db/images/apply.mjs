@@ -358,7 +358,7 @@ async function cmdRestoreOld(opts) {
   if (count.failed) process.exitCode = 3;
 }
 
-// --- delete-new (段 4 の戻す手・中身が欠けたときの抜ける手): 回の新しい object を消す。公開の一覧が新しい URL を 1 つも指さないときだけ ---
+// --- delete-new (段 4 の戻す手・中身が欠けたときの抜ける手): 回の新しい object を消す。公開の一覧に回の spot が全部あり、新しい URL を 1 つも指さないときだけ ---
 async function cmdDeleteNew(opts) {
   const work = path.resolve(need(opts, 'work'));
   const batch = readBatch(work, need(opts, 'batch'));
@@ -367,6 +367,8 @@ async function cmdDeleteNew(opts) {
   const k = batchKeys(work, batch, records);
   if (!confirmOrStop(opts, k.new, 'delete-new')) return;
   const p = await readPublic(work, batch, records, origin);
+  // 回の spot が一覧に全部ある (空の一覧・違う origin・欠けた一覧で、「新しい URL を指さない」を通さない)
+  if (p.state.missing.length !== 0) throw new Error(`公開の一覧に、回の spot が全部は無い (無い spot ${p.state.missing.length}/${batch.spotIds.length})。消さない`);
   if (p.newRefs !== 0) throw new Error(`公開の一覧が、回の新しい URL を指している (${p.newRefs})。消さない`);
   const r2 = openR2();
   const count = { deleted: 0, gone: 0, failed: 0 };
