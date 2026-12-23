@@ -235,7 +235,7 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
   - UTC の0時の境の数え、FK（無いキーへの記録は入らず、`AccessLogWriteError` を投げる。#119）、表の CHECK。
 - **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、削除したスポットの編集は拒み DB を変えない（UC-US-E02。#121）、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
-- **留めるもの** (`integration/mysql/imagesSql.test.ts`。#24・#26): 既にある画像の URL を替える SQL (`db/images/lib/sql.mjs`) を 1 つの接続で頭から流し、spots の並びが新しい URL になり `updated_at` が上がること、変える前の行が履歴に足されること、前からの履歴の中の古い URL が並びの位置のまま替わり、台帳に無い URL と緯度・経度の小数 (17 桁) が変わらないこと。今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある・回の外の spot が古い URL を指す、のどれでも何も変えずに止まること。誤りで止まらずに続きを流す形 (mysql の `--force` と `source` の形) と、途中で繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも何も変わらないこと。流した出力に行が出ないこと。回の外の spot の履歴は替えないこと (照らしの SQL の `old_in_history_all` に出る)。逆向きで戻ること、照らしの SQL の数、`schema_migrations` に何も残らないこと。
+- **留めるもの** (`integration/mysql/imagesSql.test.ts`。#24・#26): 既にある画像の URL を替える SQL (`db/images/lib/sql.mjs`) を 1 つの接続で頭から流し、spots の並びが新しい URL になり `updated_at` が上がること、変える前の行が履歴に足されること、前からの履歴の中の古い URL が並びの位置のまま替わり、台帳に無い URL と緯度・経度の小数 (17 桁) が変わらないこと。今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある・回の外の spot が古い URL を指す、のどれでも何も変えずに止まること。誤りで止まらずに続きを流す形 (mysql の `--force` と `source` の形) と、途中で繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも何も変わらないこと。正しい前提では、どの文の所で繋ぎ直しても「何も変わらない」か「全部替わる」のどちらかで、接続の既定の時刻帯が UTC でなくても `updated_at` が UTC であること (印の文が、transaction と字の読み・時刻の設定を持つ)。流した出力に行が出ないこと。回の外の spot の履歴は替えないこと (照らしの SQL の `old_in_history_all` に出る)。逆向きで戻ること、照らしの SQL の数、`schema_migrations` に何も残らないこと。
 - **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは取引を取り消して `AccessLogWriteError` を投げ（200 の記録でも 429 の記録でも。錠は外れ、次の呼び出しは通る）、route を通すと記録を書けない要求は 200 にならず、記録は残らない（#119）。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR では、CI の結合テストが、作り直したばかりの mysqld に入る（run ごとに新しい mysqld なので、`testDb.ts` の接続が RSA の公開鍵の受け渡しの道を通る。アプリの pool の設定（`allowPublicKeyRetrieval` の足し忘れ）は `infrastructure/dbPool.test.ts` が留める）。CI のログで結合テストが全件通ったことを見て、PR に書く（#120 の前は、手元で走らせる約束だった）。
@@ -304,8 +304,8 @@ pnpm test:coverage
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 7 | 85 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 5 | 45 |
-| **合計** | **48** | **644**（CIの `pnpm test` では 599 が通り、45 が skipped。結合テストのステップで 45 が 2 回通る） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 5 | 46 |
+| **合計** | **48** | **645**（CIの `pnpm test` では 599 が通り、46 が skipped。結合テストのステップで 46 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

@@ -11,8 +11,9 @@
 // 最後に数を照らし、その結果で COMMIT か ROLLBACK かをサーバーの側で選ぶ (PREPARE)。合わなければ ROLLBACK の後に誤りを出して
 // 止める (無い表を読む。終了コードを 0 にしない)。流し方 (--force・source・対話) によらず、合わないときは確定しない
 // (PR #134 のレビュー 1 回目の必須 1)。どの書く文も @n24_run = 1 の行にだけ当たるので、途中で接続が切れて CLI が繋ぎ直しても
-// (新しい接続では @n24_run が NULL)、続きの文は何も書かない。印を立てる文は autocommit = 0 も同じ文で立てる: 印を立てる文そのものが
-// 新しい接続で流し直されても (CLI は切れた文を繋ぎ直した後にもう 1 度流す)、書く文が 1 文ずつ確定することはない。
+// (新しい接続では @n24_run が NULL)、続きの文は何も書かない。印を立てる文は、autocommit = 0 と、字の読み・時刻の設定も同じ 1 つの文で立てる:
+// 印を立てる文そのものが新しい接続で流し直されても (CLI は切れた文を繋ぎ直した後にもう 1 度流す)、書く文が 1 文ずつ確定することはなく、
+// 時刻 (updated_at) と字の読みも同じになる (印のある接続は、必ず transaction と設定を持つ)。
 // 行の鍵は FOR UPDATE INTO @n24_lock で取る (行を返さない。流した出力に spot の id を出さない)。
 //
 // 逆向き (reverse) は、古い URL と新しい URL を入れ替えた同じ形 (戻す手)。
@@ -93,12 +94,11 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
   out.push(`-- #24・#26 既にある画像の URL の替え (${reverse ? '逆向き: 新しい URL を古い URL に戻す' : '前向き'})。回 ${batch}: spot ${its.length}、画像 ${images}`);
   if (header) for (const l of header.split('\n')) out.push(`-- ${l}`);
   out.push('-- 流し方 (README の段 5 の命令の全文): 標準入力で渡す。--force・source・対話の形を使わない。終了コードを見る');
-  out.push(`SET SESSION sql_mode = '${SQL_MODE}';`);
   out.push('SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;');
-  out.push("SET time_zone = '+00:00';");
   out.push('START TRANSACTION;');
-  // 印と、自動の確定を止める設定を 1 つの文で (どちらか片方だけが立つ接続を作らない)
-  out.push('SET SESSION autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;');
+  // 印 (@n24_run) は、字の読み・時刻・自動の確定を止める設定と同じ 1 つの文で立てる (印だけが立つ接続を作らない)
+  out.push(`SET SESSION sql_mode = '${SQL_MODE}', time_zone = '+00:00', collation_connection = 'utf8mb4_0900_bin', autocommit = 0, ` +
+    '@n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;');
   its.forEach((it, k) => {
     const id = q(it.spotId);
     const guard = `id = ${id} AND images = ${jsonArray(it.oldImages)} AND @n24_run = 1`;

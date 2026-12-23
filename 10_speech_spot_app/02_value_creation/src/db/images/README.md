@@ -37,7 +37,7 @@ mysql --default-character-set=utf8mb4 --skip-reconnect <接続の引数> <databa
 
 - **標準入力で渡す。`--force`・`source`・対話の形 (`mysql>` に貼る) を使わない。** 終了コードを見る。0 でなければ `verify.sql` を流し、「流す前の見込み」のまま (何も確定していない) か、「流した後の見込み」か (確定した直後に接続が切れた形) を見て、数を PM と MO に知らせる。どちらでもない数なら、続けて何も流さずに PM と MO に返す。
 - SQL は、照らしが合わなければ、流し方によらずサーバーの側で `ROLLBACK` を選び、その後に誤り (`ERROR 1146 … n24_check_failed_rolled_back_fwd`) を出す。`--force` と `source` の形でも、何も確定しないことを手元で試した (下の「手元の試し」)。それでも上の形に固定する (誤りで止まり、終了コードで分かる形がいちばん読みやすい)。
-- 書く文はどれも、この流しの接続が頭で立てた印 (`@n24_run = 1`) の行にだけ当たる。途中で接続が切れて CLI が繋ぎ直しても、新しい接続では印が無いので、続きの文は何も書かない (`--skip-reconnect` で繋ぎ直しもさせない)。印は、自動の確定を止める設定 (`autocommit = 0`) と同じ 1 つの文で立てるので、印を立てる文そのものが新しい接続で流し直されても、書く文が 1 文ずつ確定することはない (どの文の所で繋ぎ直しても、照らしが合わなければ何も変わらないことを結合テストで留めた)。
+- 書く文はどれも、この流しの接続が頭で立てた印 (`@n24_run = 1`) の行にだけ当たる。途中で接続が切れて CLI が繋ぎ直しても、新しい接続では印が無いので、続きの文は何も書かない (`--skip-reconnect` で繋ぎ直しもさせない)。印は、自動の確定を止める設定 (`autocommit = 0`) と、字の読み (`sql_mode`・`collation_connection`)・時刻 (`time_zone`) の設定と同じ 1 つの文で立てる。印を立てる文そのものが新しい接続で流し直されても、書く文が 1 文ずつ確定することはなく、`updated_at` の時刻も同じになる (印のある接続は、必ず transaction と設定を持つ)。結合テストで、照らしが合わないときはどの文の所で繋ぎ直しても何も変わらないこと、正しい前提ではどこで繋ぎ直しても「何も変わらない」か「全部替わる」のどちらかで、接続の既定の時刻帯が UTC でなくても `updated_at` が UTC であることを留めた。
 
 ### 止まったとき・数が合わないとき
 
@@ -64,11 +64,10 @@ mysql --default-character-set=utf8mb4 --skip-reconnect <接続の引数> <databa
 -- #24・#26 既にある画像の URL の替え (前向き)。回 <回>: spot <数>、画像 <数>
 -- 作り直しの照らし: commit <頭 12 字>、810 枚が同じ。台帳の sha256 の頭 <12 字>。作った時刻 <時刻>
 -- 流し方 (README の段 5 の命令の全文): 標準入力で渡す。--force・source・対話の形を使わない。終了コードを見る
-SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;
-SET time_zone = '+00:00';
 START TRANSACTION;
-SET SESSION autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;   -- 印 (自動の確定を止める設定と同じ文) と、替えた行の数え
+SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', time_zone = '+00:00', collation_connection = 'utf8mb4_0900_bin', autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;
+-- ↑ 印 (@n24_run) と、字の読み・時刻・自動の確定を止める設定を 1 つの文で。替えた行の数え
 -- ここから spot ごと (試しの回は 5 回、残りの回は 474 回)
 SELECT id FROM spots WHERE id = '<spot の id>' FOR UPDATE INTO @n24_lock;   -- 行の鍵 (行を返さない)
 -- (L) 前からある履歴の写しの中の古い URL を、並びの位置のまま新しい URL に。画像 1 枚につき、位置 0〜9 の 10 文
@@ -152,5 +151,5 @@ DEALLOCATE PREPARE n24_fail;
 ## 手元の試し
 
 - `src/__tests__/infrastructure/dbImagesTool.test.ts`: SQL の値の照らしと形 (条件なしの COMMIT が無い、行を返さない、`@n24_run` の印)、回、作り直しの照らし、承認の hash、公開の一覧の見分け、誤りの字。`apply.mjs` を手元の偽物 (S3 の口・公開の GET・公開の一覧) に向けて走らせる流れ: 照らしの前は門で止まる、毎回置き場を読む (記録を消しても・宛先を替えても正しく扱う)、口が 2 つなら止まる、上書きしない・上げた後の読み直し、公開の URL の照らし、見分け、消す前の公開の一覧と新しい object の中身の読み、消しても残るものの数え、`restore-old`・`delete-new`、台帳の変わり・key の重なりで止まる、spot を選んだ回、誤りの字に口のホストを出さない。
-- `src/__tests__/integration/mysql/imagesSql.test.ts` (TEST_DB_* があるとき): 前向き、止まる形 4 つ (投稿者の直し・2 度目・位置 10 以上・回の外の spot が古い URL を指す)、続きを流す形 (`--force`・`source`) と繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも変わらない、出力に行が出ない、回の外の履歴は替えない、逆向き、照らしの数。
+- `src/__tests__/integration/mysql/imagesSql.test.ts` (TEST_DB_* があるとき): 前向き、止まる形 4 つ (投稿者の直し・2 度目・位置 10 以上・回の外の spot が古い URL を指す)、続きを流す形 (`--force`・`source`) と繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも変わらない、正しい前提ではどこで繋ぎ直しても「変わらない」か「全部替わる」のどちらか (時刻は UTC)、出力に行が出ない、回の外の履歴は替えない、逆向き、照らしの数。
 - 2026-12-24 に、手元の使い捨ての MySQL 8.4.13 に本番の公開の一覧の 679 spot (画像 810) と作り物の履歴を入れ、作った SQL を `mysql` の CLI で、標準入力・`--force`・`-e "source …"` の 3 つの形で流した (PR の本文)。

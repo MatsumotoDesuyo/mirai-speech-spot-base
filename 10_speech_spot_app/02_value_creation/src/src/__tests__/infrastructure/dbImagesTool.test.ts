@@ -112,8 +112,11 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       expect(tail[0]).toBe("SET @n24_end = IF(@n24_ok = 1, 'COMMIT', 'ROLLBACK');");
       expect(tail.slice(1, 5)).toEqual(['PREPARE n24_end FROM @n24_end;', 'EXECUTE n24_end;', 'DEALLOCATE PREPARE n24_end;', 'SET SESSION autocommit = 1;']);
       expect(tail[6]).toBe(`SET @n24_fail = IF(@n24_ok = 1, 'DO 0', 'SELECT 1 FROM ${guardTable}');`);
-      // 印 (@n24_run) は、自動の確定を止める設定と同じ 1 つの文で立てる (印だけが立つ接続を作らない)
-      expect(sql.split('\n').filter((l) => l.includes('@n24_run = 1,'))).toEqual(['SET SESSION autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;']);
+      // 印 (@n24_run) は、字の読み・時刻・自動の確定を止める設定と同じ 1 つの文で立てる (印だけが立つ接続を作らない)
+      const marker = sql.split('\n').filter((l) => l.includes('@n24_run = 1,'));
+      expect(marker).toHaveLength(1);
+      expect(marker[0]).toMatch(/^SET SESSION sql_mode = '[A-Z_,]+', time_zone = '\+00:00', collation_connection = 'utf8mb4_0900_bin', autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;$/);
+      expect(sql.split('\n').filter((l) => /sql_mode|time_zone/.test(l))).toEqual(marker); // 設定は印の文の中だけ
       const cond = sql.slice(sql.indexOf('SET @n24_ok = IF('), sql.indexOf('1, 0);'));
       for (const part of ['@n24_run = 1', '@n24_spots = 2', '@n24_hist = 2', `WHERE j.url IN ('${old('a1')}'`]) expect(cond).toContain(part);
       // spots の全部の行のうち古い URL が 0、回の spot の履歴の古い URL の数が画像の数

@@ -79,7 +79,7 @@ function statements(sql: string): string[] {
  * 誤りで止まらずに続きを流す形 (mysql の --force と、対話の source の形)。connections に分けて流すと、途中で繋ぎ直した形になる
  * (前の接続を閉じて、次の接続で続きを流す)。誤りの番号と、行を返した文の数を返す
  */
-async function runContinuing(sql: string, split: number[] = []): Promise<{ errors: number[]; rowsReturned: number }> {
+async function runContinuing(sql: string, split: number[] = [], init?: string): Promise<{ errors: number[]; rowsReturned: number }> {
   const all = statements(sql);
   const cuts = [0, ...split, all.length];
   const errors: number[] = [];
@@ -87,6 +87,7 @@ async function runContinuing(sql: string, split: number[] = []): Promise<{ error
   for (let k = 0; k < cuts.length - 1; k++) {
     const c = await connect();
     try {
+      if (init) await c.query(init); // 接続の既定の設定 (サーバーの既定が違う形を作る)
       for (const st of all.slice(cuts[k], cuts[k + 1])) {
         try {
           const [res] = await c.query(st);
@@ -251,6 +252,36 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
         expect(await snapshot(), `切る所 ${cut}`).toEqual(before);
       }
     }
+  }, 120_000);
+
+  it('正しい前提で、どの文の所で繋ぎ直しても、何も変わらないか全部替わるかのどちらか (新しい接続の既定の時刻帯が UTC でなくても updated_at は UTC)', async () => {
+    const sql = batchSql({ batch: 'trial', items: ITEMS }).sql;
+    const n = statements(sql).length;
+    const BEFORE = { batch_images_new: 0, batch_images_old: 3, old_in_spots: 3, old_in_history: 4, new_in_history: 0 };
+    const AFTER = { batch_images_new: 3, batch_images_old: 0, old_in_spots: 0, old_in_history: 3, new_in_history: 4 };
+    const outcomes: string[] = [];
+    // 頭の設定と印の文の所、spot の文の中、終わりの確定の前後 (後ろから 10 文が確定と誤りの文)
+    for (const cut of [1, 2, 3, 4, Math.floor(n / 2), ...Array.from({ length: 10 }, (_, i) => n - 10 + i)]) {
+      await seed();
+      await runContinuing(sql, [cut], "SET time_zone = '+09:00'");
+      const v = await verify();
+      const hist = Number((await q<{ c: number }>('SELECT COUNT(*) AS c FROM spot_history'))[0].c);
+      if (v.batch_images_new === 0) {
+        expect(v, `切る所 ${cut}`).toMatchObject(BEFORE);
+        expect(hist, `切る所 ${cut}`).toBe(4);
+        outcomes.push('before');
+      } else {
+        expect(v, `切る所 ${cut}`).toMatchObject(AFTER);
+        expect(hist, `切る所 ${cut}`).toBe(6);
+        const [{ d }] = await q<{ d: number }>('SELECT MAX(ABS(TIMESTAMPDIFF(SECOND, updated_at, UTC_TIMESTAMP(6)))) AS d FROM spots WHERE id IN (?, ?)', [A, B]);
+        expect(Number(d), `切る所 ${cut}`).toBeLessThan(600);
+        outcomes.push('after');
+      }
+    }
+    // 印の文より前で切れた形と、確定の後で切れた形は替わる。spot の文の中で切れた形は変わらない
+    expect(outcomes.slice(0, 2)).toEqual(['after', 'after']);
+    expect(outcomes.slice(2, 5)).toEqual(['before', 'before', 'before']);
+    expect(outcomes.at(-1)).toBe('after');
   }, 120_000);
 
   it('流した出力に行が出ない (行の鍵は INTO で取る。spot の id を出さない)', async () => {
