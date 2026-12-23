@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useDropzone } from 'react-dropzone';
 import { X, Upload, GripVertical, Camera, Loader2 } from 'lucide-react';
 import {
@@ -10,6 +11,13 @@ import {
   SheetTitle,
   SheetDescription,
 } from '@/components/ui/sheet';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -30,6 +38,7 @@ import { faceBlur } from '@/lib/faceBlur';
 import { formatFailures, type IntakePhase, type IntakeResult } from '@/lib/imageIntake';
 import { createManualBlurController, MANUAL_SHIELD_AFTER_MS } from '@/lib/manualBlur/controller';
 import { createSpotImageIntake } from '@/lib/spotImageIntake';
+import { decideClose, hasUnsavedInput, initialFormValues, KEEP_EDITING_SHIELD_MS } from '@/lib/spotFormClose';
 import ManualBlurEditor from '@/components/spot/ManualBlurEditor';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
@@ -105,12 +114,37 @@ export default function SpotFormSheet({
   const extendShield = useCallback(() => {
     if (shieldTimer.current) releaseShieldLater();
   }, [releaseShieldLater]);
+  // 閉じる前の問い (書いた中身があるときに、外の押し・Esc・✕ で出す。#130)
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const keepButtonRef = useRef<HTMLButtonElement | null>(null);
+  // 問いの「続ける」を押した後の短い覆い (二度押しの 2 回目を、下にある投稿の画面の物に届かせない。KEEP_EDITING_SHIELD_MS)
+  const [keepShield, setKeepShield] = useState(false);
+  const keepShieldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropKeepShield = useCallback(() => {
+    if (keepShieldTimer.current) clearTimeout(keepShieldTimer.current);
+    keepShieldTimer.current = null;
+    setKeepShield(false);
+  }, []);
+  const keepEditing = useCallback(() => {
+    setConfirmOpen(false);
+    if (keepShieldTimer.current) clearTimeout(keepShieldTimer.current);
+    setKeepShield(true);
+    keepShieldTimer.current = setTimeout(() => {
+      keepShieldTimer.current = null;
+      setKeepShield(false);
+    }, KEEP_EDITING_SHIELD_MS);
+  }, []);
+  useEffect(() => () => {
+    if (keepShieldTimer.current) clearTimeout(keepShieldTimer.current);
+  }, []);
   const onPhase = useCallback((next: IntakePhase) => {
     setPhase(next);
     if (next.kind !== 'manual') return;
     if (shieldTimer.current) clearTimeout(shieldTimer.current);
     shieldTimer.current = null;
     setManualShield(true);
+    // 問いの間に手でぼかす流れが始まったら、問いを閉じる (「続ける」と同じ。中身は残る。手でぼかす画面と覆いが先に立つ)
+    setConfirmOpen(false);
   }, []);
   const [error, setError] = useState<string | null>(null);
   
@@ -126,36 +160,29 @@ export default function SpotFormSheet({
   const [locationOverride, setLocationOverride] = useState<{ lat: number; lng: number } | null>(null);
   const isReturningFromAdjustRef = useRef(false);
 
+  // 開いた時の初めの値 (新規は空の既定、編集はそのスポットの値)。画面の初期化と、閉じる前に問うかの判定の両方が使う (#130)
+  const initialValues = useMemo(() => initialFormValues(editSpot), [editSpot]);
+
   // 編集モード時に初期値をセット
   const initializeForm = useCallback(() => {
-    if (editSpot) {
-      setTitle(editSpot.title);
-      setDescription(editSpot.description || '');
-      setRating(editSpot.rating);
-      setBestTime(editSpot.best_time || DEFAULT_BEST_TIME);
-      setAudienceAttributes(editSpot.audience_attributes || []);
-      setCarAccessibility(editSpot.car_accessibility);
-      setImages(editSpot.images.map(url => ({ url, isExisting: true as const })));
-      setPasscode('');
-      setError(null);
-    } else {
-      setTitle('');
-      setDescription('');
-      setRating(DEFAULT_RATING);
-      setBestTime(DEFAULT_BEST_TIME);
-      setAudienceAttributes([]);
-      setCarAccessibility('');
-      setImages([]);
-      setPasscode('');
-      setError(null);
-    }
-    setLocationOverride(null);
+    setTitle(initialValues.title);
+    setDescription(initialValues.description);
+    setRating(initialValues.rating);
+    setBestTime([...initialValues.bestTime]);
+    setAudienceAttributes([...initialValues.audienceAttributes]);
+    setCarAccessibility(initialValues.carAccessibility);
+    setImages(initialValues.images.map((url) => ({ url, isExisting: true as const })));
+    setPasscode('');
+    setError(null);
+    setLocationOverride(initialValues.locationOverride);
     // 新しい中身: 前の中身で処理していた画像は、ここに入れない (#23。PR #116 のレビュー 1 回目の必須 1)
     imageIntake.newSession();
     setIsCompressing(false);
     setPhase(null);
     dropShield();
-  }, [editSpot, dropShield]);
+    setConfirmOpen(false);
+    dropKeepShield();
+  }, [initialValues, dropShield, dropKeepShield]);
 
   // シートが開いたとき、またはeditSpotが変わったときに初期化
   useEffect(() => {
@@ -305,6 +332,37 @@ export default function SpotFormSheet({
     setIsCompressing(false);
     setPhase(null);
     dropShield();
+    setConfirmOpen(false);
+    dropKeepShield();
+  };
+
+  // 閉じると消える中身があるか (今の値を、開いた時の初めの値と比べる。画像を処理している間もある。共有パスコードは数えない。#130)
+  const unsaved = hasUnsavedInput(
+    {
+      title,
+      description,
+      rating,
+      bestTime,
+      audienceAttributes,
+      carAccessibility,
+      images: images.map((img) => (isExistingImage(img) ? img.url : img.preview)),
+      locationOverride,
+    },
+    initialValues,
+    isCompressing,
+  );
+
+  // 中身を消して閉じる (前からの閉じ方。中身が無いとき、問いで「破棄して閉じる」を選んだとき)
+  const closeNow = () => {
+    resetForm();
+    onOpenChange(false);
+  };
+
+  // 外の押し・Esc・✕ で閉じる頼みを受けた: 守りの間・送信の間は何もしない。中身があれば問い、無ければすぐ閉じる (#130)
+  const requestClose = () => {
+    const decision = decideClose({ open, shield: manualShield, submitting: isSubmitting, unsaved });
+    if (decision === 'ask') setConfirmOpen(true);
+    else if (decision === 'close') closeNow();
   };
 
   // ピン位置調整を要求
@@ -440,9 +498,13 @@ export default function SpotFormSheet({
 
   return (
     <Sheet open={open} onOpenChange={(isOpen) => {
-      if (!isOpen) resetForm();
-      if (isOpen && editSpot) initializeForm();
-      onOpenChange(isOpen);
+      // 外の押し・Esc・✕ は、ここに false で来る。すぐ閉じずに分ける (#130)
+      if (!isOpen) {
+        requestClose();
+        return;
+      }
+      if (editSpot) initializeForm();
+      onOpenChange(true);
     }}>
       <SheetContent
         side="bottom"
@@ -454,9 +516,13 @@ export default function SpotFormSheet({
           extendShield();
         }}
         onEscapeKeyDown={(e) => {
-          if (!manualShield) return;
-          e.preventDefault();
-          extendShield();
+          if (manualShield) {
+            e.preventDefault();
+            extendShield();
+            return;
+          }
+          // Esc の押し続け (キーの繰り返し) は受けない (問いが開いて閉じてを繰り返さない。#130)
+          if (e.repeat) e.preventDefault();
         }}
       >
         <SheetHeader className="text-left">
@@ -757,6 +823,54 @@ export default function SpotFormSheet({
             </Button>
           </div>
         </form>
+        {/* 閉じる前の問い (書いた中身があるとき。#130)。確かめの問いの形: 外の押しでは閉じない、Esc は「続ける」、
+            初めの focus は「続ける」(Enter でも中身が残る)、Esc の押し続けは受けない */}
+        <Dialog open={confirmOpen} onOpenChange={(isOpen) => { if (!isOpen) setConfirmOpen(false); }}>
+          <DialogContent
+            role="alertdialog"
+            showCloseButton={false}
+            onInteractOutside={(e) => e.preventDefault()}
+            onEscapeKeyDown={(e) => {
+              if (e.repeat) e.preventDefault();
+            }}
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              keepButtonRef.current?.focus();
+              // マウスで外を押して開いたときは、押しの既定の動き (mousedown の後の focus の移り) が、置いた focus を body に戻す。
+              // 押しの後 (次の task) に、もう一度「続ける」に置く (headless の Edge で、マウスの外の押しの後の focus が body だった)
+              setTimeout(() => {
+                if (!document.activeElement || document.activeElement === document.body) keepButtonRef.current?.focus();
+              }, 0);
+            }}
+          >
+            <DialogTitle>入力した内容を破棄して閉じますか？</DialogTitle>
+            <DialogDescription>
+              {isEditMode ? '閉じると、変えた内容は保存されません。' : '閉じると、入力した内容と選んだ画像は消えます。'}
+            </DialogDescription>
+            <DialogFooter>
+              <Button ref={keepButtonRef} type="button" onClick={keepEditing}>
+                続ける
+              </Button>
+              <Button type="button" variant="destructive" onClick={closeNow}>
+                破棄して閉じる
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        {/* 「続ける」の後の短い覆い (投稿の画面 (z-50) と問いより上。押しは受け止めて、何もしない) */}
+        {keepShield &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              data-keep-shield=""
+              aria-hidden
+              className="fixed inset-0 z-[60]"
+              style={{ pointerEvents: 'auto', touchAction: 'none' }}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={(e) => e.preventDefault()}
+            />,
+            document.body,
+          )}
         {/* 自動でぼかせなかった画像を、手でぼかす画面 (全画面の重ね) */}
         <ManualBlurEditor controller={manualBlur} shield={manualShield} onShieldPress={extendShield} />
       </SheetContent>
