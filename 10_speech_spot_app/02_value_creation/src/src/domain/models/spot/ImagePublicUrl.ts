@@ -12,7 +12,8 @@
  *   path が公開の URL の path の下にある
  *
  * 空白・日本語・`#`・`?`・`%`・`@` などは、公開の URL + `/` の後ろにあるなら受ける (host は前の字で決まる)。
- * 昔の上げ方 (src/lib/r2/client.ts の uploadImage) は、ファイルの名前をそのまま key にしていたので、今ある画像の URL がこれらを含みうる。
+ * 昔の上げ方 (サーバーを通して上げていた uploadImage。src/lib/r2/client.ts にあったが、使われていなかったので #63 で消した) は、
+ * ファイルの名前をそのまま key にしていたので、今ある画像の URL がこれらを含みうる。
  */
 export class ImagePublicUrl {
   private constructor(
