@@ -26,13 +26,20 @@ import {
   CarAccessibility,
 } from '@/lib/constants';
 import { compressImage } from '@/lib/imageCompression';
-import { faceBlur } from '@/lib/faceBlur';
+import { faceBlur, FaceBlurError } from '@/lib/faceBlur';
 import { createImageIntake, formatFailures, type IntakePhase } from '@/lib/imageIntake';
+import { createManualBeforeEncode, createManualBlurController, ManualBlurSkipped } from '@/lib/manualBlur/controller';
+import { MANUAL_BLUR_POLICY } from '@/lib/manualBlur/policy';
+import ManualBlurEditor from '@/components/spot/ManualBlurEditor';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
 
+// 手でぼかす画面への頼み (自動でぼかせなかった画像。R-SV-11。#23 の PR-3)
+const manualBlur = createManualBlurController();
+
 // 画像を受け取る流れ (1 枚ずつ描き直して顔をぼかす。画面の中身の区切りを持つ。R-SV-10・R-SV-11。#23)
 // ぼかしの道具に頼む直前に guard を呼び、画面が閉じた・新しい中身になった後は、道具に頼まない (Worker を作り直さない)
+// 自動でぼかせなかった画像 (FaceBlurError) だけを、手でぼかす画面に回す。「やめる」は回さない (MO の答え G1)
 const imageIntake = createImageIntake({
   processFile: (file, guard) =>
     compressImage(file, {
@@ -44,6 +51,12 @@ const imageIntake = createImageIntake({
   preload: () => faceBlur.preload(),
   whenReady: () => faceBlur.whenReady(),
   release: () => faceBlur.release(),
+  processManually: (file, guard, index, total) =>
+    compressImage(file, { beforeEncode: createManualBeforeEncode(manualBlur, index, total, guard) }),
+  isBlurFailure: (e) => e instanceof FaceBlurError,
+  isManualSkip: (e) => (e instanceof ManualBlurSkipped ? { rest: e.rest } : null),
+  cancelManual: () => manualBlur.cancelAll(),
+  manualOnLoadCancel: MANUAL_BLUR_POLICY.enterOnLoadCancel,
 });
 
 interface SpotFormSheetProps {
@@ -492,6 +505,8 @@ export default function SpotFormSheet({
                 <span>
                   {phase?.kind === 'loading'
                     ? '顔をぼかす準備をしています...'
+                    : phase?.kind === 'manual'
+                    ? `手でぼかしています...${phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`
                     : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
                 </span>
                 {/* 読み込みを待つ間だけ、待たずにやめられる (その画像は付けず、画面は使える。#23。PR #116 のレビュー 2 回目) */}
@@ -708,6 +723,8 @@ export default function SpotFormSheet({
             </Button>
           </div>
         </form>
+        {/* 自動でぼかせなかった画像を、手でぼかす画面 (全画面の重ね) */}
+        <ManualBlurEditor controller={manualBlur} />
       </SheetContent>
     </Sheet>
   );

@@ -19,6 +19,7 @@ import {
   P7_PARAMS,
   type BlurRegion,
 } from '@/lib/faceBlur/p7';
+import { applyP7Reference, gaussianBlurRgbaReference } from '../../helpers/p7Reference';
 
 /** w×h の RGBA。色は fn(x, y) → [r, g, b]、alpha は 200 (変わらないことを見るため 255 にしない) */
 function makeImage(w: number, h: number, fn: (x: number, y: number) => [number, number, number]): Uint8ClampedArray {
@@ -227,6 +228,52 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
       applyP7(a, 100, 90, regions);
       applyP7(b, 100, 90, regions);
       expect(a).toEqual(b);
+    });
+  });
+  describe('速くした実装 (#23 の PR-3) は、前の実装と 1 画素も違わない', () => {
+    /** 決まった乱れ (同じ種から同じ並び) */
+    function rng(seed: number) {
+      let x = seed >>> 0;
+      return () => {
+        x = (x * 1664525 + 1013904223) >>> 0;
+        return x / 4294967296;
+      };
+    }
+    function randomImage(w: number, h: number, seed: number): Uint8ClampedArray {
+      const r = rng(seed);
+      const px = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < px.length; i++) px[i] = Math.floor(r() * 256);
+      return px;
+    }
+    const cases: [string, number, number, BlurRegion[]][] = [
+      ['小さい顔 (σ = 2、重みで畳む道)', 97, 83, [face(40, 30, 52, 44)]],
+      ['中くらいの顔 (σ < 10)', 160, 120, [face(50, 30, 90, 75)]],
+      ['大きい顔 (σ ≥ 10、箱ぼかしの道)', 320, 240, [face(60, 40, 220, 200)]],
+      ['画像の全体 (σ が大きい)', 320, 240, [face(0, 0, 320, 240)]],
+      ['左・上・右・下の端をまたぐ', 200, 150, [face(-30, -20, 40, 50), face(170, 110, 240, 190)]],
+      ['重なる範囲と角丸', 240, 180, [face(30, 30, 130, 130), { x0: 90, y0: 60, x1: 200, y1: 110, shape: 'roundedRect' }]],
+      ['縦長・横長の画像', 61, 300, [face(5, 100, 55, 160), { x0: -10, y0: 250, x1: 70, y1: 330, shape: 'roundedRect' }]],
+      ['手で囲む大きな範囲を 2 つ', 480, 360, [face(10, 20, 470, 200), face(100, 150, 400, 350)]],
+    ];
+    it.each(cases)('applyP7: %s', (_name, w, h, regions) => {
+      const a = randomImage(w, h, w * 31 + h);
+      const b = a.slice();
+      applyP7(a, w, h, regions);
+      applyP7Reference(b, w, h, regions);
+      let firstDiff = -1;
+      for (let i = 0; i < a.length && firstDiff < 0; i++) if (a[i] !== b[i]) firstDiff = i;
+      expect(firstDiff).toBe(-1);
+    }, 60_000); // 前の実装は大きな範囲で遅い (速くする理由)
+
+    it.each([0.6, 2, 6.5, 9.99, 10, 23.7, 80])('gaussianBlurRgba (小数の値): σ = %s で、すべての値が同じ', (sigma) => {
+      const w = 73, h = 59;
+      const r = rng(Math.round(sigma * 100));
+      const a = new Float32Array(w * h * 4);
+      for (let i = 0; i < a.length; i++) a[i] = r() * 255;
+      const b = a.slice();
+      gaussianBlurRgba(a, w, h, sigma);
+      gaussianBlurRgbaReference(b, w, h, sigma);
+      for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) throw new Error(`index ${i}: ${a[i]} !== ${b[i]}`);
     });
   });
 });

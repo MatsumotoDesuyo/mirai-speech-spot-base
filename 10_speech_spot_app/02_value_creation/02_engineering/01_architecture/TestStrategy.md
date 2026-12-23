@@ -39,7 +39,9 @@ src/
 │   │   │   ├── faceBlur.test.ts
 │   │   │   ├── faceBlurDetect.test.ts
 │   │   │   ├── faceBlurP7.test.ts
-│   │   │   └── imageIntake.test.ts
+│   │   │   ├── imageIntake.test.ts
+│   │   │   ├── imageIntakeManual.test.ts
+│   │   │   └── manualBlur.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -83,7 +85,8 @@ src/
 │   └── helpers/                     # テストヘルパー
 │       ├── inMemoryRepositories.ts
 │       ├── serverOnly.ts
-│       └── formDataHelper.ts
+│       ├── formDataHelper.ts
+│       └── p7Reference.ts           # P7 の前の実装の写し（速くした実装と 1 画素ずつ突き合わせる。#23）
 ```
 
 ### 2.4. ファイル命名規則
@@ -114,7 +117,7 @@ src/
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
-| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。投稿の画面の側のつなぎ（`SpotFormSheet.tsx` の guard、位置の調整の見分け、`newSession`、「やめる」の手）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts` |
+| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。手でぼかす画面の中身（`src/lib/manualBlur/`。#23 の PR-3。示した所の扱い（触れたときの大きさと形・囲み・選ぶ・消す・戻す）、頼みと答え、確定した所だけを元の大きさでぼかす beforeEncode・0 か所の確定（G2）・付けない・閉じたとき）と、流れが手でぼかす画面に回すもの（自動でぼかせなかった画像だけ。読めない画像・読み込みを待つ間の「やめる」（G1）・自動でぼかせた画像は回さない。自動のぼかしは画面の操作では飛ばせない。付ける順）。速くした P7 が前の実装と 1 画素も違わないこと（前の実装の写し `helpers/p7Reference.ts` と突き合わせる）。投稿の画面の側のつなぎ（`SpotFormSheet.tsx` の guard、位置の調整の見分け、`newSession`、「やめる」の手）と、手でぼかす画面の部品（`ManualBlurEditor.tsx`）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 と #23 の PR-3 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts`、`behavior/spot/manualBlur.test.ts`、`behavior/spot/imageIntakeManual.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -145,7 +148,7 @@ src/
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 | ブラウザの Canvas と画像・heic-convert | `vi.stubGlobal('document' / 'Image')` で偽物にし（Canvas は呼ばれた手を記録し、`toBlob` は決まったバイトを返す）、`vi.mock('heic-convert/browser')` | `behavior/spot/compressImage.test.ts` だけ。テストの環境は node のまま（jsdom・canvas の道具は入れない。#25） |
-| 顔のぼかしの Worker と Canvas の ctx | `createFaceBlurrer` に偽物の Worker を渡し（頼みを記録し、決めた答え・時間切れ・落ちるを返す）、ctx も偽物にする（読んだ画素と描き戻した画素を記録する） | `behavior/spot/faceBlur.test.ts` と `behavior/spot/imageIntake.test.ts`（流れのテストは、本物の `createFaceBlurrer` に偽物の Worker を渡し、1 枚の描き直しを門で待つ偽物にする）。顔のモデルは偽物にせず、本物を onnxruntime-web（Node の WASM）で読み込む（`behavior/spot/faceBlurDetect.test.ts`。#23） |
+| 顔のぼかしの Worker と Canvas の ctx | `createFaceBlurrer` に偽物の Worker を渡し（頼みを記録し、決めた答え・時間切れ・落ちるを返す）、ctx も偽物にする（読んだ画素と描き戻した画素を記録する） | `behavior/spot/faceBlur.test.ts` と `behavior/spot/imageIntake.test.ts`（流れのテストは、本物の `createFaceBlurrer` に偽物の Worker を渡し、1 枚の描き直しを門で待つ偽物にする）と `behavior/spot/imageIntakeManual.test.ts`（手でぼかす画面の答えは、本物の `createManualBlurController` にテストが返す）。顔のモデルは偽物にせず、本物を onnxruntime-web（Node の WASM）で読み込む（`behavior/spot/faceBlurDetect.test.ts`。#23） |
 | Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
