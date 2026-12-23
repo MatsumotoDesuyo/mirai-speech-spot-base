@@ -34,7 +34,8 @@ src/
 │   │   │   ├── updateSpot.test.ts
 │   │   │   ├── deleteSpot.test.ts
 │   │   │   ├── getUploadUrls.test.ts
-│   │   │   └── listMapSpots.test.ts
+│   │   │   ├── listMapSpots.test.ts
+│   │   │   └── compressImage.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -108,6 +109,7 @@ src/
 | ID | ユースケース | テストファイル |
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
+| R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -137,6 +139,7 @@ src/
 | DB（リポジトリ） | `vi.mock('@/infrastructure/repositories')` で、リポジトリの取り出し口をメモリの上の偽物（`helpers/inMemoryRepositories.ts`）に差し替える | DBの道具によらない。何を保存しようとしたか（`Spot.toInsertRecord()` など）を偽物の記録で見る（#73）。DBを Supabase から platform の MySQL に替えたとき（#73 の PR-C）も、振る舞いテストは変えていない（health のテストだけ、触れないことを見る相手を `mysql2` に替えた） |
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
+| ブラウザの Canvas と画像・heic-convert | `vi.stubGlobal('document' / 'Image')` で偽物にし（Canvas は呼ばれた手を記録し、`toBlob` は決まったバイトを返す）、`vi.mock('heic-convert/browser')` | `behavior/spot/compressImage.test.ts` だけ。テストの環境は node のまま（jsdom・canvas の道具は入れない。#25） |
 | Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
@@ -264,16 +267,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-23時点（#78。#76・#16・#106・#107 の後。`pnpm test` の結果）。
+2026-12-23時点（#25。#78・#76・#16・#106・#107 の後。`pnpm test` の結果）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 12 | 166 |
+| 振る舞いテスト | 13 | 197 |
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 4 | 29 |
-| **合計** | **34** | **339**（CIでは 310 が通り、29 が skipped） |
+| **合計** | **35** | **370**（CIでは 341 が通り、29 が skipped） |
 
 ## 7. 関連ドキュメント
 
