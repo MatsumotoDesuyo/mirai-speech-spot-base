@@ -1,0 +1,138 @@
+/**
+ * 投稿の画面が、選んだ画像・撮った写真を受け取る流れ (R-SV-10・R-SV-11。#23)。React に頼らない形にして、テストで留める。
+ *
+ * - 1 枚ずつ順に処理する (描き直しと顔のぼかし。ぼかしは memory を多く使うため)。処理できなかった画像だけを付けない (#23 の G)。
+ * - 「中身の区切り」(session) を持つ。画面を閉じたとき (位置の調整の往復は除く) と、画面が新しい中身になったとき
+ *   (新規・別のスポットの編集) に区切りが変わる。前の区切りの流れは、次の画像を処理せずに止まり、結果を捨てる (null を返す)。
+ *   前の区切りの画像が、次に開いた画面に入らないようにするため (PR #116 のレビュー 1 回目の必須 1)。
+ * - 閉じたら、ぼかしの道具 (Worker) を手放す。止まった流れは、ぼかしの道具に頼まない (Worker を作り直さない)。
+ * - 位置の調整の往復 (画面が一時的に閉じる) では、区切りを変えず、道具も手放さない (処理を続け、戻ったら画像がある)。
+ */
+
+/** 画面に出す処理の段 */
+export type IntakePhase =
+  /** ぼかしの道具を読み込んでいる (初めての 1 回は数 MB を取る) */
+  | { kind: 'loading' }
+  /** total 枚のうち current 枚目を処理している */
+  | { kind: 'processing'; current: number; total: number };
+
+/** 同じ文言の失敗の数 */
+export interface IntakeFailure {
+  message: string;
+  count: number;
+}
+
+export interface IntakeResult {
+  added: File[];
+  failures: IntakeFailure[];
+}
+
+export interface ImageIntakeDeps {
+  /**
+   * 1 枚を処理する (描き直しと顔のぼかし)。失敗は reject (Error の message を画面に出す)。
+   * ぼかしの道具に頼む直前に guard() を呼ぶ (区切りが変わっていたら投げ、道具に頼まない)
+   */
+  processFile: (file: File, guard: () => void) => Promise<File>;
+  /** ぼかしの道具の読み込みを、裏で始める */
+  preload: () => void;
+  /** ぼかしの道具の読み込みを待つ (読み込めなければ reject。その message を、どの画像の失敗としても出す) */
+  whenReady: () => Promise<void>;
+  /** ぼかしの道具を手放す */
+  release: () => void;
+}
+
+export interface ImageIntake {
+  /** 画面を開いた: 裏で読み込みを始める */
+  open(): void;
+  /** 画面を閉じた (位置の調整の往復は除く): 区切りを変え、流れを止め、道具を手放す */
+  close(): void;
+  /** 画面が新しい中身になった (新規・別のスポットの編集): 区切りを変える (道具は手放さない) */
+  newSession(): void;
+  /** 画像を 1 枚ずつ処理する。区切りが変わったら、残りを処理せず null を返す (結果を捨てる) */
+  add(files: readonly File[], onPhase: (phase: IntakePhase) => void): Promise<IntakeResult | null>;
+}
+
+/** 区切りが変わったので止めた印 (画面には出さない) */
+export class IntakeClosedError extends Error {
+  constructor() {
+    super('image intake session ended');
+    this.name = 'IntakeClosedError';
+  }
+}
+
+const FALLBACK_MESSAGE = '画像の処理に失敗しました';
+
+const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message : FALLBACK_MESSAGE);
+
+function countFailures(messages: readonly string[]): IntakeFailure[] {
+  const out: IntakeFailure[] = [];
+  for (const message of messages) {
+    const f = out.find((x) => x.message === message);
+    if (f) f.count++;
+    else out.push({ message, count: 1 });
+  }
+  return out;
+}
+
+/**
+ * 失敗の文言 (画面に出す)。1 枚だけ選んで 1 枚が失敗したときは文言だけ、ほかは文言ごとに枚数を付けて並べる
+ * (例: 「画像を読み込めませんでした（2 枚）／顔をぼかせなかったため、画像を付けませんでした（1 枚）」)
+ */
+export function formatFailures(failures: readonly IntakeFailure[], total: number): string {
+  if (total === 1 && failures.length === 1 && failures[0].count === 1) return failures[0].message;
+  return failures.map((f) => `${f.message}（${f.count} 枚）`).join('／');
+}
+
+export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
+  let session = 0;
+
+  return {
+    open() {
+      deps.preload();
+    },
+    close() {
+      session++;
+      deps.release();
+    },
+    newSession() {
+      session++;
+    },
+    async add(files, onPhase) {
+      const mine = session;
+      const current = () => session === mine;
+      const guard = () => {
+        if (!current()) throw new IntakeClosedError();
+      };
+      const added: File[] = [];
+      const failed: string[] = [];
+      if (files.length === 0) return { added, failures: [] };
+
+      onPhase({ kind: 'loading' });
+      let notReady: unknown = null;
+      try {
+        await deps.whenReady();
+      } catch (e) {
+        notReady = e;
+      }
+      if (!current()) return null;
+      if (notReady !== null) {
+        // 道具を読み込めなければ、どの画像もぼかせない (1 枚ずつ読み直して待たせない)
+        return { added, failures: countFailures(files.map(() => messageOf(notReady))) };
+      }
+
+      for (let i = 0; i < files.length; i++) {
+        if (!current()) return null;
+        onPhase({ kind: 'processing', current: i + 1, total: files.length });
+        try {
+          added.push(await deps.processFile(files[i], guard));
+        } catch (e) {
+          if (!current()) return null;
+          console.error('Image processing error:', messageOf(e));
+          failed.push(messageOf(e));
+        }
+      }
+      if (!current()) return null;
+      return { added, failures: countFailures(failed) };
+    },
+  };
+}

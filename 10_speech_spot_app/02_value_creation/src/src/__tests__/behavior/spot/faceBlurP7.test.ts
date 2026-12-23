@@ -183,6 +183,23 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
       expect(Math.abs(px[corner] - 127.5)).toBeLessThan(40);
     });
 
+    it('左の端・上の端をまたぐ範囲は、前の行の右の端や、画像の外 (前の並び) に書かない', () => {
+      const W = 60, H = 50;
+      const before = makeImage(W, H, noise);
+      const px = before.slice();
+      const r = face(-25, 10, 15, 40); // 左の端をまたぐ (広げた範囲は x < 0 まで)
+      const top = face(20, -20, 50, 10); // 上の端をまたぐ
+      applyP7(px, W, H, [r, top]);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const inside = p7MaskAlpha(x + 0.5, y + 0.5, r) > 0 || p7MaskAlpha(x + 0.5, y + 0.5, top) > 0;
+          if (inside) continue;
+          const i = (y * W + x) * 4;
+          expect([px[i], px[i + 1], px[i + 2]]).toEqual([before[i], before[i + 1], before[i + 2]]);
+        }
+      }
+    });
+
     it('大きさの無い範囲・数でない範囲・画像の外の範囲は、何もしない', () => {
       const W = 50, H = 40;
       const before = makeImage(W, H, noise);

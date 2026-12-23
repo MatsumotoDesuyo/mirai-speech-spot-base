@@ -6,8 +6,11 @@
  *   自分の origin から読む (外の取得先を持たない)。
  * - 1 枚ずつ順に行う (memory の山を抑える。長辺 1920px の 1 回の推論で百数十 MB を使うため。#23 の計画の 3)。
  * - ぼかせなかったとき (MO の決め G: #23 の 7956969300。手でぼかすモードは後の PR):
- *   - モデル・runtime が読めない: 1 回だけ読み直す。だめなら FaceBlurError (その画像は付けない)。
- *   - 1 枚が 60 秒を超える・Worker が落ちる・誤りを返す: FaceBlurError (その Worker は捨て、次の画像は新しく読む)。
+ *   - モデル・runtime が読めない (取得の誤り・Worker が落ちる): 1 回だけ読み直す。だめなら FaceBlurError (その画像は付けない)。
+ *     読み込み (wasm とモデルの取得と session を作るまで) は時間で切らない。遅い回線でも、取り終えるまで待つ
+ *     (時間で切ると、取りかけを捨てて取り直すので、遅い回線では何度やっても付けられなくなる。PR #116 のレビュー 1 回目の推奨 1)。
+ *   - 1 枚のぼかし (読み込んだ後の推論とぼかし) が 60 秒を超える・Worker が落ちる・誤りを返す:
+ *     FaceBlurError (その Worker は捨て、次の画像は新しく読む)。
  *   FaceBlurError は compressImage からそのまま投げられ、画像は JPEG にならない (上げない)。
  * - 見落とし・誤ってぼかすことは受け入れる (MO の決め: 確かめの画面は作らない。#23 の 7954669294)。
  */
@@ -16,7 +19,7 @@ import type { FaceBlurRequest, FaceBlurResponse } from './protocol';
 
 /** 投稿の画面に出す文言 */
 export const FACE_BLUR_FAILED_MESSAGE = '顔をぼかせなかったため、画像を付けませんでした';
-/** 1 回の頼み (読み込み・1 枚のぼかし) を待つ長さ */
+/** 1 枚のぼかし (読み込んだ後の推論とぼかし) を待つ長さ。読み込みは時間で切らない */
 export const FACE_BLUR_TIMEOUT_MS = 60_000;
 /** モデル・runtime の読み込みを試す回数 (1 回目 + 読み直し 1 回) */
 export const FACE_BLUR_LOAD_ATTEMPTS = 2;
@@ -41,6 +44,8 @@ export interface FaceBlurrer {
   beforeEncode: BeforeEncode;
   /** 投稿の画面を開いたときに、裏で読み込みを始める (誤りは、ぼかすときにもう一度試すので、ここでは投げない) */
   preload(): void;
+  /** 読み込み終わるまで待つ (読み込めなければ FaceBlurError。読み直しは 1 回) */
+  whenReady(): Promise<void>;
   /** 投稿の画面を閉じたときに、Worker を捨てて memory を返す (待っている頼みは FaceBlurError になる) */
   release(): void;
 }
@@ -93,8 +98,8 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
     }
   }
 
-  /** 1 つの頼みを送り、答えを 1 つ待つ。時間切れ・Worker の誤り・捨てられたときは reject */
-  function call(worker: FaceBlurWorker, request: FaceBlurRequest, transfer: Transferable[]): Promise<FaceBlurResponse> {
+  /** 1 つの頼みを送り、答えを 1 つ待つ。時間切れ (limitMs が null なら切らない)・Worker の誤り・捨てられたときは reject */
+  function call(worker: FaceBlurWorker, request: FaceBlurRequest, transfer: Transferable[], limitMs: number | null): Promise<FaceBlurResponse> {
     return new Promise((resolve, reject) => {
       const set = aborts.get(worker) ?? new Set();
       aborts.set(worker, set);
@@ -108,7 +113,7 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
         finish();
         reject(e);
       };
-      const timer = setTimeout(() => abort(new TimeoutError()), timeoutMs);
+      const timer = limitMs === null ? undefined : setTimeout(() => abort(new TimeoutError()), limitMs);
       set.add(abort);
       worker.onmessage = (event) => {
         const res = event.data;
@@ -125,7 +130,8 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
     const worker = options.createWorker();
     loading.add(worker);
     try {
-      const res = await call(worker, { type: 'init', modelUrl: options.modelUrl() }, []);
+      // 読み込みは時間で切らない (取り終えるまで待つ)
+      const res = await call(worker, { type: 'init', modelUrl: options.modelUrl() }, [], null);
       if (res.type !== 'ready') {
         throw new Error(res.type === 'initError' ? res.message : `unexpected ${res.type}`);
       }
@@ -180,7 +186,7 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
     const buffer = image.data.buffer as ArrayBuffer;
     let res: FaceBlurResponse;
     try {
-      res = await call(worker, { type: 'blur', id: nextId++, width, height, pixels: buffer }, [buffer]);
+      res = await call(worker, { type: 'blur', id: nextId++, width, height, pixels: buffer }, [buffer], timeoutMs);
     } catch (e) {
       drop(worker, e);
       throw new FaceBlurError({ cause: e });
@@ -203,6 +209,13 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
 
   return {
     beforeEncode,
+    async whenReady() {
+      try {
+        await ensureReady();
+      } catch (e) {
+        throw new FaceBlurError({ cause: e });
+      }
+    },
     preload() {
       ensureReady().catch((e) => {
         console.warn('Face blur preload failed (will retry when blurring):', e instanceof Error ? e.message : e);

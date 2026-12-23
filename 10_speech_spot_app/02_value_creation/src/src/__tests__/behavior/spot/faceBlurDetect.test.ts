@@ -206,7 +206,7 @@ describe('R-SV-11: 顔の検出 (YuNet)', () => {
       }
       expect(decodeYunet(out as unknown as YunetOutputs, inp.width, inp.height)).toEqual([]);
       await session.release();
-    });
+    }, 30_000); // runtime (wasm) とモデルの読み込みを含む。ほかのテストのファイルと並べて走らせても落ちないよう、既定の 5 秒より長く待つ
   });
 
   describe('runtime の取得先', () => {

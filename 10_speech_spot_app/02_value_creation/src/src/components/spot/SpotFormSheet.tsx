@@ -27,8 +27,24 @@ import {
 } from '@/lib/constants';
 import { compressImage } from '@/lib/imageCompression';
 import { faceBlur } from '@/lib/faceBlur';
+import { createImageIntake, formatFailures, type IntakePhase } from '@/lib/imageIntake';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
+
+// 画像を受け取る流れ (1 枚ずつ描き直して顔をぼかす。画面の中身の区切りを持つ。R-SV-10・R-SV-11。#23)
+// ぼかしの道具に頼む直前に guard を呼び、画面が閉じた・新しい中身になった後は、道具に頼まない (Worker を作り直さない)
+const imageIntake = createImageIntake({
+  processFile: (file, guard) =>
+    compressImage(file, {
+      beforeEncode: (ctx, width, height) => {
+        guard();
+        return faceBlur.beforeEncode(ctx, width, height);
+      },
+    }),
+  preload: () => faceBlur.preload(),
+  whenReady: () => faceBlur.whenReady(),
+  release: () => faceBlur.release(),
+});
 
 interface SpotFormSheetProps {
   open: boolean;
@@ -69,8 +85,8 @@ export default function SpotFormSheet({
   const isEditMode = !!editSpot;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
-  // 画像の処理の進み具合 (何枚目か)。処理していないときは null
-  const [processing, setProcessing] = useState<{ current: number; total: number } | null>(null);
+  // 画像の処理の段 (読み込み中か、何枚目か)。処理していないときは null
+  const [phase, setPhase] = useState<IntakePhase | null>(null);
   const [error, setError] = useState<string | null>(null);
   
   // フォーム状態
@@ -109,6 +125,10 @@ export default function SpotFormSheet({
       setError(null);
     }
     setLocationOverride(null);
+    // 新しい中身: 前の中身で処理していた画像は、ここに入れない (#23。PR #116 のレビュー 1 回目の必須 1)
+    imageIntake.newSession();
+    setIsCompressing(false);
+    setPhase(null);
   }, [editSpot]);
 
   // シートが開いたとき、またはeditSpotが変わったときに初期化
@@ -123,12 +143,16 @@ export default function SpotFormSheet({
     }
   }, [open, initializeForm]);
 
-  // 顔のぼかし (R-SV-11。#23): 投稿の画面を開いたときに、裏でモデルと runtime を読み込む。閉じたら Worker を捨てて memory を返す
+  // 顔のぼかし (R-SV-11。#23): 投稿の画面を開いたときに、裏でモデルと runtime を読み込む。
+  // 閉じたら (位置の調整の往復は除く)、処理中の流れを止めて結果を捨て、Worker を捨てて memory を返す
   useEffect(() => {
-    if (!open) return;
-    faceBlur.preload();
-    return () => faceBlur.release();
+    if (open) {
+      imageIntake.open();
+    } else if (!isReturningFromAdjustRef.current) {
+      imageIntake.close();
+    }
   }, [open]);
+  useEffect(() => () => imageIntake.close(), []);
 
   // 調整済み位置の反映: adjustedLocation が前の描画から替わったら、描画の中で反映する
   // 前提: adjustedLocation が非 null に替わるのは、位置調整の確定 (MapView の handlePositionAdjustConfirm) のときだけで、
@@ -143,33 +167,21 @@ export default function SpotFormSheet({
   }
 
   // 選んだ画像・撮った写真を、1 枚ずつ描き直して (R-SV-10)、顔をぼかしてから (R-SV-11) 並びに足す。
-  // 1 枚ずつ順に行う (顔のぼかしは memory を多く使うため)。処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)
+  // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
+  // (状態は、新しい中身の側が初期化する)
   const addImages = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
     setIsCompressing(true);
     setError(null);
-    const added: ImagePreview[] = [];
-    const failures: string[] = [];
-    try {
-      for (let i = 0; i < files.length; i++) {
-        setProcessing({ current: i + 1, total: files.length });
-        try {
-          const file = await compressImage(files[i], { beforeEncode: faceBlur.beforeEncode });
-          added.push({ file, preview: URL.createObjectURL(file) });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : '画像の処理に失敗しました';
-          console.error('Image processing error:', message);
-          failures.push(message);
-        }
-      }
-    } finally {
-      if (added.length > 0) setImages((prev) => [...prev, ...added]);
-      if (failures.length > 0) {
-        setError(failures.length === 1 ? failures[0] : `${failures[0]}（${failures.length} 枚）`);
-      }
-      setProcessing(null);
-      setIsCompressing(false);
+    const result = await imageIntake.add(files, setPhase);
+    if (!result) return;
+    if (result.added.length > 0) {
+      const added: ImagePreview[] = result.added.map((file) => ({ file, preview: URL.createObjectURL(file) }));
+      setImages((prev) => [...prev, ...added]);
     }
+    if (result.failures.length > 0) setError(formatFailures(result.failures, files.length));
+    setPhase(null);
+    setIsCompressing(false);
   }, []);
 
   // 画像ドロップゾーン
@@ -187,6 +199,8 @@ export default function SpotFormSheet({
     maxSize: 10 * 1024 * 1024, // 10MB
     noClick: false,
     noKeyboard: false,
+    // 処理の間は受け付けない (流れを 2 本にしない。カメラの入力も同じ)
+    disabled: isCompressing,
   });
 
   // カメラで撮影（モバイル用）
@@ -254,6 +268,10 @@ export default function SpotFormSheet({
     setPasscode('');
     setError(null);
     setLocationOverride(null);
+    // 閉じた中身で処理していた画像は、次に開いた画面に入れない (流れを止めるのと Worker を手放すのは、open の effect)
+    imageIntake.newSession();
+    setIsCompressing(false);
+    setPhase(null);
   };
 
   // ピン位置調整を要求
@@ -472,8 +490,9 @@ export default function SpotFormSheet({
               <div className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>
-                  顔をぼかしています...
-                  {processing && processing.total > 1 ? ` (${processing.current}/${processing.total})` : ''}
+                  {phase?.kind === 'loading'
+                    ? '顔をぼかす準備をしています...'
+                    : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
                 </span>
               </div>
             )}

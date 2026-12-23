@@ -98,7 +98,7 @@ afterEach(() => {
 
 describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
   describe('値', () => {
-    it('1 回の頼みは 60 秒まで待ち、読み込みは 1 回だけ読み直す (2 回まで)', () => {
+    it('1 枚のぼかしは 60 秒まで待ち、読み込みは (誤りのときだけ) 1 回だけ読み直す (2 回まで)', () => {
       expect(FACE_BLUR_TIMEOUT_MS).toBe(60_000);
       expect(FACE_BLUR_LOAD_ATTEMPTS).toBe(2);
     });
@@ -197,17 +197,40 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
       expect(workers).toHaveLength(2);
     });
 
-    it('読み込みが 60 秒を超えたら失敗として読み直し、それも超えたら FaceBlurError', async () => {
+    it('読み込みは時間で切らない (遅い回線でも、取り終えるまで待ち、取りかけを捨てない)', async () => {
       vi.useFakeTimers();
-      const blurrer = setup(() => 'hang');
-      const p = blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e);
-      await vi.advanceTimersByTimeAsync(59_999);
+      let ready!: () => void;
+      const slowInit: Behavior = (req) => {
+        if (req.type === 'init') {
+          ready = () => workers[0].onmessage?.({ data: { type: 'ready' } });
+          return 'hang';
+        }
+        return ok(req);
+      };
+      const blurrer = setup(slowInit);
+      const ctx = new FakeCtx(2, 2);
+      const p = blurrer.beforeEncode(asCtx(ctx), 2, 2);
+      await vi.advanceTimersByTimeAsync(10 * 60_000); // 10 分たっても
+      expect(workers).toHaveLength(1); // 取り直さない
+      expect(workers[0].terminated).toBe(0); // 捨てない
+      expect(ctx.reads).toBe(0);
+      ready(); // 取り終えた
+      await vi.advanceTimersByTimeAsync(0);
+      await p;
+      expect(ctx.puts).toHaveLength(1);
+    });
+
+    it('whenReady は読み込み終わるまで待ち、読み込めなければ (読み直し 1 回の後) FaceBlurError', async () => {
+      const good = setup(ok);
+      await expect(good.whenReady()).resolves.toBeUndefined();
       expect(workers).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(1);
+      await good.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      expect(workers).toHaveLength(1); // 読み込んだ Worker を使う
+
+      const bad = setup((req) => (req.type === 'init' ? { type: 'initError', message: 'offline' } : ok(req)));
+      const err = await bad.whenReady().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(FaceBlurError);
       expect(workers).toHaveLength(2);
-      expect(workers[0].terminated).toBe(1);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(await p).toBeInstanceOf(FaceBlurError);
     });
 
     it('1 枚のぼかしが 60 秒を超えたら FaceBlurError。その Worker は捨て、次の画像は新しく読み込む', async () => {
