@@ -13,10 +13,6 @@ import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 vi.mock('@/infrastructure/repositories', async () =>
   (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
 
-vi.mock('@/lib/r2/client', () => ({
-  uploadImage: vi.fn(),
-}));
-
 vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
 
 const { deleteSpot } = await import('@/app/actions/spot');
