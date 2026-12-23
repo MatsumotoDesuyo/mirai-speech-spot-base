@@ -18,7 +18,9 @@
  * - 手でぼかす流れの間 (画像と画像の間) と、流れが終わった後の少しの間は、shield が真で、透明な覆いを投稿の画面の上に置く。
  *   答えのボタンの二度押し・押しっぱなし・連打の後ろの押しは、覆いが受け止める (投稿の画面の中の物を押さない。
  *   投稿の画面を外側の押し・Esc で閉じないのは、投稿の画面の側。PR #127 のレビュー 2 回目の必須 1)。
+ *   覆いが押しを受け止めたら onShieldPress で知らせる (投稿の画面が、覆いを外す時を、そこから延ばす。同じレビューの 3 回目の推奨 2)。
  * - 高さの小さな画面 (640px 以下) では、説明の字を読み上げだけにし、ボタンを 40px にして、画像を出す所を広げる (同じレビューの推奨 2)。
+ *   代わりに、何をする画面かを 1 行の短い字で見せる (同じレビューの 3 回目の推奨 1)。
  */
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -93,7 +95,15 @@ function makePreview(image: ManualBlurImage): Preview {
   return { data: sctx.getImageData(0, 0, width, height).data, width, height, k };
 }
 
-export default function ManualBlurEditor({ controller, shield = false }: { controller: ManualBlurController; shield?: boolean }) {
+export default function ManualBlurEditor({
+  controller,
+  shield = false,
+  onShieldPress,
+}: {
+  controller: ManualBlurController;
+  shield?: boolean;
+  onShieldPress?: () => void;
+}) {
   const request = useSyncExternalStore(controller.subscribe, controller.current, () => null);
   if (!request) {
     // 手でぼかす画面が出ていない間の覆い (投稿の画面 (z-50) より上。押しは受け止めて、何もしない)
@@ -104,7 +114,10 @@ export default function ManualBlurEditor({ controller, shield = false }: { contr
         aria-hidden
         className="fixed inset-0 z-[60]"
         style={{ pointerEvents: 'auto', touchAction: 'none' }}
-        onPointerDown={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          onShieldPress?.();
+        }}
         onClick={(e) => e.preventDefault()}
       />,
       document.body,
@@ -302,6 +315,10 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
           顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、引いて囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
           {MANUAL_BLUR_POLICY.allowEmptyConfirm && '人が写っていない写真は「ぼかさずに付ける」で、ぼかさずに付けられます。'}
         </DialogDescription>
+        {/* 高さの小さな画面では、上の説明の代わりに、何をする画面かを 1 行で見せる (読み上げは上の説明) */}
+        <p aria-hidden className="hidden text-xs leading-4 text-zinc-300 [@media(max-height:640px)]:block">
+          顔とナンバーに触れるか囲むと、ぼかします
+        </p>
 
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <canvas
