@@ -2,7 +2,7 @@
  * 結合テスト: MySQL のリポジトリ (#73)。TEST_DB_* があるときだけ走る (testDb.ts)。
  *
  * 留めるもの: migration が platform と同じ権限の利用者で当たる、接続の照合順序と時刻帯、
- * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
+ * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、編集の途中の削除、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
  */
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -10,6 +10,8 @@ import { hasTestDb, resetSchema } from './testDb';
 import { getPool } from '@/infrastructure/db/pool';
 import { getSpotRepository, getApiKeyRepository, getApiAccessLogRepository } from '@/infrastructure/repositories';
 import { Spot } from '@/domain/models/spot/Spot';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
+import { describeError } from '@/lib/describeError';
 import { toDbDateTime, startOfTodayUtc } from '@/infrastructure/db/timestamps';
 
 const API_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?\+00:00$/;
@@ -130,13 +132,48 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(history[0].snapshot).toEqual(before);
     });
 
-    it('変える: 無い id と形の違う id は「データベースの更新に失敗しました」、履歴は残さない', async () => {
+    it('変える: id を返す。無い id は何も変えずに null (#121)、形の違う id は「データベースの更新に失敗しました」。履歴は変えた分だけ', async () => {
       const repo = getSpotRepository();
       const input = { title: 't', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [] };
-      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input))).rejects.toThrow('データベースの更新に失敗しました');
+      const { id } = await repo.insert(newSpot());
+
+      await expect(repo.update(Spot.forUpdate(id.toUpperCase(), input))).resolves.toEqual({ id }); // 小文字にして照らし、小文字の id を返す
+      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input))).resolves.toBeNull();
+      await repo.delete(id);
+      await expect(repo.update(Spot.forUpdate(id, input))).resolves.toBeNull(); // もう消した id
       await expect(repo.update(Spot.forUpdate('not-a-uuid', input))).rejects.toThrow('データベースの更新に失敗しました');
-      expect(await rows<RowDataPacket>('SELECT id FROM spot_history')).toHaveLength(0);
+      const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
+      expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
+      expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
     });
+
+    it('変える: 行の鍵を待つ間に行が消されると、何も変えずに null。UPDATE の履歴は無い (編集の途中の削除。#121)', async () => {
+      const repo = getSpotRepository();
+      const { id } = await repo.insert(newSpot());
+
+      // 3 つ目の接続で行を押さえ、編集が鍵を待つのを見てから、その接続で行を消して COMMIT する
+      const holder = await getPool().getConnection();
+      let update: Promise<{ id: string } | null>;
+      try {
+        await holder.beginTransaction();
+        await holder.query('SELECT id FROM spots WHERE id = ? FOR UPDATE', [id]);
+        update = repo.update(Spot.forUpdate(id, {
+          title: '編集', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
+        }));
+        await waitForStatementsOnSpots(1);
+        await holder.query('DELETE FROM spots WHERE id = ?', [id]);
+        await holder.commit();
+      } catch (err) {
+        await holder.rollback(); // 鍵を放す (待ちがそろわずに落ちたとき)
+        throw err;
+      } finally {
+        holder.release();
+      }
+
+      await expect(update).resolves.toBeNull();
+      expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
+      expect((await rows<RowDataPacket>('SELECT operation FROM spot_history')).map((r) => r.operation)).toEqual(['INSERT']);
+    }, 30_000); // 鍵を待つ文がそろわないとき (waitForStatementsOnSpots は 250 回問い合わせて投げる。問い合わせが遅いと 5 秒より長くかかる)、test の時間切れより先に、その誤りで落ちるように。上限は #120 の後のほかの test (30 秒) とそろえる
 
     it('変える: 途中で落ちたら ROLLBACK し、行も履歴も前のまま', async () => {
       const repo = getSpotRepository();
@@ -235,7 +272,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect([snap('DELETE').lat, snap('DELETE').lng]).toEqual([lat2, lng2]);
     });
 
-    it('一覧: 地図は created_at の新しい順、外の API は古い順。NULL の配列はそのまま (地図) と空 (ドメイン)', async () => {
+    it('一覧: created_at の新しい順。NULL の配列はそのまま (外部 API の古い順と、NULL の配列を Spot に直すのは use case。actions.test.ts と getSpotsApi.test.ts)', async () => {
       const repo = getSpotRepository();
       const first = await repo.insert(newSpot({ title: '一', bestTime: [], audienceAttributes: [], imageUrls: [] }));
       await sleep(5);
@@ -246,11 +283,6 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(map[1].best_time).toBeNull();
       expect(map[1].audience_attributes).toBeNull();
       expect(map[1].images).toEqual([]);
-
-      const domain = await repo.findAll();
-      expect(domain.map((s) => s.id)).toEqual([first.id, second.id]);
-      expect(domain[0].bestTime.toNullable()).toBeNull();
-      expect(domain[1].createdAt).toMatch(API_TIME);
     });
 
     it('表の CHECK と JSON の形 (DB の側の守り)', async () => {
@@ -310,17 +342,14 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(ips[0].ip_address).toBeNull();
     });
 
-    it('無い鍵への記録は FK で入らないが、API の応答は変えない (記録の失敗は投げない)', async () => {
+    it('無い鍵への記録は FK で入らず、AccessLogWriteError を投げる (記録の失敗を飲み込まない。#119)', async () => {
       const logs = getApiAccessLogRepository();
-      const original = console.error;
-      const errors: string[] = [];
-      console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
-      try {
-        await expect(logs.insert({ apiKeyId: '00000000-0000-4000-8000-000000000000', responseStatus: 200, ipAddress: null })).resolves.toBeUndefined();
-      } finally {
-        console.error = original;
-      }
-      expect(errors.join('\n')).toContain('ER_NO_REFERENCED_ROW_2');
+      const err = await logs.insert({ apiKeyId: '00000000-0000-4000-8000-000000000000', responseStatus: 200, ipAddress: null }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AccessLogWriteError);
+      expect(describeError(err)).toBe('AccessLogWriteError (code: ER_NO_REFERENCED_ROW_2)');
       expect(await rows<RowDataPacket>('SELECT id FROM api_access_logs')).toHaveLength(0);
     });
   });

@@ -2,7 +2,7 @@
  * 振る舞いテスト: GetSpotsApi
  *
  * 仕様根拠:
- *   - UseCase: GetSpotsApi (UC-GA-01, UC-GA-02, UC-GA-E01 ~ UC-GA-E04)
+ *   - UseCase: GetSpotsApi (UC-GA-01, UC-GA-02, UC-GA-E01 ~ UC-GA-E06)
  *   - Rule: Authentication (R-AU-04)
  *   - Rule: RateLimit (R-RL-01, R-RL-02, R-RL-03)
  *   - Rule: SpotValidation (R-SV-04, R-SV-05, R-SV-06。UC-GA-02 で、DB の行を返すかを決める)
@@ -393,6 +393,96 @@ describe('GetSpotsApi', () => {
       } finally {
         consoleError.mockRestore();
       }
+    });
+  });
+
+  // ===========================================
+  // 鍵を照らせない・利用の記録を書けない (UC-GA-E05・UC-GA-E06。#119)
+  // ===========================================
+
+  describe('鍵を照らせない・利用の記録を書けない (#119)', () => {
+    let consoleError: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      // 想定外の誤りの記録 (stdout の 1 行) を、テストの出力に出さない。中身は observability/unexpectedErrors.test.ts で見る
+      consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+
+    it('UC-GA-E05: 鍵を照らす DB の誤りは、鍵の誤り (401) にせず 500。一覧を読まず、記録もしない', async () => {
+      repos.apiKey.failing = true;
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(repos.accessLog.inserted).toEqual([]);
+    });
+
+    it('UC-GA-E05: 鍵を照らせないときは、どの鍵でも 500 (無い鍵も 401 にならない)。鍵が無い要求は今のまま 401', async () => {
+      repos.apiKey.failing = true;
+
+      expect((await GET(createRequest({ 'X-API-Key': 'non-existent-key' }))).status).toBe(500);
+      // 鍵の header が無い要求は、DB に触れずに 401 (UC-GA-E01)
+      const missing = await GET(createRequest({}));
+      expect(missing.status).toBe(401);
+      expect((await missing.json()).error.code).toBe('INVALID_API_KEY');
+    });
+
+    it('UC-GA-E06 / R-RL-01: 成功の記録を書けなかったら、200 を返さずに 500。一覧を返さず、記録も残らない', async () => {
+      repos.accessLog.failingWrite = true;
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+      expect(body.features).toBeUndefined();
+      expect(repos.accessLog.inserted).toEqual([]);
+    });
+
+    it('UC-GA-E06 / R-RL-01: 数え直しで上限に達していて、その 429 の記録を書けなかったときも 500 (同じ 1 歩の中)', async () => {
+      repos.accessLog.todayCount = 9;
+      repos.accessLog.recountedCount = 10;
+      repos.accessLog.failingWrite = true;
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+
+      expect(response.status).toBe(500);
+      expect((await response.json()).error.code).toBe('INTERNAL_ERROR');
+      expect(repos.accessLog.inserted).toEqual([]);
+    });
+
+    it('UC-GA-E06 / UC-GA-E04: 前の確かめで上限を超えた要求は、429 の記録を書けなくても 429 (上限の数えに入らない記録)', async () => {
+      repos.accessLog.todayCount = 10;
+      repos.accessLog.failingWrite = true;
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+      const body = await response.json();
+
+      expect(response.status).toBe(429);
+      expect(body.error.code).toBe('RATE_LIMIT_EXCEEDED');
+      expect(body.features).toBeUndefined();
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(repos.accessLog.inserted).toEqual([]);
+    });
+
+    it('UC-GA-E06: 前の確かめの 429 の記録で、記録を書けなかった誤り (AccessLogWriteError) でない誤りは、429 にせず 500 (PR #128 のレビュー 1 回目の任意 1)', async () => {
+      repos.accessLog.todayCount = 10;
+      // 記録の失敗でない誤り (コードの誤りなど)。429 のまま受け止めてよいのは、記録を書けなかった誤りだけ
+      repos.accessLog.insert = async () => {
+        throw new TypeError('記録の誤りでない誤り');
+      };
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
     });
   });
 

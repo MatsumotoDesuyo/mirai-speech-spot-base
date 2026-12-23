@@ -1,6 +1,7 @@
 /** api_keys のリポジトリ (platform の MySQL。#73) */
 import { randomUUID } from 'node:crypto';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { ApiKeyLookupError } from '../../domain/repositories/IApiKeyRepository';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '../../domain/repositories/IApiKeyRepository';
 import { startOfTodayUtc, toApiTimestamp, toDbDateTime } from '../db/timestamps';
 
@@ -44,10 +45,10 @@ export class MySqlApiKeyRepository implements IApiKeyRepository {
         [keyHash],
       );
       const row = rows[0];
-      // 前と同じく、無いときと DB の失敗は null (鍵が無い扱い)
       return row ? { id: row.id, appName: row.app_name, isActive: row.is_active === 1 } : null;
-    } catch {
-      return null;
+    } catch (err) {
+      // 照らせなかったことを、鍵が無いこと (null) にしない。外部 API は 401 にせず 500 にする (#119。前は null で 401 だった)
+      throw new ApiKeyLookupError('An internal error occurred.', { cause: err });
     }
   }
 

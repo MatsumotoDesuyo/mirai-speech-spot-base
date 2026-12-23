@@ -81,9 +81,12 @@ export async function GET(request: NextRequest) {
       return errorResponse(403, 'API_KEY_DISABLED', err.message);
     }
     if (err instanceof RateLimitExceededError) {
+      // 上限を超えた要求の 429 の記録を書けなかったときは、429 のまま返し、記録の失敗を想定外の誤りとして送る (UC-GA-E06。#119)
+      if (err.recordError) reportUnexpectedError('api-v1-spots', err.recordError);
       return errorResponse(429, 'RATE_LIMIT_EXCEEDED', err.message);
     }
-    // 想定外の誤り。理由はサーバーの記録と Sentry にだけ送り、応答には決まった文言を返す (#88)
+    // 想定外の誤り。理由はサーバーの記録と Sentry にだけ送り、応答には決まった文言を返す (#88)。
+    // 鍵を照らせなかったとき (ApiKeyLookupError) と、利用の記録を書けなかったとき (AccessLogWriteError) もここ (UC-GA-E05・E06。#119)
     reportUnexpectedError('api-v1-spots', err);
     return errorResponse(500, 'INTERNAL_ERROR', 'An internal error occurred.');
   }

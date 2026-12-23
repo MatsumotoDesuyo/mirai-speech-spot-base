@@ -28,7 +28,10 @@ export class AdminAuthenticationError extends Error {
   readonly name = 'AdminAuthenticationError';
 }
 
-/** 消すスポットが無い (打ち間違い・もう消した id など)。入力の誤りとして扱い、Sentry に送らない (#107) */
+/**
+ * 消す・変えるスポットが無い。削除 (打ち間違い・もう消した id など。#107) と、編集 (編集の途中で消された。UpdateSpotUseCase。#121) の両方で使う。
+ * 文言は、投げる use case がそれぞれ渡す。入力の誤りとして扱い、Sentry に送らない
+ */
 export class SpotNotFoundError extends Error {
   readonly name = 'SpotNotFoundError';
 }

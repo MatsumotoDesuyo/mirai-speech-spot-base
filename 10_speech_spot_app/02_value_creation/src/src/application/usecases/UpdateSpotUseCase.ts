@@ -6,6 +6,7 @@ import {
   assertImageUrlList,
   assertImageUrlsUnderPublicUrl,
 } from './CreateSpotUseCase';
+import { SpotNotFoundError } from './DeleteSpotUseCase';
 import { ValidationError } from '@/domain/models/ValidationError';
 import { assertSpotIdFormat } from '@/domain/models/spot/SpotId';
 
@@ -74,6 +75,11 @@ export class UpdateSpotUseCase {
       images: allImages,
     });
 
-    return this.spotRepository.update(spot);
+    // UC-US-E02: 行が無ければ (編集の途中で消されたなど)、リポジトリは何も変えずに null を返す (#121)
+    const result = await this.spotRepository.update(spot);
+    if (!result) {
+      throw new SpotNotFoundError('このスポットは削除されたため、保存できませんでした');
+    }
+    return result;
   }
 }

@@ -146,7 +146,7 @@ describe('UpdateSpot', () => {
       expect(repos.spot.updated).toHaveLength(0);
     });
 
-    it('UC-US-E02: スポットIDが未指定の場合はエラーが返される', async () => {
+    it('スポットIDが未指定の場合はエラーが返される (入力の検査。仕様の UC-US-E02 の「どのスポットにも当たらない id」とは別)', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         existingImages: [],
@@ -155,6 +155,31 @@ describe('UpdateSpot', () => {
       const result = await updateSpot(formData);
 
       expect(result.success).toBe(false);
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E02: 編集の途中で削除されたスポット (行の無いスポットID) の更新は、保存できなかったことを返して拒否される', async () => {
+      repos.spot.missingIds.add(SPOT_ID);
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
+        existingImages: [],
+      }));
+
+      expect(result).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E02 / R-AU-01: パスコードが不正なら、行の無いスポットIDでもパスコードの文言だけを返す (スポットがあるかを見せない)', async () => {
+      repos.spot.missingIds.add(SPOT_ID);
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: SPOT_ID,
+        passcode: 'wrong-passcode',
+        existingImages: [],
+      }));
+
+      expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
       expect(repos.spot.updated).toHaveLength(0);
     });
 

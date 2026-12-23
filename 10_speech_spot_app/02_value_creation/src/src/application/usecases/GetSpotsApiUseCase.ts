@@ -1,5 +1,6 @@
 import { ApiKeyValue } from '@/domain/models/api-key/ApiKeyValue';
 import type { IApiKeyRepository } from '@/domain/repositories/IApiKeyRepository';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import type { IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
 import type { ISpotRepository, SpotListItem } from '@/domain/repositories/ISpotRepository';
 import { Spot } from '@/domain/models/spot/Spot';
@@ -44,7 +45,7 @@ export class GetSpotsApiUseCase {
       throw new InvalidApiKeyError('X-API-Key header is required.');
     }
 
-    // UC-GA-E02: APIキー検証
+    // UC-GA-E02: APIキー検証 (照らせなかったとき (ApiKeyLookupError) は、鍵の誤りにせず、そのまま投げる。UC-GA-E05。#119)
     const keyHash = ApiKeyValue.hashOf(rawApiKey);
     const keyRecord = await this.apiKeyRepository.findByHash(keyHash);
     if (!keyRecord) {
@@ -59,18 +60,25 @@ export class GetSpotsApiUseCase {
     // R-RL-01: レート制限チェック (前の確かめ。錠を取らない。上限に達した後の要求は、一覧を読まずに 429)
     const todayCount = await this.accessLogRepository.countTodaySuccessful(keyRecord.id);
     if (todayCount >= DAILY_RATE_LIMIT) {
-      // 超過もログ記録
-      await this.accessLogRepository.insert({
-        apiKeyId: keyRecord.id,
-        responseStatus: 429,
-        ipAddress,
-      });
-      throw rateLimitExceeded();
+      // 超過もログ記録。この 429 の記録は上限の数えに入らないので、書けなくても 429 を返す。
+      // 書けなかったことは RateLimitExceededError に添え、route が想定外の誤りとして送る (UC-GA-E06。#119)
+      let recordError: AccessLogWriteError | undefined;
+      try {
+        await this.accessLogRepository.insert({
+          apiKeyId: keyRecord.id,
+          responseStatus: 429,
+          ipAddress,
+        });
+      } catch (err) {
+        if (!(err instanceof AccessLogWriteError)) throw err;
+        recordError = err;
+      }
+      throw rateLimitExceeded(recordError);
     }
 
     // スポットデータ取得 (UC-GA-02。#76。落ちたら 500 で、成功を記録しない。R-RL-01 の「500 は数えない」)
     // 行の形のまま読み (findAllForMap は新しい順)、古い順に 1 行ずつ Spot に直す。保存の検査に通らない行は飛ばす
-    // (findAll は、検査に通らない行が 1 つでもあると全体で投げるので使わない)
+    // (前のリポジトリの findAll は、検査に通らない行が 1 つでもあると全体で投げたので使わなかった。findAll は #121 で消した)
     const rows = await this.spotRepository.findAllForMap();
     const spots: Spot[] = [];
     const skipped: SkippedSpot[] = [];
@@ -81,7 +89,8 @@ export class GetSpotsApiUseCase {
     }
 
     // R-RL-01: 数え直して記録する。同じ鍵の要求を 1 本ずつに並べるので、同時に届いた要求でも 200 は上限を超えない (#78)。
-    // 前の確かめの後に、ほかの要求が上限に達していたら、429 として記録して 429
+    // 前の確かめの後に、ほかの要求が上限に達していたら、429 として記録して 429。
+    // 記録を書けなかったら (AccessLogWriteError)、そのまま投げる (500。記録の無い 200 を返さない。UC-GA-E06。#119)
     const outcome = await this.accessLogRepository.recordWithinDailyLimit({
       apiKeyId: keyRecord.id,
       ipAddress,
@@ -95,8 +104,8 @@ export class GetSpotsApiUseCase {
   }
 }
 
-function rateLimitExceeded(): RateLimitExceededError {
-  return new RateLimitExceededError(`Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`);
+function rateLimitExceeded(recordError?: AccessLogWriteError): RateLimitExceededError {
+  return new RateLimitExceededError(`Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`, recordError);
 }
 
 /**
@@ -165,4 +174,15 @@ export class ApiKeyDisabledError extends Error {
 
 export class RateLimitExceededError extends Error {
   readonly name = 'RateLimitExceededError';
+
+  /**
+   * @param recordError 前の確かめで上限を超えた要求の 429 の記録を、書けなかったときの誤り (#119)。
+   *   上限の数えに入らない記録なので、応答は 429 のまま。route が想定外の誤りとして送る
+   */
+  constructor(
+    message: string,
+    readonly recordError?: AccessLogWriteError,
+  ) {
+    super(message);
+  }
 }
