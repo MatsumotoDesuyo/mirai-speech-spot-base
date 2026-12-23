@@ -69,7 +69,7 @@ src/
 │   │   ├── sentryEvent.test.ts
 │   │   ├── sentrySpans.test.ts
 │   │   └── serverTiming.test.ts
-│   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは skipped）
+│   ├── integration/                 # 結合テスト（TEST_DB_* があるときだけ。CIでは結合テストのステップで走る）
 │   │   └── mysql/
 │   │       ├── testDb.ts
 │   │       ├── repositories.test.ts
@@ -200,7 +200,8 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形、切り
 
 MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MySQL につないで留める（#73）。
 
-- **走るとき**: 環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD`・`TEST_DB_NAME` が全部あるときだけ。無ければ skipped（**CIでは走らない**。CIで走らせるのは後の子。#48 §12）。
+- **走るとき**: 環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD`・`TEST_DB_NAME` が全部あるときだけ。無ければ skipped。
+- **CI**: `ci.yml` の `Lint, Type Check, Test & Build` が、service container の `mysql`（本番の mysqld と同じ版）に向けて、隔離の水準ごと（REPEATABLE READ・READ COMMITTED）に 1 回ずつ流す。skipped が 1 件でもあれば CI は落ちる（#120。形は [CICD.md](./CICD.md) の「MySQLの結合テスト」）。その前の `pnpm test` では skipped になる。
 - **宛先**: `127.0.0.1` か `localhost` だけ（テストが表を落として作り直すため。本番の `DB_*` とは名前を分けている）。テストのファイルは並べて走らせない（`vitest.config.ts` の `fileParallelism`）。
 - **用意**: [docs/setup.md](../../../../docs/setup.md) の Step 4 と同じ `mysql:8.4`（database `speech_spots` を `utf8mb4_0900_bin` で、利用者に platform と同じ9種の権限）。migration はテストが当て直す。
 - **留めるもの** (`integration/mysql/repositories.test.ts`):
@@ -215,7 +216,8 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
 - **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは応答を変えない。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
-- `mysql2` を上げる PR は、CIで走らないこの結合テストを手元で走らせ、結果を PR に書く（作り直したばかりの mysqld に入るので、RSA の公開鍵の受け渡しの道も通る）。
+- `mysql2` を上げる PR では、CI の結合テストが、作り直したばかりの mysqld に入る（run ごとに新しい mysqld なので、RSA の公開鍵の受け渡しの道も通る）。CI のログで結合テストが全件通ったことを見て、PR に書く（#120 の前は、手元で走らせる約束だった）。
+- **手元で並べて流すとき**: 1 件の test の上限は 30 秒（`vitest.config.ts` の `testTimeout`。既定の 5 秒から延ばした）。同じ作業 PC で vitest を何本も同時に流すと、CPU の取り合いで、子の process を起こす test（`convertTools.test.ts`）や、中で重いモジュールを読む test が 5 秒を超えて落ちた（#48 の J79。測りは #120 の PR）。
 
 ### 3.5. Sentry のテスト（Observability Tests）
 
@@ -275,8 +277,8 @@ pnpm test:coverage
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 4 | 23 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは skipped） | 4 | 29 |
-| **合計** | **35** | **370**（CIでは 341 が通り、29 が skipped） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 29 |
+| **合計** | **35** | **370**（CIの `pnpm test` では 341 が通り、29 が skipped。結合テストのステップで 29 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

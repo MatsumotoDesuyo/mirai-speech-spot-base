@@ -6,6 +6,10 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/__tests__/**/*.test.ts'],
+    // 1 件の test の上限 (既定は 5 秒)。上限は仕様ではなく、止まった test を見つけるための値。
+    // 手元で vitest を何本も同時に流すと (同じ作業 PC で複数の作業が test を流す)、CPU の取り合いで、
+    // 中で重いモジュールを読む test や、ファイルの最初の test が 5 秒を超えて落ちた (#48 の J79。#120 の測り)。CI は 1 本で流すので、ふだんは 1 秒前後
+    testTimeout: 30_000,
     // MySQL の結合テスト (TEST_DB_* があるときだけ走る) は、同じ DB の表を作り直すので、ファイルを並べて走らせない (#73)
     fileParallelism: !process.env.TEST_DB_HOST,
     coverage: {
