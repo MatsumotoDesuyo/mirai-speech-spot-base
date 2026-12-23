@@ -65,7 +65,7 @@
 - **隔離の水準:** REPEATABLE READ（MySQL 8.4の既定。本番の見込み）とREAD COMMITTEDの2回流す（#78）。水準は `SET PERSIST transaction_isolation` でそろえ、読み直して違えば失敗にする
 - **skippedを落とす:** 結合テストは `TEST_DB_*` が欠けるとskippedになり、vitestは0で終わる。だから、JSONの報告で、件数が0より多く、全件が通り、skipped・todo・失敗が0であることを見る（件数は固定しない）
 - **`TEST_DB_*` は結合テストのステップにだけ置く:** ジョブに置くと、`vitest.config.ts` の `fileParallelism` で、ステップ4の全部のファイルが1本ずつ走る
-- **記録:** 用意のステップで、サーバーの版・`sql_mode`・時刻帯・文字の集合と照合順序・隔離の水準と、`app` の権限をlogに出す（本番の値と照らすため。本番の `sql_mode` はplatformに問い合わせ中。#120）
+- **記録:** 用意のステップで、サーバーの版・`sql_mode`・時刻帯・文字の集合と照合順序・隔離の水準と、`app` の権限をlogに出す（本番の値と照らすため。#120）。本番のサーバーの `sql_mode` は、イメージの既定と同じ（platformが2026-12-23に本番で読んだ。my-server#1101）。セッションの `sql_mode` は、アプリのpoolではサーバーの既定のままで、`testDb.ts` の接続（mysql2の既定の接続）では頭に `IGNORE_SPACE` が付く（poolは `src/infrastructure/db/pool.ts` の `flags: ['-IGNORE_SPACE']` で外す。結合テストの `repositories.test.ts` が、poolの接続に `IGNORE_SPACE` が無いことを見る）
 - **RSAの公開鍵の道:** runごとに新しいmysqldなので、結合テストの最初の接続（`testDb.ts` の `resetSchema` が作る接続）は、TLSなしでRSAの公開鍵を受け取って合言葉を送る道を通る（上の「DBの接続の5つ」）。アプリのpoolの接続は、合言葉のcacheが温まった後になるので、この道を通らない。poolの設定（`allowPublicKeyRetrieval` の足し忘れ）は `src/__tests__/infrastructure/dbPool.test.ts` が留める。用意のステップでは `app` でTCPに入らない（mysqlのCLIはTLSで入り、合言葉のcacheを温めてしまう）
 - **届く範囲:** 上の「判定の範囲」と同じ。このステップを消すPRは、その後の版で走るので、機械では止まらない（`.github/**` のMOの承認とレビューで守る）
 

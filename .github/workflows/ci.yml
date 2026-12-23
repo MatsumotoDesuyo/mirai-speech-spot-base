@@ -184,7 +184,7 @@ jobs:
           CREATE USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '$password' WITH MAX_USER_CONNECTIONS 20;
           GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON \`speech\_spots\`.* TO 'app'@'%';
           SQL
-          # 結合テストの前提に効くサーバーの値を記録に残す (本番の値と照らすため。sql_mode は platform に問い合わせ中。#120)
+          # 結合テストの前提に効くサーバーの値を記録に残す (本番の値と照らすため。#120)
           docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SELECT @@version, @@GLOBAL.sql_mode, @@GLOBAL.time_zone, @@system_time_zone, @@character_set_server, @@collation_server, @@GLOBAL.transaction_isolation\G"
           # -r: 字のまま出す (付けないと、表の形の出力が \ を \\ に逃がし、権限の database の名が違って見える)
           docker exec "$MYSQL_CONTAINER" mysql -uroot -r -e "SHOW GRANTS FOR 'app'@'%'"
