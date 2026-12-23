@@ -4,7 +4,7 @@
     "依存を上げる bot の設定 (#99 の J41。形は #99 の M1・M3 の MO の決め)。形は platform (my-server) と、同じ型のほかの repo の renovate.json に倣う。",
     "merge は本番に出る (build.yml → platform の deploy) ので、bot は自分で merge しない。PR の扱いは CICD.md の「依存の更新」。",
     "見るのは、アプリ (10_speech_spot_app/02_value_creation/src/。package.json・pnpm-lock.yaml・Dockerfile) と workflow (.github/workflows/) だけ (includePaths)。直下の package.json・package-lock.json (tools/ の workspace) は古い項が残っている (#48 の J33、#90 の D3) ので、直るまで見ない。ignorePaths に直下の package.json を書く形は使わない (ignorePaths は部分の文字列でも当たり、アプリの package.json まで外れる)。使う manager も、その 3 つの種類に絞る (enabledManagers)。",
-    "7 日 (minimumReleaseAge) が効くのは、Renovate が選ぶ版 (直接の依存、action、土台の tag と digest) だけ。上げた直接の依存が連れてくる推移的な依存の版は pnpm が解くので、7 日が効かない。merge する AI が、lock に足された版の公開の時刻を引いて確かめる (#99 の PR-1 と同じ形)。lock の作り直し (lockFileMaintenance) は、推移的な依存に 7 日を及ぼす形が決まるまで入れない (既定のまま切る。#99 の X1)。",
+    "公開から 7 日の決まり (platform の dependency-trust.md の「版の選び方」) は 2 つで守る。Renovate が選ぶ版 (直接の依存、action、土台の tag と digest) は、下の minimumReleaseAge。pnpm が解く版 (上げた直接の依存が連れてくる推移的な依存と、lock の作り直し) は、アプリの pnpm-workspace.yaml の minimumReleaseAge (#106)。Renovate は pnpm に年齢を渡さず (minimumReleaseAgePackageManagerSync は入れない)、pnpm が yaml を読んで解く。満たせないときは pnpm が止まる。週 1 の PR では、PR に artifact の誤りが付く。lock の作り直しでは、変わるファイルが 0 になるので PR が出ない (log に残るだけで、Dashboard にも並ばない。前の月の PR が開いたままなら、その PR に誤りが付く)。merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる (CICD.md の「依存の更新」)。",
     "PR の本文に上流の release notes を写さない (fetchChangeLogs: off)。notes に勧告の番号が書かれていると、public の PR に載るため。この repo は、勧告の番号を public の Issue・PR に書かない (bot が書くときも同じに扱う。#99 の PR-2 のレビュー 1 回目の推奨 1)。changelog は、レビュアーが上流で読む。"
   ],
   "extends": ["config:recommended", ":timezone(Asia/Tokyo)"],
@@ -26,6 +26,17 @@
     "description": "脆弱性の PR (勧告に当たる包みの名・版・勧告の番号を public の PR に書く) を作らない (MO の決め、#99 の M3)。この repo は、依存の脆弱性の細部を public に書かない (CLAUDE.md・SECURITY.md)。知るのは Dependabot alerts (repo の設定。admin だけが見る) で、直す PR は手で作る。上げる PR は、下の週 1 の組で来る",
     "enabled": false
   },
+  "lockFileMaintenance": {
+    "description": [
+      "lock の作り直し (lock を消して pnpm に解き直させる PR。package.json は変えず、推移的な依存と、範囲 (^ など) で書いた直接の依存の lock の版を、範囲の内の公開から 7 日以上の新しい版にまとめて上げる。本番の直接の依存も動く)。入れるのは MO の決め (#106 の M1)。",
+      "月 1 回、第 1 土曜の 7 時 (JST) より前 (日と曜日の両方を書くと、両方に当たる日だけになる)。Dashboard の承認は挟まず、月 1 の PR で来る (要らない月は閉じる)。自動の merge はしない (上の automerge: false のまま)。",
+      "Renovate の待ち (minimumReleaseAge) は、この型だけ外す。作り直しには公開の時刻が無いので、外さないと、PR は作られるが、上の timestamp-required で renovate/stability-days の印が pending のまま付き、platform の merge の条件 (gh pr checks がすべて成功) を満たせない (PR #118 のレビュー 1 回目の推奨 2)。7 日は pnpm が守る (Renovate は lock だけを消して、アプリのフォルダで pnpm install --lockfile-only を流し、pnpm がアプリの pnpm-workspace.yaml を読む)。",
+      "pnpm が 7 日を満たせない月は、作り直しの PR が出ない (log に残るだけで、Dashboard にも並ばない)。第 1 土曜の後に PR が無い月を「上げるものが無い月」と読み違えない (PM が Dashboard と Renovate の log を見て、要るなら手元で同じ命令を流す)。CICD.md の「依存の更新」。"
+    ],
+    "enabled": true,
+    "schedule": ["* 0-6 1-7 * 6"],
+    "minimumReleaseAge": null
+  },
   "packageRules": [
     {
       "description": "Node の major は、本番 (Dockerfile の土台)・CI (ci.yml の node-version)・アプリの package.json の engines・@types/node を揃えて、手で上げる (Dockerfile のコメント、#80)。Renovate では上げない",
@@ -34,7 +45,7 @@
       "enabled": false
     },
     {
-      "description": "npm の minor と patch は、週 1 でまとめて 1 つの PR にする。範囲 (^ など) の書き方は既定のまま (lock のある repo では update-lockfile: 範囲の内なら lock だけを、Renovate が選んだ版を名指して上げる)。bump にすると、範囲を書き換えてから pnpm に解き直させるので、7 日未満の版が lock に入りうる (#99 の PR-2 のレビュー 1 回目の必須 1)。既定でも、範囲の外へ出る更新 (0.x の ^ の minor など) は範囲を書き換えて解き直すので、同じことが起こりうる。merge する AI が、lock の版の公開の時刻を引いて拾う",
+      "description": "npm の minor と patch は、週 1 でまとめて 1 つの PR にする。範囲 (^ など) の書き方は既定のまま (lock のある repo では update-lockfile: 範囲の内なら lock だけを、Renovate が選んだ版を名指して上げる)。範囲を書き換えてから pnpm に解き直させる形 (bump と、既定でも範囲の外へ出る更新 (0.x の ^ の minor など)) では、Renovate が選んだ版より新しい版が lock に入りうる。前は 7 日未満の版も入りえた (#99 の PR-2 のレビュー 1 回目の必須 1) が、今は pnpm が yaml の 7 日で解く (#106)。merge する AI は、lock の版の公開の時刻も引いて確かめる",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm minor-and-patch"
