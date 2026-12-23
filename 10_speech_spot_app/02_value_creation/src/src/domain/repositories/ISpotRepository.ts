@@ -23,7 +23,8 @@ export interface SpotListItem {
 
 export interface ISpotRepository {
   insert(spot: Spot): Promise<{ id: string }>;
-  update(spot: Spot): Promise<{ id: string }>;
+  /** 変えたら id を返す。行が無ければ (編集の途中で消されたなど) 何も変えずに null (UC-US-E02。#121) */
+  update(spot: Spot): Promise<{ id: string } | null>;
   /** 消したら true。行が無ければ何も変えずに false (UC-DS-E02。#107) */
   delete(spotId: string): Promise<boolean>;
   /** 地図の頁と外部 API (#76) のための一覧。作った日時の新しい順 (UC-BM-05)。保存の検査は通さない */

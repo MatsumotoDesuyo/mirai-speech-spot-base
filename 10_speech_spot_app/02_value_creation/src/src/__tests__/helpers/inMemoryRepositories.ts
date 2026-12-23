@@ -20,11 +20,14 @@ import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/reposi
 export class InMemorySpotRepository implements ISpotRepository {
   /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
   readonly inserted: Record<string, unknown>[] = [];
-  /** update に渡された Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`) */
+  /** update で変えた Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`)。行の無い id は積まない */
   readonly updated: { id: string; record: Record<string, unknown> }[] = [];
   /** delete で消した id (行の無い id は積まない) */
   readonly deleted: string[] = [];
-  /** 行の無い id。delete は何も変えずに false を返す (本物と同じく、小文字にして照らす。#107) */
+  /**
+   * 行の無い id (本物と同じく、小文字にして照らす)。何も変えずに、delete は false (#107)、update は null を返す
+   * (編集の途中で消された形。#121)
+   */
   readonly missingIds = new Set<string>();
   /** findAllForMap が返すもの */
   mapItems: SpotListItem[] = [];
@@ -39,8 +42,9 @@ export class InMemorySpotRepository implements ISpotRepository {
     return { id: this.nextId };
   }
 
-  async update(spot: Spot): Promise<{ id: string }> {
+  async update(spot: Spot): Promise<{ id: string } | null> {
     if (this.failing) throw new Error('データベースの更新に失敗しました');
+    if (this.missingIds.has(spot.id.toLowerCase())) return null;
     this.updated.push({ id: spot.id, record: spot.toUpdateRecord() });
     return { id: spot.id };
   }

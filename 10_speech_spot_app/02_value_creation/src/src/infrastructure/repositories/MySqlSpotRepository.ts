@@ -111,14 +111,14 @@ export class MySqlSpotRepository implements ISpotRepository {
     return { id };
   }
 
-  async update(spot: Spot): Promise<{ id: string }> {
+  async update(spot: Spot): Promise<{ id: string } | null> {
     const id = spot.id.toLowerCase();
     const record = spot.toUpdateRecord() as unknown as SpotRecord; // updated_at は送らず、DB の時計で進める
     try {
       if (!UUID.test(id)) throw new Error('id の形が違う');
-      await inTransaction(this.pool, async (connection) => {
+      return await inTransaction(this.pool, async (connection) => {
         const before = await this.lockRow(connection, id);
-        if (!before) throw new Error('行が無い');
+        if (!before) return null; // 無い id (編集の途中で消されたなど) は、何も変えずに null (呼び手が「削除されたため、保存できませんでした」として拒む。#121)
         await this.writeHistory(connection, before, 'UPDATE');
         await connection.execute(
           `UPDATE spots
@@ -138,11 +138,11 @@ export class MySqlSpotRepository implements ISpotRepository {
             id,
           ],
         );
+        return { id };
       });
     } catch (err) {
       throw new Error('データベースの更新に失敗しました', { cause: err });
     }
-    return { id };
   }
 
   async delete(spotId: string): Promise<boolean> {

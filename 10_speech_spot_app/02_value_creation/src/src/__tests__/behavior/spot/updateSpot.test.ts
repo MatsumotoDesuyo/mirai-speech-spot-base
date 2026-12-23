@@ -158,6 +158,31 @@ describe('UpdateSpot', () => {
       expect(repos.spot.updated).toHaveLength(0);
     });
 
+    it('UC-US-E02: 編集の途中で削除されたスポット (行の無いスポットID) の更新は、保存できなかったことを返して拒否される', async () => {
+      repos.spot.missingIds.add(SPOT_ID);
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
+        existingImages: [],
+      }));
+
+      expect(result).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E02 / R-AU-01: パスコードが不正なら、行の無いスポットIDでもパスコードの文言だけを返す (スポットがあるかを見せない)', async () => {
+      repos.spot.missingIds.add(SPOT_ID);
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: SPOT_ID,
+        passcode: 'wrong-passcode',
+        existingImages: [],
+      }));
+
+      expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
     it('UC-US-E04: スポットIDの形が正しくない場合は、リポジトリに渡さずに拒否される', async () => {
       for (const spotId of [
         'existing-spot-id',
