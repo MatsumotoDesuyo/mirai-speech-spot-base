@@ -68,10 +68,10 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
   describe('新しい key', () => {
     it('spots/<13 桁の時刻>-<UUID か 32 桁の 16 進>.jpg (compressImage が付ける名と同じ形)', () => {
-      expect(newKeyOf(1798043003500, '1ad6816a-52c7-45e0-959a-eb4aa98bfafd.jpg')).toBe('spots/1798043003500-1ad6816a-52c7-45e0-959a-eb4aa98bfafd.jpg');
+      expect(newKeyOf(1798043003500, '12345678-1234-4123-8123-123456789abc.jpg')).toBe('spots/1798043003500-12345678-1234-4123-8123-123456789abc.jpg');
       expect(newKeyOf(1798043003500, '0123456789abcdef0123456789abcdef.jpg')).toMatch(NEW_KEY_RE);
       expect(() => newKeyOf(1798043003500, 'IMG_0001.jpg')).toThrow();
-      expect(() => newKeyOf(1798043003500, '1ad6816a-52c7-45e0-959a-eb4aa98bfafd.png')).toThrow();
+      expect(() => newKeyOf(1798043003500, '12345678-1234-4123-8123-123456789abc.png')).toThrow();
       expect(NEW_KEY_RE.test('spots/1700000000001-IMG_1.jpg')).toBe(false);
     });
   });
