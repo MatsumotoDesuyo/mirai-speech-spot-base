@@ -6,9 +6,13 @@
  * - 鍵を照らす DB の誤りを、鍵が無いこと (null) にせず、ApiKeyLookupError で投げる (GetSpotsApi の UC-GA-E05)
  * - 利用の記録を書けない誤りを飲み込まず、AccessLogWriteError で投げる。数え直しの取引では COMMIT せずに ROLLBACK し、
  *   接続を返す (UC-GA-E06、RateLimit の R-RL-01)
- * - どの execute でも、SQL の `?` の数と渡す値の数が同じ。DB の接続の道具 (mysql2 3.25) は値が `?` より多いと送る前に
- *   RangeError を投げる。前はその誤りが記録の書き込みで飲み込まれ、本物の MySQL の結合テストでしか捕まらなかった
- *   (PR #113 のレビュー 2 回目の変異 MX6・MX7)。偽物は、多いときも少ないときも投げる (道具より厳しく照らす)
+ * - どの execute でも、SQL の `?` の数と渡す値の数が同じで、値に undefined が無い。本物では次のとおり落ちる
+ *   (mysql2 3.25 を MySQL 8.4 に繋いで読んだ。PR #128 のレビュー 1 回目):
+ *   - 値が `?` より多い: 道具が送る前に RangeError を投げる
+ *   - 値が `?` より少ない・0 個: 道具は送り、サーバーが ER_WRONG_ARGUMENTS を返す
+ *   - 値に undefined がある: 道具が送る前に TypeError を投げる (SQL の NULL は JS の null で渡す)
+ *   前はこれらの誤りが記録の書き込みで飲み込まれ、本物の MySQL の結合テストでしか捕まらなかった
+ *   (PR #113 のレビュー 2 回目の変異 MX6・MX7)。偽物は、DB に繋がずに 3 つとも投げる (少ないときはサーバーの代わりに投げる)
  * - 本物の DB の接続の道具で、DB に届かない (閉じた口) ときも同じ型と code になる (DB には繋がない)
  * 本物の SQL の誤り (列・型・FK・錠の順) は、MySQL の結合テスト (integration/mysql) が留める。
  */
@@ -34,6 +38,8 @@ class FakeDb {
   readonly calls: { sql: string; values: unknown[] }[] = [];
   /** `?` の数と値の数が違った execute */
   readonly mismatches: { sql: string; expected: number; received: number }[] = [];
+  /** 値に undefined があった execute (何番目の値か) */
+  readonly undefinedValues: { sql: string; index: number }[] = [];
   /** 取引の接続で起きたこと (順に) */
   readonly events: string[] = [];
   /** 当てはまる SQL の execute を、この誤りで落とす */
@@ -51,6 +57,11 @@ class FakeDb {
     if (expected !== values.length) {
       this.mismatches.push({ sql, expected, received: values.length });
       throw new RangeError(`Too many or too few bind parameters: expected ${expected}, received ${values.length}`);
+    }
+    const index = values.findIndex((v) => v === undefined);
+    if (index >= 0) {
+      this.undefinedValues.push({ sql, index });
+      throw new TypeError('Bind parameters must not contain undefined');
     }
     if (this.failOn && this.failOn.pattern.test(sql)) throw this.failOn.error;
     return [this.respond(sql), []];
@@ -248,15 +259,34 @@ describe('MySqlApiAccessLogRepository の誤りの扱い (#119)', () => {
   });
 });
 
-describe('execute の値の数 (#119。PR #113 のレビュー 2 回目の MX6・MX7)', () => {
-  it('偽物は、`?` の数と値の数が違う execute を投げて記録する (対照)', async () => {
+describe('execute の値の数と undefined (#119。PR #113 のレビュー 2 回目の MX6・MX7、PR #128 のレビュー 1 回目の推奨 2)', () => {
+  it('偽物は、`?` の数と値の数が違う execute と、値に undefined がある execute を投げて記録する (対照)', async () => {
     const db = new FakeDb();
     await expect(db.execute('SELECT ? AS a', [1, 2])).rejects.toThrow(RangeError);
     await expect(db.execute('SELECT ?, ? AS a', [1])).rejects.toThrow(RangeError);
+    await expect(db.execute('SELECT ?, ? AS a', [1, undefined])).rejects.toThrow(TypeError);
+    // SQL の NULL (JS の null) は通す
+    await expect(db.execute('SELECT ?, ? AS a', [1, null])).resolves.toBeDefined();
     expect(db.mismatches).toHaveLength(2);
+    expect(db.undefinedValues).toEqual([{ sql: 'SELECT ?, ? AS a', index: 1 }]);
   });
 
-  it('2 つのリポジトリのどの execute も、SQL の `?` の数と値の数が同じ (7 つの文を全部通す)', async () => {
+  it('IP の無い記録 (R-RL-03 の「IP なし」) は、値を undefined にせず null で渡す (前の確かめの 429 と、数え直しの記録の両方)', async () => {
+    const db = new FakeDb();
+    const logs = new MySqlApiAccessLogRepository(db.pool());
+
+    await logs.insert({ apiKeyId: KEY_ID, responseStatus: 429, ipAddress: null });
+    await logs.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 });
+
+    const inserts = db.calls.filter((c) => c.sql.startsWith('INSERT INTO api_access_logs'));
+    expect(inserts.map((c) => c.values.slice(1))).toEqual([
+      [KEY_ID, 429, null],
+      [KEY_ID, 200, null],
+    ]);
+    expect(db.undefinedValues).toEqual([]);
+  });
+
+  it('2 つのリポジトリのどの execute も、SQL の `?` の数と値の数が同じで、値に undefined が無い (7 つの文を全部通す)', async () => {
     const db = new FakeDb();
     const keys = new MySqlApiKeyRepository(db.pool());
     const logs = new MySqlApiAccessLogRepository(db.pool());
@@ -270,6 +300,7 @@ describe('execute の値の数 (#119。PR #113 のレビュー 2 回目の MX6�
     await logs.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 });
 
     expect(db.mismatches).toEqual([]);
+    expect(db.undefinedValues).toEqual([]);
     // 鍵の 4 つ (作る・hash で引く・一覧・切り替え) と、記録の 3 つ (数え・記録・錠)。数えは前の確かめと数え直しで同じ文
     expect(new Set(db.calls.map((c) => c.sql)).size).toBe(7);
   });

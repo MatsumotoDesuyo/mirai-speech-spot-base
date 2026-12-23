@@ -471,6 +471,19 @@ describe('GetSpotsApi', () => {
       expect(response.headers.get('Cache-Control')).toBe('no-store');
       expect(repos.accessLog.inserted).toEqual([]);
     });
+
+    it('UC-GA-E06: 前の確かめの 429 の記録で、記録を書けなかった誤り (AccessLogWriteError) でない誤りは、429 にせず 500 (PR #128 のレビュー 1 回目の任意 1)', async () => {
+      repos.accessLog.todayCount = 10;
+      // 記録の失敗でない誤り (コードの誤りなど)。429 のまま受け止めてよいのは、記録を書けなかった誤りだけ
+      repos.accessLog.insert = async () => {
+        throw new TypeError('記録の誤りでない誤り');
+      };
+
+      const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    });
   });
 
   // ===========================================
