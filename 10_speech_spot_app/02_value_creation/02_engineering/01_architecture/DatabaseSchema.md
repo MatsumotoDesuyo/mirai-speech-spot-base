@@ -99,13 +99,16 @@ platform の利用者は trigger と stored function を作れないので、前
   ```bash
   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < src/db/migrations/0001_init.sql
   ```
-- 接続の `sql_mode` は、サーバーの既定のままで当てる (`mysql` の CLI の既定。`--ignore-spaces` (`-i`) と、`sql_mode` を変える `--init-command` を付けない)。`IGNORE_SPACE` は、関数の名と `(` の間の空白の読みを変える (`COUNT (*)` が通るか、`count` を表の名に使えるか)。結合テスト (`testDb.ts`) も、サーバーの既定のままで当てる (#129)。
-  - 当てる前に、同じ CLI (同じ所の同じ選択肢) で次を流し、`1` であることを見る。`0` なら当てずに止まる (値は書き出さない)。
+- 接続の `sql_mode` は、サーバーの既定のままで当てる (`mysql` の CLI の既定。`--ignore-spaces` (`-i`) と、`sql_mode` を変える `--init-command`・`--init-command-add` を付けない)。`IGNORE_SPACE` は、関数の名と `(` の間の空白の読みを変える (`COUNT (*)` が通るか、`count` を表の名に使えるか)。結合テスト (`testDb.ts`) も、サーバーの既定のままで当てる (#129)。
+  - 当てる前に、当てるときと同じ機械で、同じ OS の利用者のまま、同じ選択肢を付けて次を流す。CLI は、命令に書いた選択肢のほかに、その機械とその利用者の設定ファイル (`[client]`・`[mysql]` の組) から選択肢を読む。設定ファイルの `ignore-spaces` や `init-command` も、標準入力から当てる形に効く。だから、当てるときと同じ形で流さないと確かめにならない。出るのは `1` か `0` だけ (値は書き出さない)。
     ```bash
-    mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> -N -e 'SELECT @@SESSION.sql_mode = @@GLOBAL.sql_mode;'
+    mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> -N -e "SELECT @@SESSION.sql_mode = @@GLOBAL.sql_mode AND FIND_IN_SET('IGNORE_SPACE', @@SESSION.sql_mode) = 0;"
     ```
+  - `1` なら、接続はサーバーの既定のままで、`IGNORE_SPACE` も無い。そのまま当てる。
+  - `0` なら、当てずに止まる。次に、同じ機械・同じ利用者で `mysql --print-defaults` を流し、設定ファイルから入る選択肢に `--ignore-spaces` か、`sql_mode` を変える `--init-command` が無いかを見る (出力には設定ファイルの中身が出るので、どこにも貼らない)。あれば、その設定ファイルの持ち主 (platform) に問う。無いのに `0` なら、サーバーの既定 (`@@GLOBAL.sql_mode`) に `IGNORE_SPACE` が入っている見込みなので、platform に問う (サーバーの値は platform が読む。repo には書かない)。
 - DDL は transaction に入らない。途中で止まったら、`schema_migrations` と `SHOW TABLES` で、どこまで当たったかを読む。同じ版を 2 回当てると止まる (`CREATE TABLE` か、最後の `INSERT INTO schema_migrations`)。
 - 次の migration は `0002_<名前>.sql` の形で足し、最後に `INSERT INTO schema_migrations (version) VALUES ('0002');` を書く。`src/db/**` は全行 MO (`.claude/irreversible-paths`)。
+  - `DELIMITER` と、CLI だけの命令 (`source` や、`\` で始まる命令) を使わない。CLI は文ごとに送るが、結合テスト (`testDb.ts`) はファイルを 1 つの複数文の問い合わせで送るので、これらは結合テストで同じには当たらない (#129)。
 
 ## 手で変えるとき
 `spots` を SQL で直に変える・消すときは、アプリと同じく、同じ transaction で変える前の行の写しを `spot_history` に書く。
