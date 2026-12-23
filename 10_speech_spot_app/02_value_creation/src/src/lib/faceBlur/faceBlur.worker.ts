@@ -7,8 +7,8 @@
  *   画面の側は、progress が 30 秒来なければ、読み込みが止まったとみなす (PR #116 のレビュー 2 回目の必須 1)。
  */
 import * as ort from 'onnxruntime-web/wasm';
-import { applyP7 } from './p7';
-import { decodeYunet, faceToBlurRegion, toYunetInput, type YunetOutputs } from './yunet';
+import { blurFacesInPixels } from './pipeline';
+import type { YunetOutputs } from './yunet';
 import type { FaceBlurRequest, FaceBlurResponse } from './protocol';
 import { withFetchProgress } from './fetchProgress';
 
@@ -52,14 +52,15 @@ async function handle(req: FaceBlurRequest): Promise<void> {
   }
 
   try {
-    if (!session) throw new Error('model is not loaded');
+    const s = session;
+    if (!s) throw new Error('model is not loaded');
     const pixels = new Uint8ClampedArray(req.pixels);
-    const input = toYunetInput(pixels, req.width, req.height);
-    const outputs = await session.run({
-      [session.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]),
-    });
-    const faces = decodeYunet(outputs as unknown as YunetOutputs, input.width, input.height);
-    applyP7(pixels, req.width, req.height, faces.map(faceToBlurRegion));
+    // 手順は pipeline.ts (既にある画像を描き直す道具と同じ関数。#24)
+    const faces = await blurFacesInPixels(pixels, req.width, req.height, async (input) =>
+      (await s.run({
+        [s.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]),
+      })) as unknown as YunetOutputs,
+    );
     scope.postMessage({ type: 'done', id: req.id, pixels: pixels.buffer, faces: faces.length }, [pixels.buffer]);
   } catch (e) {
     scope.postMessage({ type: 'error', id: req.id, message: messageOf(e) });

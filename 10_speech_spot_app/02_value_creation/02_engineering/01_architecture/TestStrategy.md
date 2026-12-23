@@ -39,6 +39,7 @@ src/
 │   │   │   ├── faceBlur.test.ts
 │   │   │   ├── faceBlurDetect.test.ts
 │   │   │   ├── faceBlurP7.test.ts
+│   │   │   ├── faceBlurPipeline.test.ts
 │   │   │   ├── imageIntake.test.ts
 │   │   │   ├── imageIntakeManual.test.ts
 │   │   │   ├── lightboxBackground.test.ts
@@ -68,6 +69,7 @@ src/
 │   │   ├── apiRepositories.test.ts
 │   │   ├── convertTools.test.ts
 │   │   ├── dbPool.test.ts
+│   │   ├── existingImagesTool.test.ts
 │   │   ├── repositoriesEntry.test.ts
 │   │   └── timestamps.test.ts
 │   ├── observability/               # Sentry のテスト（init の options・送る数の抑え・起動・送る前の event。#88）
@@ -119,7 +121,7 @@ src/
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
-| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。手でぼかす画面の中身（`src/lib/manualBlur/`。#23 の PR-3。示した所の扱い（触れたときの大きさと形・囲み・選ぶ・消す・戻す）、指の扱い（1 本の指だけを見る・少し動いた触れは触れる。`gesture.ts`）、頼みと答え（画像が見えてから 0.6 秒（示さずに付ける答えは 1.5 秒）より後に始まった押しの答えだけを受ける。二度押し・押しっぱなし・連打）、確定した所だけを元の大きさでぼかす beforeEncode・0 か所の確定（G2）・付けない・閉じたとき・当てる所の失敗の文言）と、流れが手でぼかす画面に回すもの（自動でぼかせなかった画像だけ。読めない画像・読み込みを待つ間の「やめる」（G1）・自動でぼかせた画像は回さない。自動のぼかしは画面の操作では飛ばせない。付ける順・何枚目かの数）。投稿の画面の組み立て（`src/lib/spotImageIntake.ts`。`FaceBlurError` だけを回す・G1 の決め・付けないと止めたときは文言を出さない）は、本物のつなぎのまま留める。速くした P7 が前の実装と 1 画素も違わないこと（前の実装の写し `helpers/p7Reference.ts` と突き合わせる）。投稿の画面の側の残り（`SpotFormSheet.tsx` の位置の調整の見分け、`newSession`、「やめる」の手）と、手でぼかす画面の部品（`ManualBlurEditor.tsx`。ボタンの置き方と押せない間、手でぼかす流れの間と後の覆い・投稿の画面を閉じないこと、小さな画面）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 と PR #127 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts`、`behavior/spot/manualBlur.test.ts`、`behavior/spot/imageIntakeManual.test.ts` |
+| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。手でぼかす画面の中身（`src/lib/manualBlur/`。#23 の PR-3。示した所の扱い（触れたときの大きさと形・囲み・選ぶ・消す・戻す）、指の扱い（1 本の指だけを見る・少し動いた触れは触れる。`gesture.ts`）、頼みと答え（画像が見えてから 0.6 秒（示さずに付ける答えは 1.5 秒）より後に始まった押しの答えだけを受ける。二度押し・押しっぱなし・連打）、確定した所だけを元の大きさでぼかす beforeEncode・0 か所の確定（G2）・付けない・閉じたとき・当てる所の失敗の文言）と、流れが手でぼかす画面に回すもの（自動でぼかせなかった画像だけ。読めない画像・読み込みを待つ間の「やめる」（G1）・自動でぼかせた画像は回さない。自動のぼかしは画面の操作では飛ばせない。付ける順・何枚目かの数）。投稿の画面の組み立て（`src/lib/spotImageIntake.ts`。`FaceBlurError` だけを回す・G1 の決め・付けないと止めたときは文言を出さない）は、本物のつなぎのまま留める。速くした P7 が前の実装と 1 画素も違わないこと（前の実装の写し `helpers/p7Reference.ts` と突き合わせる）。Worker の中の手順（入力 → 推論 → 箱 → P7）は `pipeline.ts` の 1 つの関数で、前の Worker の手順と画素も箱も同じこと、既にある画像を描き直す道具（`tools/existing-images`。#24・#26）の頁も同じ関数と `compressImage` を呼ぶこと（`faceBlurPipeline.test.ts`）。投稿の画面の側の残り（`SpotFormSheet.tsx` の位置の調整の見分け、`newSession`、「やめる」の手）と、手でぼかす画面の部品（`ManualBlurEditor.tsx`。ボタンの置き方と押せない間、手でぼかす流れの間と後の覆い・投稿の画面を閉じないこと、小さな画面）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 と PR #127 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlurPipeline.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts`、`behavior/spot/manualBlur.test.ts`、`behavior/spot/imageIntakeManual.test.ts` |
 | VD-LB | 画像の拡大表示（Lightbox）の背景のタップの判定（ユースケースではない。UC-VD の一部。部品 `ImageLightbox` が使う純粋な関数 `src/lib/lightboxBackground.ts`。#58）。`object-contain` で見えている画像の矩形（箱より小さい画像は拡大して収める。拡大・移動を含んだ矩形でも、その中に収める）、帯の上は閉じて画像の上（境を含む）は閉じないこと、タップを始めた時かクリックの時のどちらかで拡大中なら閉じないこと（ダブルタップで1倍に戻す2回目と、拡大する2回目）、開いてから500 ms より前に始めたタップでは閉じないこと（シートの写真のダブルタップの2回目）、ボタンの上は閉じないこと、画像が見えていないときは全面を背景とみなすこと。閉じた直後のタップを受け止める覆いは部品の側で、ブラウザで確かめた（PR の本文）。仕様は [SpotDetail.md](../../01_design/01_behaviors/SpotDetail.md) の「画像の全画面表示（Lightbox）」 | `behavior/spot/lightboxBackground.test.ts` |
 | SF-CL | 投稿・編集の画面を閉じるときに、書いた中身を守る判定（ユースケースではない。部品 `SpotFormSheet` が使う純粋な関数 `src/lib/spotFormClose.ts`。#130）。開いた時の初めの値（新規は空の既定、編集はそのスポットの値。説明・時間帯・聴衆の null をそろえる）、中身があるかの判定（題・説明・スコア・時間帯・聴衆・選挙カー・画像・位置の調整のどれかが初めの値と違うか、画像を処理している間。題・説明は字のまま、時間帯と聴衆は選んだ物の集まりで、画像は並びのままで比べる。戻せば無い。共有パスコードは数えない）、閉じる頼みの分け（手でぼかす守りの間・送信の間・開いていないときは何もしない、中身があれば問う、無ければすぐ閉じる）、「続ける」の後の覆いの長さ（拡大表示を閉じた後の覆いと同じ 500 ms）。部品の配線（外の押し・Esc・✕ が onOpenChange に来ること、問いの画面の形と focus、Esc の押し続け、「続ける」の二度押しの 2 回目を覆いが受け止めること、問いの間に手でぼかす流れが始まったら問いを閉じること、投稿・保存の後と位置の調整は問わないこと、PR #127 の守りが変わらないこと）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（#130 の PR の本文）。仕様は [SpotPosting.md](../../01_design/01_behaviors/SpotPosting.md) の「閉じる」 | `behavior/spot/spotFormClose.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
@@ -209,6 +211,7 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形、切り
 | `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、pool.ts のモジュールが2つあっても pool はプロセスに1つ（Next の build は Route Handler と Server Action の組でモジュールを別々に持つ。#77 のレビュー1回目）、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
 | `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
 | `infrastructure/convertTools.test.ts` | 切り替えの道具（`db/convert/` の `to-mysql.mjs`・`compare-with-mysql.mjs`）が、書き出しの行を `\n` だけで分けること（字の中の U+2028・U+2029 で分けない。CRLF も読む。#77） | 要らない（道具を子のプロセスで動かす。照らしは届かない DB で止まる） |
+| `infrastructure/existingImagesTool.test.ts` | 既にある画像を描き直す道具（`tools/existing-images/`。#24・#26）の Node の側。台帳（公開の一覧から 1 枚に 1 行、見込みの外の key と同じ URL の 2 度は止める）、新しい key の形（`spots/<時刻>-<乱数の名>.jpg`）と 1 回だけ決めること（`keyFor`）、続きから流す判定（出力と記録と今の箱。`needsProcess`）、記録は番号ごとに最後の行（`loadState`）、今も失敗している枚数、出力の門（メタ情報の区画と型。`assertCleanJpeg`）、下見の箱から手で足す範囲（顔は楕円、ナンバーと人だかりは角丸、中の n とファイルの番号の照らし）。`run.mjs check` を子の process で走らせ、箱を足して `process` を流していない・箱の n の食い違い・出力のメタ情報・出力と記録の食い違いで終了 3 になること。頁の server の配る道の照らし（英数字と . _ - のほかの字の名・上の階層・決まった道の外は 404、GET でない頼みは 405）。自動のテストの外: `run.mjs` の `fetch`・`process` の流れ（通信と Edge が要る。中の判定は上の純な関数で留め、出来上がりは `check` の門で照らす）と、頁の側（Edge の中で描き直す所）。頁の側は `run.mjs selftest`（Edge で作り物の画像を描き直し、手で足す範囲だけがぼけることを見る）と、投稿の画面との比べで確かめた（PR #133 の本文） | 要らない |
 
 ### 3.4. MySQL の結合テスト（Integration Tests）
 
@@ -289,16 +292,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-24時点（#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-24時点（#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 21 | 386 |
+| 振る舞いテスト | 22 | 393 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 5 | 38 |
+| インフラのテスト | 6 | 67 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 34 |
-| **合計** | **44** | **579**（CIの `pnpm test` では 545 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
+| **合計** | **46** | **615**（CIの `pnpm test` では 581 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
