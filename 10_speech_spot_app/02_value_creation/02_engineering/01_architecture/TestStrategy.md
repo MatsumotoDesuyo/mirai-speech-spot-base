@@ -219,7 +219,7 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
 - **宛先**: `127.0.0.1` か `localhost` だけ（テストが表を落として作り直すため。本番の `DB_*` とは名前を分けている）。テストのファイルは並べて走らせない（`vitest.config.ts` の `fileParallelism`）。
 - **用意**: [docs/setup.md](../../../../docs/setup.md) の Step 4 と同じ `mysql:8.4`（database `speech_spots` を `utf8mb4_0900_bin` で、利用者に platform と同じ9種の権限）。migration はテストが当て直す。
 - **留めるもの** (`integration/mysql/repositories.test.ts`):
-  - migration が platform と同じ権限の利用者で当たる。
+  - migration が platform と同じ権限の利用者で当たる。当てる接続の `sql_mode` はサーバーの既定のまま（本番で当てる mysql の CLI の既定と同じ。`IGNORE_SPACE` なし。#129）。
   - 接続の照合順序（`'は'='ば'` が 0）と時刻帯、trigger と関数が作れないこと。
   - 履歴の写し（作るは入れた行、変える・消すは変える前の行）、値の変わらない更新でも `updated_at` が進む、途中で落ちたら ROLLBACK（変える・消す）。
   - 同じ id を同時に 2 つ消すと、1 つだけが消して履歴を 1 行残し、もう 1 つは「無い」になる（行の鍵 `FOR UPDATE`。#107）。
@@ -289,7 +289,7 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-24時点（#130 の PR・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-24時点（#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
@@ -297,8 +297,8 @@ pnpm test:coverage
 | 構造テスト | 8 | 70 |
 | インフラのテスト | 5 | 38 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 33 |
-| **合計** | **44** | **578**（CIの `pnpm test` では 545 が通り、33 が skipped。結合テストのステップで 33 が 2 回通る） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 34 |
+| **合計** | **44** | **579**（CIの `pnpm test` では 545 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
