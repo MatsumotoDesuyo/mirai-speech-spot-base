@@ -67,6 +67,46 @@ async function pixelsOf(blob) {
   }
 }
 
+/**
+ * 1 枚を描き直す (process と selftest が呼ぶ。描き直しの道はこの 1 か所)。manualRegions は描き直した後の座標の範囲。
+ * 返すもの: 出力の File、大きさ、自動で見つけた顔の箱
+ */
+async function processFile(file, manualRegions) {
+  const s = await ensureSession();
+  let faces = [];
+  let size = null;
+  const out = await compressImage(file, {
+    // faceBlur.ts の beforeEncode と同じ形: 画素を取り、ぼかし、新しい ImageData で戻す
+    beforeEncode: async (ctx, width, height) => {
+      const image = ctx.getImageData(0, 0, width, height);
+      const pixels = new Uint8ClampedArray(image.data.buffer);
+      faces = await blurFacesInPixels(pixels, width, height, async (input) =>
+        s.run({ [s.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]) }),
+      );
+      if (manualRegions.length > 0) applyP7(pixels, width, height, manualRegions);
+      const put = ctx.createImageData(width, height);
+      put.data.set(pixels);
+      ctx.putImageData(put, 0, 0);
+      size = { width, height };
+    },
+  });
+  return { out, size, faces };
+}
+
+/** 2 つの画素の並びの、範囲の中の色の差の平均 (0〜255) */
+function meanDiff(a, b, w, [x0, y0, x1, y1]) {
+  let sum = 0;
+  let cnt = 0;
+  for (let y = Math.max(0, y0); y < Math.min(y1, a.h); y++) {
+    for (let x = Math.max(0, x0); x < Math.min(x1, w); x++) {
+      const i = (y * w + x) * 4;
+      sum += Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
+      cnt += 3;
+    }
+  }
+  return cnt ? sum / cnt : 0;
+}
+
 window.__n24 = {
   /** runtime とモデルを読む。版と入力の名を返す */
   async init() {
@@ -79,28 +119,10 @@ window.__n24 = {
    * 返すもの: JPEG (base64)、大きさ、自動で見つけた顔の箱、compressImage が付けた名
    */
   async process(n, manualRegions = []) {
-    const s = await ensureSession();
     const res = await fetch(`/in/${n}`);
     if (!res.ok) throw new Error(`元の画像が無い (${res.status})`);
     const blob = await res.blob();
-    const file = new File([blob], `in-${n}`, { type: blob.type });
-    let faces = [];
-    let size = null;
-    const out = await compressImage(file, {
-      // faceBlur.ts の beforeEncode と同じ形: 画素を取り、ぼかし、新しい ImageData で戻す
-      beforeEncode: async (ctx, width, height) => {
-        const image = ctx.getImageData(0, 0, width, height);
-        const pixels = new Uint8ClampedArray(image.data.buffer);
-        faces = await blurFacesInPixels(pixels, width, height, async (input) =>
-          s.run({ [s.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]) }),
-        );
-        if (manualRegions.length > 0) applyP7(pixels, width, height, manualRegions);
-        const put = ctx.createImageData(width, height);
-        put.data.set(pixels);
-        ctx.putImageData(put, 0, 0);
-        size = { width, height };
-      },
-    });
+    const { out, size, faces } = await processFile(new File([blob], `in-${n}`, { type: blob.type }), manualRegions);
     return {
       jpeg: await blobToBase64(out),
       type: out.type,
@@ -108,6 +130,42 @@ window.__n24 = {
       width: size.width,
       height: size.height,
       faces: faces.map((f) => ({ b: [f.x0, f.y0, f.x1, f.y1].map((v) => Math.round(v * 10) / 10), score: Math.round(f.score * 1000) / 1000 })),
+    };
+  },
+
+  /**
+   * 頁の側の自己の試し (人の写らない作り物の画像)。同じ画像を、手で足す範囲なしと、真ん中の範囲ありで描き直し、
+   * 範囲の中だけがぼけて、範囲から離れた所は変わらないことを数で返す。描き直した画素を Canvas に戻さない・範囲を当てない、
+   * のような崩れがあると、範囲の中の差が 0 になる
+   */
+  async selftest() {
+    const W = 1200;
+    const H = 800;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    for (let y = 0; y < H; y += 8) {
+      for (let x = 0; x < W; x += 8) {
+        g.fillStyle = ((x + y) / 8) % 2 ? '#f0f0f0' : '#202020';
+        g.fillRect(x, y, 8, 8);
+      }
+    }
+    const png = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+    const file = new File([png], 'selftest', { type: 'image/png' });
+    const region = { x0: 400, y0: 250, x1: 800, y1: 550, shape: 'ellipse' };
+    const plain = await processFile(file, []);
+    const manual = await processFile(file, [region]);
+    const a = await pixelsOf(plain.out);
+    const b = await pixelsOf(manual.out);
+    return {
+      type: manual.out.type,
+      size: [manual.size.width, manual.size.height],
+      decoded: [b.w, b.h],
+      autoFaces: plain.faces.length,
+      // 範囲の芯 (楕円の内側の箱) と、範囲から離れた所 (左の帯)
+      insideDiff: meanDiff(a, b, W, [520, 340, 680, 460]),
+      outsideDiff: meanDiff(a, b, W, [0, 0, 250, H]),
     };
   },
 

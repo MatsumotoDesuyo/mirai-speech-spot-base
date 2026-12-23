@@ -1,8 +1,11 @@
 // 台帳 (#24・#26)。作業のフォルダの manifest.jsonl (1 枚に 1 行) と、段ごとの記録 state/<段>.jsonl (足すだけ)。
 // どの段も、済んだ行を記録で知って飛ばすので、途中で止まっても同じ命令で続きから流せる。
 // 台帳と記録は作業 PC の上にだけ置く (spot の id と画像の対応を含むので、公開の場に出さない)。
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+
+export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 /** 公開の URL の key の形 (今ある画像の key は、英数字と . _ - だけ。ImagePublicUrl.ts の注) */
 export const OLD_KEY_RE = /^spots\/\d{13}-[A-Za-z0-9._-]+$/;
@@ -90,9 +93,10 @@ export function newKeyOf(ms, name) {
 
 /**
  * 下見の箱 (review/boxes/<n>.json の中身) を、手で足す範囲 (applyP7 の BlurRegion) にする。
- * 顔は楕円、ナンバーと人だかりは角丸 (PR-3 の手でぼかすモードと同じ形)。箱の形が違えば投げる
+ * 顔は楕円、ナンバーと人だかりは角丸 (PR-3 の手でぼかすモードと同じ形)。箱の形が違うか、中の n がファイルの番号と違えば投げる
  */
 export function regionsFromBoxes(j, n) {
+  if (j.n !== undefined && j.n !== n) throw new Error(`下見の箱のファイルの n が番号と違う (${n} 番)`);
   const out = [];
   const add = (list, shape) => {
     for (const it of list ?? []) {
@@ -107,6 +111,51 @@ export function regionsFromBoxes(j, n) {
   add(j.plates, 'roundedRect');
   add(j.crowds, 'roundedRect');
   return out;
+}
+
+/** 当てる範囲の並びの hash (記録の範囲と今の箱を照らす) */
+export function regionsSha(regions) {
+  return sha256(JSON.stringify(regions));
+}
+
+/** 記録が、どの範囲で作った出力か (前の版の記録には manualSha256 が無いので、manual から作る) */
+export function recordRegionsSha(record) {
+  return record.manualSha256 ?? regionsSha(record.manual ?? []);
+}
+
+/**
+ * その画像を描き直すか (process の飛ばし方)。取っていなければ描き直さない。
+ * 記録が無い・出力が無い・出力の sha256 が記録と違う・今の箱が記録の範囲と違う、のどれかなら描き直す
+ */
+export function needsProcess({ fetched, record, outputSha, regions }) {
+  if (!fetched) return false;
+  if (!record || !outputSha || outputSha !== record.sha256) return true;
+  return recordRegionsSha(record) !== regionsSha(regions);
+}
+
+/**
+ * 新しい key (1 回だけ決め、記録に残して使い回す)。記録に key があれば、それを返す (描き直し直しても替えない)。
+ * 無ければ、時刻と compressImage が付けた名から作り、isNew を立てる (呼ぶ側が記録に足す)
+ */
+export function keyFor(keys, n, now, name) {
+  const have = keys.get(n)?.key;
+  if (have) return { key: have, isNew: false };
+  return { key: newKeyOf(now, name), isNew: true };
+}
+
+/**
+ * 今も失敗している番号 (成功の記録より後に失敗の記録があるもの、または成功の記録が無いもの)。
+ * 記録の行の at (ISO の字) で前後を比べる
+ */
+export function currentFailures(successRows, errorRows) {
+  const lastOk = new Map();
+  for (const r of successRows) if (!lastOk.has(r.n) || lastOk.get(r.n) < r.at) lastOk.set(r.n, r.at);
+  const failing = new Set();
+  for (const e of errorRows) {
+    const ok = lastOk.get(e.n);
+    if (ok === undefined || ok < e.at) failing.add(e.n);
+  }
+  return [...failing].sort((a, b) => a - b);
 }
 
 /** 番号の並びを読む ("1,5,9-12") */

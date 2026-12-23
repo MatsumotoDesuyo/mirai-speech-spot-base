@@ -21,6 +21,7 @@
 | `review/boxes/<n>.json` | 下見の箱 (下の「下見」) |
 | `review/index.html` | MO の抜き取りの頁 (`sample` が作る。手元のファイルを開くだけ) |
 | `check.json`・`parity.json` | 数え (`check`)、投稿の画面との比べ (`parity`) |
+| `edge-profiles/` | Edge の使い捨ての profile (起こすたびに 1 つ。道具は消さない。後でまとめて消す) |
 
 ## 命令 (アプリのフォルダで)
 
@@ -30,17 +31,25 @@ $T list     --work W --origin <アプリの origin>   # 公開の一覧を 1 回
 $T manifest --work W                              # 台帳を作る (既にあれば、同じかを照らすだけ)
 $T fetch    --work W [--only 1,5,9-12] [--concurrency 4]   # 段 1: 元の画像を公開の URL から GET
 $T process  --work W [--only ...]                 # 段 2・3: 描き直してぼかす (下見の箱があれば、それも当てる)
-$T check    --work W                              # 出力の数え (メタ情報の区画、新しい key の形・重なり)
+$T check    --work W                              # 出力の数え (メタ情報の区画、新しい key、下見の箱と出力の食い違い、コードの版)
 $T serve    --work W [--port 8924]                # 下見の絵の server (止めるまで動く)
 $T view     --n <番号> --out <ファイル> [--rect x,y,w,h] [--outW 1200] [--boxes] [--src in] [--port 8924]
 $T sample   --work W [--count 40]                 # MO の抜き取りの頁 (無作為の枚数 + 決めかねた画像)
 $T parity   --work W --app <手元のアプリの origin> --only <番号の並び>   # 投稿の画面の出力と比べる
-$T status   --work W
+$T status   --work W                              # 段ごとの数と、今も失敗している枚数
+$T selftest --work W                              # 頁の側の自己の試し (作り物の画像。W は Edge の profile の置き場だけに使う)
 ```
 
 - どの段も、済んだ行を記録で知って飛ばす。途中で止まっても、同じ命令で続きから流せる (`fetch` は取ったファイルの sha256、`process` は出力の sha256 と当てた箱が記録と同じなら飛ばす)。
+- `check` は、今の下見の箱が、出力を作った記録の範囲と違う画像 (箱を足すか直して `process` を流していない、または流したが失敗した) を数え、1 枚でもあれば終了 3 にする。箱のファイルの中の `n` がファイルの番号と違うときも終了 3。
+- `process` の記録には、出力を作ったコードの版を残す: アプリの repo の commit、作業ツリーの差の有無 (`src/lib`・道具・モデルの道で)、出力を決めるファイル (描き直しとぼかしの TS、頁、server、モデル、onnxruntime-web の束ねと wasm) の中身の hash。`check` は版ごとの枚数を出す (前の版の記録は `withoutVersion` に数える)。
 - 新しい key は `spots/<処理の時刻>-<compressImage が付けた乱数の名>` (新しく上がる画像と同じ形)。初めて描き直したときに 1 回だけ決め、描き直し直しても変えない。
 - `process` は、出力にメタ情報の区画 (EXIF・XMP の APP1、IPTC の APP13、注記、ほかの APP) があれば、その画像を失敗にする。許すのは JFIF の APP0 と、色の表し方 (sRGB の ICC) の APP2 だけ (Chromium の Canvas の JPEG が付けるもの。新しく上がる画像も同じ)。
+
+## 扱えない形
+
+- HEIC・HEIF は扱えない。頁が `compressImage` に渡す名 (`in-<n>`) と型 (JPEG・PNG・WebP・GIF のほかは `application/octet-stream`) では、`compressImage` の HEIC の道 (heic-convert) に入らず、Edge が読めなければ失敗として記録に出る (出力は作らない)。2026-12-24 の 810 枚は、頭のバイトで JPEG 746・PNG 64 で、当たらない。#123 で別の object を扱うときは、先に形を数える。
+- SVG と画像でないファイルも失敗として記録に出る。
 
 ## 下見 (AI) と手で足す範囲
 

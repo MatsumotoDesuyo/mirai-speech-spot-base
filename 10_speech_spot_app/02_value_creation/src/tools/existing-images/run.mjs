@@ -1,27 +1,33 @@
 #!/usr/bin/env node
 // 既にある画像を、新しく上がる画像と同じに描き直す道具 (#24・#26)。本番には書かない (段 0〜3)。使い方は README.md。
 //   node tools/existing-images/run.mjs <命令> --work <作業のフォルダ> [...]
-// 命令: list / manifest / fetch / process / check / serve / view / sample / parity / status
-import { createHash, randomInt } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+// 命令: list / manifest / fetch / process / check / serve / view / sample / parity / status / selftest
+import { randomInt } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchEdge } from './lib/edge.mjs';
-import { metadataSegments } from './lib/jpeg.mjs';
+import { assertCleanJpeg, metadataSegments } from './lib/jpeg.mjs';
 import {
   NEW_KEY_RE,
   appendState,
   buildManifest,
+  currentFailures,
   inputFile,
+  keyFor,
   loadState,
   manifestPath,
-  newKeyOf,
+  needsProcess,
   outputFile,
   parseNumbers,
   readJsonl,
   readManifest,
+  recordRegionsSha,
   regionsFromBoxes,
+  regionsSha,
+  sha256,
   writeAtomic,
 } from './lib/ledger.mjs';
 import { startServer } from './lib/server.mjs';
@@ -31,9 +37,40 @@ const APP_ROOT = path.resolve(TOOL_DIR, '..', '..');
 const PAGE_DIR = path.join(TOOL_DIR, 'page');
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
+// 出力を決めるファイル (この中身の hash を、出力を作ったコードの版として記録に残す)。アプリのフォルダからの道
+const CODE_FILES = [
+  'src/lib/imageCompression.ts',
+  'src/lib/faceBlur/pipeline.ts',
+  'src/lib/faceBlur/p7.ts',
+  'src/lib/faceBlur/yunet.ts',
+  'src/lib/faceBlur/model.ts',
+  'tools/existing-images/page/page.mjs',
+  'tools/existing-images/lib/server.mjs',
+  'public/models/yunet/face_detection_yunet_2026may.onnx',
+  'node_modules/onnxruntime-web/package.json',
+  'node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs',
+  'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
+];
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/**
+ * 出力を作ったコードの版。commit (アプリの repo の HEAD)、作業ツリーの差の有無 (src/lib・道具・モデルの道で)、
+ * 出力を決めるファイルの中身の hash (code)。git が無いときは commit と dirty を null にする
+ */
+function codeVersion() {
+  let commit = null;
+  let dirty = null;
+  try {
+    const git = (...a) => execFileSync('git', ['-C', APP_ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    commit = git('rev-parse', 'HEAD');
+    dirty = git('status', '--porcelain', '--', 'src/lib', 'tools/existing-images', 'public/models').length > 0;
+  } catch {
+    // git の外で走らせたとき
+  }
+  const lines = CODE_FILES.map((f) => `${f}\0${existsSync(path.join(APP_ROOT, f)) ? sha256(readFileSync(path.join(APP_ROOT, f))) : 'missing'}`);
+  return { commit, dirty, code: sha256(lines.join('\n')) };
+}
 
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -55,10 +92,13 @@ function needWork(opts) {
   return work;
 }
 
-/** 頁の server と Edge を起こし、道具の頁を開く */
-async function openToolPage(work) {
-  const fetched = loadState(work, 'fetch');
-  const rows = new Map(readManifest(work).map((r) => [r.n, r]));
+/**
+ * 頁の server と Edge を起こし、道具の頁を開く。Edge の使い捨ての profile は、作業のフォルダの edge-profiles/ の下に作る
+ * (OS の一時のフォルダに散らさない。後でまとめて消せる)。withImages が false なら台帳を読まない (selftest)
+ */
+async function openToolPage(work, { withImages = true } = {}) {
+  const fetched = withImages ? loadState(work, 'fetch') : new Map();
+  const rows = new Map(withImages ? readManifest(work).map((r) => [r.n, r]) : []);
   const server = await startServer({
     appRoot: APP_ROOT,
     pageDir: PAGE_DIR,
@@ -72,7 +112,9 @@ async function openToolPage(work) {
       return { file: outputFile(work, n), type: 'image/jpeg' };
     },
   });
-  const edge = await launchEdge();
+  const profileRoot = path.join(work, 'edge-profiles');
+  mkdirSync(profileRoot, { recursive: true });
+  const edge = await launchEdge({ profileDir: mkdtempSync(path.join(profileRoot, 'p-')) });
   const page = await edge.newPage();
   await page.navigate(server.origin + '/');
   if (!(await page.waitFor('window.__n24ready === true', 30000))) throw new Error('道具の頁が読めない');
@@ -181,15 +223,15 @@ async function cmdProcess(opts) {
   mkdirSync(path.join(work, 'out'), { recursive: true });
   const todo = [];
   for (const r of rows) {
-    if (!fetched.has(r.n)) continue;
     const manual = manualRegionsOf(work, r.n);
-    const d = done.get(r.n);
     const f = outputFile(work, r.n);
-    const same = d && existsSync(f) && sha256(readFileSync(f)) === d.sha256 && JSON.stringify(d.manual) === JSON.stringify(manual);
-    if (!same) todo.push({ r, manual });
+    const outputSha = existsSync(f) ? sha256(readFileSync(f)) : null;
+    if (needsProcess({ fetched: fetched.has(r.n), record: done.get(r.n), outputSha, regions: manual })) todo.push({ r, manual });
   }
   log(`描き直す: ${todo.length} 枚 (取っていない ${rows.filter((r) => !fetched.has(r.n)).length})`);
   if (todo.length === 0) return;
+  const version = codeVersion();
+  log('code', JSON.stringify(version));
   const tool = await openToolPage(work);
   let ok = 0;
   let failed = 0;
@@ -197,13 +239,9 @@ async function cmdProcess(opts) {
     for (const { r, manual } of todo) {
       try {
         const res = await tool.page.ev(`window.__n24.process(${r.n}, ${JSON.stringify(manual)})`);
-        if (res.type !== 'image/jpeg') throw new Error(`出力の型 ${res.type}`);
-        const buf = Buffer.from(res.jpeg, 'base64');
-        const meta = metadataSegments(buf);
-        if (meta.length) throw new Error(`出力にメタ情報の区画: ${meta.join(',')}`);
-        let key = keys.get(r.n)?.key;
-        if (!key) {
-          key = newKeyOf(Date.now(), res.name);
+        const buf = assertCleanJpeg(Buffer.from(res.jpeg, 'base64'), res.type);
+        const { key, isNew } = keyFor(keys, r.n, Date.now(), res.name);
+        if (isNew) {
           appendState(work, 'keys', { n: r.n, key });
           keys.set(r.n, { key });
         }
@@ -217,8 +255,10 @@ async function cmdProcess(opts) {
           height: res.height,
           faces: res.faces,
           manual,
+          manualSha256: regionsSha(manual),
           edge: tool.edge.version,
           ort: tool.info.ort,
+          version,
         });
         ok++;
       } catch (e) {
@@ -234,21 +274,40 @@ async function cmdProcess(opts) {
   if (failed) process.exitCode = 3;
 }
 
-// --- check: 出力の数え (メタ情報の区画、新しい key の形と重なり、元の key との重なり) ---
+// --- check: 出力の数え (メタ情報の区画、新しい key の形と重なり、元の key との重なり、下見の箱と出力の食い違い、コードの版) ---
 function cmdCheck(opts) {
   const work = needWork(opts);
   const rows = readManifest(work);
   const fetched = loadState(work, 'fetch');
   const done = loadState(work, 'process');
   const r = { manifest: rows.length, fetched: 0, processed: 0, outputMissing: 0, outputHashMismatch: 0, metadata: 0, metadataKinds: {},
-    keyBadForm: 0, keyDuplicate: 0, keyEqualsOld: 0, withAutoFaces: 0, autoFaces: 0, withManual: 0, manualRegions: 0 };
+    keyBadForm: 0, keyDuplicate: 0, keyEqualsOld: 0, withAutoFaces: 0, autoFaces: 0, withManual: 0, manualRegions: 0,
+    manualStale: 0, manualStaleNs: [], boxErrors: 0, boxErrorNs: [], versions: {}, withoutVersion: 0 };
   const keySeen = new Set();
   const oldKeys = new Set(rows.map((x) => x.oldKey));
   for (const row of rows) {
     if (fetched.has(row.n)) r.fetched++;
     const d = done.get(row.n);
+    // 下見の箱: 形が違う・n が違うファイルは数える。今の箱が、出力を作った記録の範囲と違えば (箱を足して process を流していない) 数える
+    let regions = null;
+    try {
+      regions = manualRegionsOf(work, row.n);
+    } catch {
+      r.boxErrors++;
+      r.boxErrorNs.push(row.n);
+    }
     if (!d) continue;
     r.processed++;
+    if (regions && recordRegionsSha(d) !== regionsSha(regions)) {
+      r.manualStale++;
+      r.manualStaleNs.push(row.n);
+    }
+    if (d.version) {
+      const v = `${d.version.code.slice(0, 12)}${d.version.commit ? ` ${d.version.commit.slice(0, 7)}${d.version.dirty ? '+dirty' : ''}` : ''}`;
+      r.versions[v] = (r.versions[v] || 0) + 1;
+    } else {
+      r.withoutVersion++;
+    }
     const f = outputFile(work, row.n);
     if (!existsSync(f)) { r.outputMissing++; continue; }
     const buf = readFileSync(f);
@@ -264,7 +323,7 @@ function cmdCheck(opts) {
   }
   writeAtomic(path.join(work, 'check.json'), JSON.stringify(r, null, 1));
   console.log(JSON.stringify(r, null, 1));
-  const bad = r.outputMissing + r.outputHashMismatch + r.metadata + r.keyBadForm + r.keyDuplicate + r.keyEqualsOld;
+  const bad = r.outputMissing + r.outputHashMismatch + r.metadata + r.keyBadForm + r.keyDuplicate + r.keyEqualsOld + r.manualStale + r.boxErrors;
   if (bad || r.processed !== r.manifest) process.exitCode = 3;
 }
 
@@ -419,15 +478,40 @@ async function cmdParity(opts) {
   if (summary.samePixels !== summary.compared) process.exitCode = 3;
 }
 
+// --- status: 段ごとの数。失敗は「今も失敗している枚数」(後で成功したものは数えない) と、記録の行の数の両方 ---
 function cmdStatus(opts) {
   const work = needWork(opts);
   const rows = readManifest(work);
-  const st = (s) => loadState(work, s).size;
-  const errs = (s) => readJsonl(path.join(work, 'state', `${s}.jsonl`)).length;
-  console.log(JSON.stringify({ manifest: rows.length, fetched: st('fetch'), fetchErrors: errs('fetch-error'), processed: st('process'), processErrors: errs('process-error') }));
+  const lines = (s) => readJsonl(path.join(work, 'state', `${s}.jsonl`));
+  const fetchFailing = currentFailures(lines('fetch'), lines('fetch-error'));
+  const processFailing = currentFailures(lines('process'), lines('process-error'));
+  console.log(JSON.stringify({
+    manifest: rows.length,
+    fetched: loadState(work, 'fetch').size,
+    fetchFailingNow: fetchFailing.length,
+    fetchErrorRecords: lines('fetch-error').length,
+    processed: loadState(work, 'process').size,
+    processFailingNow: processFailing.length,
+    processErrorRecords: lines('process-error').length,
+  }));
 }
 
-const COMMANDS = { list: cmdList, manifest: cmdManifest, fetch: cmdFetch, process: cmdProcess, check: cmdCheck, serve: cmdServe, view: cmdView, sample: cmdSample, parity: cmdParity, status: cmdStatus };
+// --- selftest: 頁の側の自己の試し (人の写らない作り物の画像。台帳は読まない)。--work は Edge の profile の置き場だけに使う ---
+async function cmdSelftest(opts) {
+  const work = needWork(opts);
+  const tool = await openToolPage(work, { withImages: false });
+  try {
+    const r = await tool.page.ev('window.__n24.selftest()');
+    const ok = r.type === 'image/jpeg' && r.size[0] === 1200 && r.size[1] === 800 && r.decoded[0] === 1200 && r.decoded[1] === 800
+      && r.insideDiff > 20 && r.outsideDiff < 1;
+    console.log(JSON.stringify({ ok, ...r }));
+    if (!ok) process.exitCode = 3;
+  } finally {
+    await tool.close();
+  }
+}
+
+const COMMANDS = { list: cmdList, manifest: cmdManifest, fetch: cmdFetch, process: cmdProcess, check: cmdCheck, serve: cmdServe, view: cmdView, sample: cmdSample, parity: cmdParity, status: cmdStatus, selftest: cmdSelftest };
 
 const { cmd, opts } = parseArgs(process.argv.slice(2));
 if (!COMMANDS[cmd]) {

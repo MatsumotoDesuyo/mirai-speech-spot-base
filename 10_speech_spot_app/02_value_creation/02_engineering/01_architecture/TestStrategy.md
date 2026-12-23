@@ -210,7 +210,7 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形、切り
 | `infrastructure/repositoriesEntry.test.ts` | リポジトリの取り出し口（`src/infrastructure/repositories/index.ts`）。importの時に pool を作らない、3つの口が正しいリポジトリを返す、pool は最初の1回だけ作る、pool.ts のモジュールが2つあっても pool はプロセスに1つ（Next の build は Route Handler と Server Action の組でモジュールを別々に持つ。#77 のレビュー1回目）、接続ごとの初めの問い合わせと、失敗したときに接続を壊すこと | `vi.mock('mysql2/promise')` で `createPool` を偽物にする |
 | `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
 | `infrastructure/convertTools.test.ts` | 切り替えの道具（`db/convert/` の `to-mysql.mjs`・`compare-with-mysql.mjs`）が、書き出しの行を `\n` だけで分けること（字の中の U+2028・U+2029 で分けない。CRLF も読む。#77） | 要らない（道具を子のプロセスで動かす。照らしは届かない DB で止まる） |
-| `infrastructure/existingImagesTool.test.ts` | 既にある画像を描き直す道具（`tools/existing-images/lib/`。#24・#26）の Node の側の純な部品。台帳（公開の一覧から 1 枚に 1 行、見込みの外の key と同じ URL の 2 度は止める）、新しい key の形（`spots/<時刻>-<乱数の名>.jpg`）、出力の JPEG のメタ情報の区画（EXIF・XMP・IPTC・注記を出し、JFIF の APP0 と ICC の APP2 は許す）、下見の箱から手で足す範囲（顔は楕円、ナンバーと人だかりは角丸）。頁の側（Edge の中で描き直す所）は、投稿の画面との比べで確かめた（PR の本文） | 要らない |
+| `infrastructure/existingImagesTool.test.ts` | 既にある画像を描き直す道具（`tools/existing-images/`。#24・#26）の Node の側。台帳（公開の一覧から 1 枚に 1 行、見込みの外の key と同じ URL の 2 度は止める）、新しい key の形（`spots/<時刻>-<乱数の名>.jpg`）と 1 回だけ決めること（`keyFor`）、続きから流す判定（出力と記録と今の箱。`needsProcess`）、記録は番号ごとに最後の行（`loadState`）、今も失敗している枚数、出力の門（メタ情報の区画と型。`assertCleanJpeg`）、下見の箱から手で足す範囲（顔は楕円、ナンバーと人だかりは角丸、中の n とファイルの番号の照らし）。`run.mjs check` を子の process で走らせ、箱を足して `process` を流していない・箱の n の食い違い・出力のメタ情報・出力と記録の食い違いで終了 3 になること。頁の server の配る道の照らし（英数字と . _ - のほかの字の名・上の階層・決まった道の外は 404、GET でない頼みは 405）。自動のテストの外: `run.mjs` の `fetch`・`process` の流れ（通信と Edge が要る。中の判定は上の純な関数で留め、出来上がりは `check` の門で照らす）と、頁の側（Edge の中で描き直す所）。頁の側は `run.mjs selftest`（Edge で作り物の画像を描き直し、手で足す範囲だけがぼけることを見る）と、投稿の画面との比べで確かめた（PR #133 の本文） | 要らない |
 
 ### 3.4. MySQL の結合テスト（Integration Tests）
 
@@ -291,16 +291,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-24時点（#24・#26 の PR-A・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-24時点（#24・#26 の PR-A（レビュー 1 回目への対応の後）・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
 | 振る舞いテスト | 21 | 376 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 6 | 49 |
+| インフラのテスト | 6 | 67 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 34 |
-| **合計** | **45** | **580**（CIの `pnpm test` では 546 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
+| **合計** | **45** | **598**（CIの `pnpm test` では 564 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

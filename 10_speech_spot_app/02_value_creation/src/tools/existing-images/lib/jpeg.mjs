@@ -43,3 +43,13 @@ export function metadataSegments(buf) {
     .filter((s) => !allowed(s))
     .map((s) => `${s.name}:${s.head.slice(0, 6)}`);
 }
+
+/**
+ * 出力の門 (process が出力を置く前に呼ぶ)。JPEG でない型か、メタ情報の区画があれば投げる (その画像は失敗になり、出力を置かない)
+ */
+export function assertCleanJpeg(buf, type) {
+  if (type !== 'image/jpeg') throw new Error(`出力の型 ${type}`);
+  const meta = metadataSegments(buf);
+  if (meta.length) throw new Error(`出力にメタ情報の区画: ${meta.join(',')}`);
+  return buf;
+}
