@@ -99,6 +99,11 @@ platform の利用者は trigger と stored function を作れないので、前
   ```bash
   mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> < src/db/migrations/0001_init.sql
   ```
+- 接続の `sql_mode` は、サーバーの既定のままで当てる (`mysql` の CLI の既定。`--ignore-spaces` (`-i`) と、`sql_mode` を変える `--init-command` を付けない)。`IGNORE_SPACE` は、関数の名と `(` の間の空白の読みを変える (`COUNT (*)` が通るか、`count` を表の名に使えるか)。結合テスト (`testDb.ts`) も、サーバーの既定のままで当てる (#129)。
+  - 当てる前に、同じ CLI (同じ所の同じ選択肢) で次を流し、`1` であることを見る。`0` なら当てずに止まる (値は書き出さない)。
+    ```bash
+    mysql --default-character-set=utf8mb4 -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> -N -e 'SELECT @@SESSION.sql_mode = @@GLOBAL.sql_mode;'
+    ```
 - DDL は transaction に入らない。途中で止まったら、`schema_migrations` と `SHOW TABLES` で、どこまで当たったかを読む。同じ版を 2 回当てると止まる (`CREATE TABLE` か、最後の `INSERT INTO schema_migrations`)。
 - 次の migration は `0002_<名前>.sql` の形で足し、最後に `INSERT INTO schema_migrations (version) VALUES ('0002');` を書く。`src/db/**` は全行 MO (`.claude/irreversible-paths`)。
 
