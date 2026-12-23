@@ -22,7 +22,7 @@ import { ApiResponse } from '@/types/spot';
 const MAX_IMAGES = 10;
 
 /**
- * 投稿と編集で想定した誤り (認証・入力)。文言は利用者向けで、そのまま返す。Sentry には送らない (#88)。
+ * 投稿と編集で想定した誤り (認証・入力・編集の途中で消されたスポット)。文言は利用者向けで、そのまま返す。Sentry には送らない (#88・#121)。
  * ほかの誤りは想定外として、reportUnexpectedError で stdout と Sentry に送る。
  */
 function isExpectedSpotFormError(err: unknown): err is Error {
@@ -30,7 +30,8 @@ function isExpectedSpotFormError(err: unknown): err is Error {
     err instanceof AuthenticationError ||
     err instanceof ImageLimitError ||
     err instanceof InvalidImageUrlError ||
-    err instanceof ValidationError
+    err instanceof ValidationError ||
+    err instanceof SpotNotFoundError
   );
 }
 

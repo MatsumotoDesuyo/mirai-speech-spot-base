@@ -23,15 +23,10 @@ export interface SpotListItem {
 
 export interface ISpotRepository {
   insert(spot: Spot): Promise<{ id: string }>;
-  update(spot: Spot): Promise<{ id: string }>;
+  /** 変えたら id を返す。行が無ければ (編集の途中で消されたなど) 何も変えずに null (UC-US-E02。#121) */
+  update(spot: Spot): Promise<{ id: string } | null>;
   /** 消したら true。行が無ければ何も変えずに false (UC-DS-E02。#107) */
   delete(spotId: string): Promise<boolean>;
-  /**
-   * 全部の行を、保存の検査を通して Spot に直す。作った日時の古い順。
-   * 検査に通らない行が 1 つでもあると、全体で投げる。外部 API は使わない (findAllForMap の行を use case が直す。#76)。
-   * 本番のコードからは呼ばれない。消すのと findAllForMap の名を替えるのは、実装 (MySqlSpotRepository.ts。宣言の区画) を次に変えるときに行う (#48 の J73)
-   */
-  findAll(): Promise<Spot[]>;
   /** 地図の頁と外部 API (#76) のための一覧。作った日時の新しい順 (UC-BM-05)。保存の検査は通さない */
   findAllForMap(): Promise<SpotListItem[]>;
 }

@@ -1,8 +1,8 @@
 /** api_access_logs のリポジトリ (platform の MySQL。#73) */
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { AccessLogWriteError } from '../../domain/repositories/IApiAccessLogRepository';
 import type { DailyLimitOutcome, IApiAccessLogRepository } from '../../domain/repositories/IApiAccessLogRepository';
-import { describeError } from '../../lib/describeError';
 import { startOfTodayUtc, toDbDateTime } from '../db/timestamps';
 import { inTransaction } from '../db/transaction';
 
@@ -16,7 +16,11 @@ const COUNT_TODAY_SUCCESSFUL =
 
 type LogRecord = { apiKeyId: string; responseStatus: number; ipAddress: string | null };
 
-/** 記録を 1 行書く。前と同じく、記録の失敗で API の応答を変えない。理由はサーバーの記録にだけ残す (文言は出さない) */
+/**
+ * 記録を 1 行書く。書けなかったときは飲み込まず、AccessLogWriteError を投げる (#119)。
+ * 前は飲み込んで stdout にだけ出していたので、記録が書けないまま 200 を返し、1 日の上限が外れた
+ * (DB の接続の道具に渡す値の数を誤ったときも同じ。PR #113 のレビュー 2 回目の変異 MX6)。
+ */
 async function insertLog(db: Pool | PoolConnection, data: LogRecord): Promise<void> {
   try {
     await db.execute('INSERT INTO api_access_logs (id, api_key_id, response_status, ip_address) VALUES (?, ?, ?, ?)', [
@@ -26,7 +30,7 @@ async function insertLog(db: Pool | PoolConnection, data: LogRecord): Promise<vo
       data.ipAddress,
     ]);
   } catch (err) {
-    console.error(`[api_access_logs] 利用の記録を書けなかった: ${describeError(err)}`);
+    throw new AccessLogWriteError('利用の記録を書けなかった', { cause: err });
   }
 }
 
@@ -57,7 +61,10 @@ export class MySqlApiAccessLogRepository implements IApiAccessLogRepository {
    *   記録が見えず、上限を超える (#78 の変異 M3)。READ COMMITTED では読みごとに新しい snapshot で、どちらでも正しい。
    * - api_access_logs を錠を取って読む文は無い (数えは錠を取らない読み)。INSERT の FK の照らしの S の錠は、自分が X を持つ鍵の行にかかる。
    *   錠を持ったまま、ほかの者の錠を待つことが無いので、輪にならない (#78 の計画)。
-   * - 錠・数え・COMMIT の失敗は投げる (500)。記録の INSERT の失敗は、前と同じく応答を変えない (insertLog)。
+   * - 錠・数え・COMMIT の失敗は、決まった文言の Error で包んで投げる (500)。
+   * - 記録の INSERT の失敗は、取引を取り消して (inTransaction の ROLLBACK)、AccessLogWriteError を包み直さずに投げる (500。#119)。
+   *   記録の無い success は返さない。200 の記録が上限の数えそのものなので、書けないまま 200 を返すと上限が外れる。
+   *   429 の記録 (数えには入らない) も同じ 1 歩の中なので、同じく投げる。
    */
   async recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome> {
     try {
@@ -77,6 +84,7 @@ export class MySqlApiAccessLogRepository implements IApiAccessLogRepository {
         return outcome;
       });
     } catch (err) {
+      if (err instanceof AccessLogWriteError) throw err;
       throw new Error('An internal error occurred.', { cause: err });
     }
   }

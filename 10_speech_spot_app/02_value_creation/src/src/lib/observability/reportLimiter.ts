@@ -4,7 +4,8 @@
  * - 1 日 (UTC) の上限を、2 つの枠で別々に数える (#88 のレビュー 1 回目の必須 2)
  *   - main: 本物の想定外の誤り (DB に届かない、など)。REPORT_DAILY_LIMIT 件まで
  *   - external: 外の者 (合言葉を知らない者・細工された client) が起こせる誤り (壊れた入力、Next が受けた catch の外の誤り、
- *     SDK が自分で捕まえた誤り)。EXTERNAL_REPORT_DAILY_LIMIT 件まで。外の者が何をしても、main の枠は減らない
+ *     SDK が自分で捕まえた誤り、外部 API の鍵を照らせなかった誤り (#119))。EXTERNAL_REPORT_DAILY_LIMIT 件まで。
+ *     外の者が何をしても、main の枠は減らない
  * 数えはプロセスの中だけ (再起動で 0 に戻る)。抑えた分も、stdout の 1 行は呼び手が出す。
  */
 export const REPORT_INTERVAL_MS = 60_000;
