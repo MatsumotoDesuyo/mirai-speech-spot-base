@@ -227,6 +227,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     if (isAdjustingPosition) return;
     if (e.touches.length !== 1) return; // シングルタッチのみ
+    // 地図の頁の DOM の中で始まった触れだけを数える。投稿・編集の画面や詳細の画面 (Portal で body の下に出る) の中の触れも、
+    // React の木をたどってここに届くので、数えると、その画面の上の長押しで新規登録が開き、書いた中身が問わずに消える (#130 の PR #132 のレビュー 1 回目の必須 1)
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     
     const touch = e.touches[0];
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
