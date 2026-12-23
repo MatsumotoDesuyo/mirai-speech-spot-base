@@ -68,6 +68,7 @@ src/
 │   ├── infrastructure/              # インフラのテスト（DBの pool・取り出し口・時刻の形・外部APIのリポジトリの誤り）
 │   │   ├── apiRepositories.test.ts
 │   │   ├── convertTools.test.ts
+│   │   ├── dbImagesTool.test.ts
 │   │   ├── dbPool.test.ts
 │   │   ├── existingImagesTool.test.ts
 │   │   ├── repositoriesEntry.test.ts
@@ -84,6 +85,7 @@ src/
 │   │       ├── testDb.ts
 │   │       ├── repositories.test.ts
 │   │       ├── actions.test.ts
+│   │       ├── imagesSql.test.ts
 │   │       ├── rateLimit.test.ts
 │   │       └── sentrySpans.test.ts
 │   └── helpers/                     # テストヘルパー
@@ -212,6 +214,7 @@ DBの pool の設定、リポジトリの取り出し口、時刻の形、切り
 | `infrastructure/timestamps.test.ts` | DBの時刻（`DATETIME(6)`）と、APIの時刻の形（前の Postgres の JSON の形）の行き来 | 要らない |
 | `infrastructure/convertTools.test.ts` | 切り替えの道具（`db/convert/` の `to-mysql.mjs`・`compare-with-mysql.mjs`）が、書き出しの行を `\n` だけで分けること（字の中の U+2028・U+2029 で分けない。CRLF も読む。#77） | 要らない（道具を子のプロセスで動かす。照らしは届かない DB で止まる） |
 | `infrastructure/existingImagesTool.test.ts` | 既にある画像を描き直す道具（`tools/existing-images/`。#24・#26）の Node の側。台帳（公開の一覧から 1 枚に 1 行、見込みの外の key と同じ URL の 2 度は止める）、新しい key の形（`spots/<時刻>-<乱数の名>.jpg`）と 1 回だけ決めること（`keyFor`）、続きから流す判定（出力と記録と今の箱。`needsProcess`）、記録は番号ごとに最後の行（`loadState`）、今も失敗している枚数、出力の門（メタ情報の区画と型。`assertCleanJpeg`）、下見の箱から手で足す範囲（顔は楕円、ナンバーと人だかりは角丸、中の n とファイルの番号の照らし）。`run.mjs check` を子の process で走らせ、箱を足して `process` を流していない・箱の n の食い違い・出力のメタ情報・出力と記録の食い違いで終了 3 になること。頁の server の配る道の照らし（英数字と . _ - のほかの字の名・上の階層・決まった道の外は 404、GET でない頼みは 405）。自動のテストの外: `run.mjs` の `fetch`・`process` の流れ（通信と Edge が要る。中の判定は上の純な関数で留め、出来上がりは `check` の門で照らす）と、頁の側（Edge の中で描き直す所）。頁の側は `run.mjs selftest`（Edge で作り物の画像を描き直し、手で足す範囲だけがぼけることを見る）と、投稿の画面との比べで確かめた（PR #133 の本文） | 要らない |
+| `infrastructure/dbImagesTool.test.ts` | 既にある画像を本番に替える道具（`db/images/`。#24・#26 の段 4〜6）の Node の側。SQL に入れる値の照らし（spot の id と URL の形・長さ・2 度・上限）と SQL の形（1 つの transaction、spot ごとに FOR UPDATE → 履歴の古い URL の替え（位置ごとの `JSON_SET`。字に戻さない）→ 変える前の行 → spots の替えと `updated_at`、最後の照らしと COMMIT、逆向きは入れ替えた同じ形）、回（試しは画像の数の上限まで、残りはまだ入っていない全部）、作り直しの照らし（出力・key・当てた範囲・版の commit と差なし）。`apply.mjs` を子の process で、手元の偽物の S3（このテストの中の小さな http の server）に向けて走らせ、照らしの前は門で止まる・上げる・続きから流すと上げない・違う中身を上書きしない・鍵の名だけを出して止まる・消すのは承認の hash が合い新しい object が全部あるときだけ・照らしの後に出力が変わると門で止まる、を見る。SQL を本物の MySQL に流す振る舞いは `integration/mysql/imagesSql.test.ts` | 要らない（S3 は偽物の server） |
 
 ### 3.4. MySQL の結合テスト（Integration Tests）
 
@@ -232,6 +235,7 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
   - UTC の0時の境の数え、FK（無いキーへの記録は入らず、`AccessLogWriteError` を投げる。#119）、表の CHECK。
 - **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、削除したスポットの編集は拒み DB を変えない（UC-US-E02。#121）、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
+- **留めるもの** (`integration/mysql/imagesSql.test.ts`。#24・#26): 既にある画像の URL を替える SQL (`db/images/lib/sql.mjs`) を 1 つの接続で頭から流し、spots の並びが新しい URL になり `updated_at` が上がること、変える前の行が履歴に足されること、前からの履歴の中の古い URL が並びの位置のまま替わり、台帳に無い URL と緯度・経度の小数 (17 桁) が変わらないこと。今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある、のどれでも何も変えずに止まること。逆向きで戻ること、照らしの SQL の数、照らしの行が残らないこと。
 - **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは取引を取り消して `AccessLogWriteError` を投げ（200 の記録でも 429 の記録でも。錠は外れ、次の呼び出しは通る）、route を通すと記録を書けない要求は 200 にならず、記録は残らない（#119）。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR では、CI の結合テストが、作り直したばかりの mysqld に入る（run ごとに新しい mysqld なので、`testDb.ts` の接続が RSA の公開鍵の受け渡しの道を通る。アプリの pool の設定（`allowPublicKeyRetrieval` の足し忘れ）は `infrastructure/dbPool.test.ts` が留める）。CI のログで結合テストが全件通ったことを見て、PR に書く（#120 の前は、手元で走らせる約束だった）。
@@ -292,16 +296,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-24時点（#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-24時点（#24・#26 の PR-B・#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
 | 振る舞いテスト | 22 | 393 |
 | 構造テスト | 8 | 70 |
-| インフラのテスト | 6 | 67 |
+| インフラのテスト | 7 | 79 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 4 | 34 |
-| **合計** | **46** | **615**（CIの `pnpm test` では 581 が通り、34 が skipped。結合テストのステップで 34 が 2 回通る） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 5 | 39 |
+| **合計** | **48** | **632**（CIの `pnpm test` では 593 が通り、39 が skipped。結合テストのステップで 39 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
