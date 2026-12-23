@@ -18,11 +18,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { Spot } from '../../domain/models/spot/Spot';
-import { Rating } from '../../domain/models/spot/Rating';
-import { Location } from '../../domain/models/spot/Location';
-import { CarAccessibility } from '../../domain/models/spot/CarAccessibility';
-import { BestTime } from '../../domain/models/spot/BestTime';
-import { AudienceAttributes } from '../../domain/models/spot/AudienceAttributes';
 import type { ISpotRepository, SpotListItem } from '../../domain/repositories/ISpotRepository';
 import { inTransaction } from '../db/transaction';
 import { toApiTimestamp } from '../db/timestamps';
@@ -164,33 +159,6 @@ export class MySqlSpotRepository implements ISpotRepository {
     } catch (err) {
       throw new Error('削除に失敗しました', { cause: err });
     }
-  }
-
-  async findAll(): Promise<Spot[]> {
-    let rows: SpotRow[];
-    try {
-      [rows] = await this.pool.query<SpotRow[]>(`SELECT ${SPOT_COLUMNS} FROM spots ORDER BY created_at ASC`);
-    } catch (err) {
-      throw new Error('Failed to fetch spots data.', { cause: err });
-    }
-    return rows.map((row) => {
-      const item = toListItem(row);
-      return Spot.reconstruct({
-        id: item.id,
-        title: item.title,
-        description: item.description,
-        rating: Rating.create(item.rating),
-        location: Location.create(item.lat, item.lng),
-        carAccessibility: CarAccessibility.create(item.car_accessibility),
-        bestTime: item.best_time ? BestTime.create(item.best_time) : BestTime.empty(),
-        audienceAttributes: item.audience_attributes
-          ? AudienceAttributes.create(item.audience_attributes)
-          : AudienceAttributes.empty(),
-        images: item.images,
-        createdAt: item.created_at,
-        updatedAt: item.updated_at,
-      });
-    });
   }
 
   /** 地図の頁のための一覧 (UC-BM-05)。全列を、created_at の新しい順に、DB の列名のまま返す (保存の検査は通さない) */

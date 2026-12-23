@@ -235,7 +235,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect([snap('DELETE').lat, snap('DELETE').lng]).toEqual([lat2, lng2]);
     });
 
-    it('一覧: 地図は created_at の新しい順、外の API は古い順。NULL の配列はそのまま (地図) と空 (ドメイン)', async () => {
+    it('一覧: created_at の新しい順。NULL の配列はそのまま (外部 API の古い順と、NULL の配列を Spot に直すのは use case。actions.test.ts と getSpotsApi.test.ts)', async () => {
       const repo = getSpotRepository();
       const first = await repo.insert(newSpot({ title: '一', bestTime: [], audienceAttributes: [], imageUrls: [] }));
       await sleep(5);
@@ -246,11 +246,6 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(map[1].best_time).toBeNull();
       expect(map[1].audience_attributes).toBeNull();
       expect(map[1].images).toEqual([]);
-
-      const domain = await repo.findAll();
-      expect(domain.map((s) => s.id)).toEqual([first.id, second.id]);
-      expect(domain[0].bestTime.toNullable()).toBeNull();
-      expect(domain[1].createdAt).toMatch(API_TIME);
     });
 
     it('表の CHECK と JSON の形 (DB の側の守り)', async () => {

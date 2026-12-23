@@ -26,8 +26,6 @@ export class InMemorySpotRepository implements ISpotRepository {
   readonly deleted: string[] = [];
   /** 行の無い id。delete は何も変えずに false を返す (本物と同じく、小文字にして照らす。#107) */
   readonly missingIds = new Set<string>();
-  /** findAll が返すもの */
-  spots: Spot[] = [];
   /** findAllForMap が返すもの */
   mapItems: SpotListItem[] = [];
   /** insert が返す id */
@@ -52,11 +50,6 @@ export class InMemorySpotRepository implements ISpotRepository {
     if (this.missingIds.has(spotId.toLowerCase())) return false;
     this.deleted.push(spotId);
     return true;
-  }
-
-  async findAll(): Promise<Spot[]> {
-    if (this.failing) throw new Error('Failed to fetch spots data.');
-    return this.spots;
   }
 
   async findAllForMap(): Promise<SpotListItem[]> {
