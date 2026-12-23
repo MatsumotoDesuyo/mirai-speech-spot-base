@@ -87,6 +87,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
+    # 止まったときの上限 (既定は 360 分)。#120 の 4 回の run で、この job は 73〜99 秒。service の health を待つ最長
+    # (90 回 × (間 2 秒 + 上限 5 秒) ≒ 10.5 分) と、ほかの step (2 分前後) を足しても収まる値にする
+    timeout-minutes: 20
     permissions:
       contents: read
     defaults:
@@ -94,6 +97,7 @@ jobs:
         working-directory: 10_speech_spot_app/02_value_creation/src
     # MySQL の結合テスト (src/__tests__/integration/mysql/) の使い捨ての DB (#120)。job と一緒に消える。
     # - イメージは本番の mysqld と同じ版を digest で固める (multi-arch の index)。Renovate の github-actions の manager が読む。
+    #   platform が本番の mysqld を上げた後に合わせる (renovate.json の組 ci-mysql-service。Dashboard の承認で PR になる。CICD.md の「MySQLの結合テスト」)。
     #   上げるときは platform の ops/ai/dependency-trust.md の基準に照らす (3 つの問い、公開から 7 日)。
     # - root は合言葉なしで、root@localhost だけを作る (MYSQL_ROOT_HOST)。入れるのはコンテナの中 (docker exec) からだけで、
     #   runner に出した口からは入れない。テストの利用者 app と、その合言葉は、下の step が run ごとに作る (この workflow に合言葉の字を書かない)。
@@ -164,8 +168,9 @@ jobs:
       # MySQL の結合テストの DB を用意する (#120)。docs/setup.md の Step 4 と同じ形: database は utf8mb4_0900_bin、
       # 利用者 app は platform と同じ 9 種の権限と同時 20 本 (権限の文では _ が任意の 1 字に当たるので \_ にする)。
       # app の合言葉は run ごとに作って伏せ、RUNNER_TEMP のファイルにだけ置く (下の結合テストの step が読む)。SQL は標準入力で渡し、コマンドの引数に載せない。
-      # ここでは app で TCP に入らない (mysql の CLI は TLS で入り、合言葉の cache を温める。テストに、作り直したばかりの mysqld へ
-      # TLS なしで入るときの RSA の公開鍵の道を通らせるため。CICD.md の「DBの接続の5つ」)。
+      # ここでは app で TCP に入らない (mysql の CLI は TLS で入り、合言葉の cache を温める。結合テストの最初の接続 (testDb.ts の
+      # resetSchema の接続) に、作り直したばかりの mysqld へ TLS なしで入るときの RSA の公開鍵の道を通らせるため。CICD.md の「DBの接続の5つ」)。
+      # root が root@localhost のほかに無いこと (外に出した口から root で入れないこと) も照らす (service の MYSQL_ROOT_HOST の 1 行が守る)。
       - name: Prepare the MySQL database for the integration tests
         env:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}
@@ -183,6 +188,9 @@ jobs:
           docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SELECT @@version, @@GLOBAL.sql_mode, @@GLOBAL.time_zone, @@system_time_zone, @@character_set_server, @@collation_server, @@GLOBAL.transaction_isolation\G"
           # -r: 字のまま出す (付けないと、表の形の出力が \ を \\ に逃がし、権限の database の名が違って見える)
           docker exec "$MYSQL_CONTAINER" mysql -uroot -r -e "SHOW GRANTS FOR 'app'@'%'"
+          remote_root="$(docker exec "$MYSQL_CONTAINER" mysql -uroot -N -B -e "SELECT COUNT(*) FROM mysql.user WHERE user = 'root' AND host <> 'localhost'")"
+          echo "root の localhost のほかの行: $remote_root"
+          [ "$remote_root" = 0 ] || { echo "::error::root が localhost のほかにもある (外に出した口から合言葉なしの root で入れる)"; exit 1; }
 
       # MySQL の結合テスト (#120)。隔離の水準ごとに 1 回ずつ流す: REPEATABLE READ (MySQL 8.4 の既定。本番の見込み) と READ COMMITTED (#78)。
       # 水準は SET PERSIST でそろえ (新しい接続から効く。テストの pool は vitest の中で作る)、読み直して違えば落とす。
