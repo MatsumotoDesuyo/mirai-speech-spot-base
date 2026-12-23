@@ -287,6 +287,22 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
       expect(workers).toHaveLength(2);
     });
 
+    it('1 枚のぼかしは、進みの知らせが無くても 60 秒より前には切らない (進みの待ちは読み込みだけに当てる)', async () => {
+      vi.useFakeTimers();
+      const slowBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'hang');
+      const blurrer = setup(slowBlur);
+      const ctx = new FakeCtx(2, 2);
+      const p = blurrer.beforeEncode(asCtx(ctx), 2, 2);
+      await vi.advanceTimersByTimeAsync(FACE_BLUR_TIMEOUT_MS - 1); // 59.999 秒 (進みの待ちの 30 秒は越える)
+      expect(workers[0].terminated).toBe(0);
+      const blur = workers[0].posted.find((m) => m.type === 'blur');
+      if (!blur || blur.type !== 'blur') throw new Error('blur request not posted');
+      workers[0].onmessage?.({ data: { type: 'done', id: blur.id, pixels: blur.pixels, faces: 0 } });
+      await vi.advanceTimersByTimeAsync(0);
+      await p;
+      expect(ctx.puts).toHaveLength(1);
+    });
+
     it('1 枚のぼかしが 60 秒を超えたら FaceBlurError。その Worker は捨て、次の画像は新しく読み込む', async () => {
       vi.useFakeTimers();
       const hangBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'hang');
