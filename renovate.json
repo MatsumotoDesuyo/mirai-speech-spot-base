@@ -57,6 +57,14 @@
       "groupName": "actions-and-docker"
     },
     {
+      "description": "CI の結合テストの MySQL のイメージ (.github/workflows/ci.yml の services: の mysql) は、本番の mysqld と同じ digest に合わせる (#120)。platform が本番の mysqld を上げた後に、PM が Dependency Dashboard で承認したときだけ PR にする (本番より先に上げない)。組を actions-and-docker と分け、この行が待つ間も action と土台の更新を止めない。この規則は actions-and-docker の規則より後に置く (後の規則が勝つ)。上げる PR の問い 3 の証拠は platform の見回りの記録を使う (CICD.md の「MySQLの結合テスト」)",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["service"],
+      "matchDepNames": ["mysql"],
+      "groupName": "ci-mysql-service",
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "major は PR にせず Dependency Dashboard に並べ、承認したものだけを PR にする (振る舞いが変わりうるので、計画を立ててから上げる)",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true

@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BACKGROUND_CLOSE_SHIELD_MS, isLightboxBackgroundTap } from '@/lib/lightboxBackground';
 
 interface ImageLightboxProps {
   images: string[];
@@ -25,7 +26,22 @@ export default function ImageLightbox({
   
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
-  
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // 背景のタップの判定に使う、タップを始めた時の倍率と画像の矩形と時刻 (#58)
+  const tapStartRef = useRef<{
+    scale: number;
+    imageBox: DOMRect | null;
+    naturalWidth: number;
+    naturalHeight: number;
+    at: number;
+  } | null>(null);
+  // 拡大表示を開いた時刻 (performance.now())。開いた直後のタップで閉じないために使う (#58)
+  const openedAtRef = useRef<number | null>(null);
+  // 背景のタップで閉じた直後の、タップを受け止める覆い (#58)
+  const [shielding, setShielding] = useState(false);
+  const shieldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // タッチ操作用
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
@@ -86,8 +102,21 @@ export default function ImageLightbox({
       setCurrentIndex(initialIndex);
       setScale(1);
       setPosition({ x: 0, y: 0 });
+      setShielding(false);
     }
   }
+
+  // 覆いの timer を、部品が外れるときに止める
+  useEffect(() => {
+    return () => {
+      if (shieldTimerRef.current) clearTimeout(shieldTimerRef.current);
+    };
+  }, []);
+
+  // 開いた時刻を覚える (#58)。開く click の描き直しの後に走る (離散の event からの更新の effect は、次の event より前に流れる)
+  useEffect(() => {
+    openedAtRef.current = open ? performance.now() : null;
+  }, [open]);
 
   // ESCキーで閉じる
   useEffect(() => {
@@ -209,22 +238,80 @@ export default function ImageLightbox({
     setIsDragging(false);
   }, [scale, handlePrev, handleNext]);
 
-  // オーバーレイクリックで閉じる
+  // タップを始めた時の倍率と画像の矩形と時刻を覚える (#58)。
+  // タッチは touchstart の capture で覚える (画像の箱の touchstart がダブルタップで倍率を替える前に走る)。
+  // マウスとペンは pointerdown で覚える (タッチの mousedown は touchend の後に来るので使わない)
+  const readTapStart = useCallback(() => {
+    const img = imgRef.current;
+    return {
+      scale,
+      imageBox: img ? img.getBoundingClientRect() : null,
+      naturalWidth: img?.naturalWidth ?? 0,
+      naturalHeight: img?.naturalHeight ?? 0,
+      at: performance.now(),
+    };
+  }, [scale]);
+
+  const recordTapStart = useCallback(() => {
+    tapStartRef.current = readTapStart();
+  }, [readTapStart]);
+
+  const handleTouchStartCapture = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length === 1) recordTapStart();
+  }, [recordTapStart]);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') recordTapStart();
+  }, [recordTapStart]);
+
+  // 背景 (見えている画像の外の黒い帯) のクリック・タップで閉じる (#58)
+  // 画像の箱は全面を覆うので、クリックの target ではなく、座標と見えている画像の矩形で決める。
+  // 倍率と矩形は、タップを始めた時のもので見る (ダブルタップで 1 倍に戻す 2 回目のタップで閉じないように)。
+  // ボタンの上と、拡大中と、開いた直後に始まったタップでは閉じない (判定は src/lib/lightboxBackground.ts)
   const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    if (e.target === containerRef.current) {
+    const target = e.target instanceof Element ? e.target : null;
+    const start = tapStartRef.current ?? readTapStart();
+    tapStartRef.current = null;
+    const openedAt = openedAtRef.current;
+    const close = isLightboxBackgroundTap({
+      x: e.clientX,
+      y: e.clientY,
+      imageBox: start.imageBox,
+      naturalWidth: start.naturalWidth,
+      naturalHeight: start.naturalHeight,
+      scaleAtStart: start.scale,
+      scaleNow: scale,
+      onButton: target?.closest('button') != null,
+      msFromOpenToStart: openedAt === null ? Infinity : start.at - openedAt,
+    });
+    if (close) {
+      // 閉じた直後のタップ (ダブルタップの 2 回目など) を、下の詳細のシートに届かせない
+      setShielding(true);
+      if (shieldTimerRef.current) clearTimeout(shieldTimerRef.current);
+      shieldTimerRef.current = setTimeout(() => setShielding(false), BACKGROUND_CLOSE_SHIELD_MS);
       onOpenChange(false);
     }
-  }, [onOpenChange]);
+  }, [scale, onOpenChange, readTapStart]);
 
-  if (!open) return null;
+  // 拡大表示と覆いの外側の要素は、親 (詳細のシートの中身の space-y-4) が子に付ける下の margin を打ち消す (m-0)。
+  // 打ち消さないと、fixed inset-0 の箱が画面の下の 16 px を覆わず、そこのタップが下のシートに届く
+  if (!open) {
+    // 背景のタップで閉じた直後は、画面を覆ってタップを受け止める (何もしない)。
+    // 詳細のシートの中身の DOM の中にあるので、シートの外のタップとしても扱われない
+    return shielding ? (
+      <div className="fixed inset-0 m-0 z-[100] touch-none" aria-hidden="true" data-lightbox-shield="" />
+    ) : null;
+  }
 
   const hasMultipleImages = images.length > 1;
 
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[100] bg-black/95 flex items-center justify-center"
+      className="fixed inset-0 m-0 z-[100] bg-black/95 flex items-center justify-center"
       onClick={handleOverlayClick}
+      onTouchStartCapture={handleTouchStartCapture}
+      onPointerDown={handlePointerDown}
     >
       {/* 閉じるボタン */}
       <Button
@@ -264,6 +351,7 @@ export default function ImageLightbox({
           }}
         >
           <Image
+            ref={imgRef}
             src={images[currentIndex]}
             alt={`画像 ${currentIndex + 1}`}
             fill

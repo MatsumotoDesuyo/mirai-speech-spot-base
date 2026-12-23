@@ -87,11 +87,36 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
+    # 止まったときの上限 (既定は 360 分)。#120 の 4 回の run で、この job は 73〜99 秒。service の health を待つ最長
+    # (90 回 × (間 2 秒 + 上限 5 秒) ≒ 10.5 分) と、ほかの step (2 分前後) を足しても収まる値にする
+    timeout-minutes: 20
     permissions:
       contents: read
     defaults:
       run:
         working-directory: 10_speech_spot_app/02_value_creation/src
+    # MySQL の結合テスト (src/__tests__/integration/mysql/) の使い捨ての DB (#120)。job と一緒に消える。
+    # - イメージは本番の mysqld と同じ版を digest で固める (multi-arch の index)。Renovate の github-actions の manager が読む。
+    #   platform が本番の mysqld を上げた後に合わせる (renovate.json の組 ci-mysql-service。Dashboard の承認で PR になる。CICD.md の「MySQLの結合テスト」)。
+    #   上げるときは platform の ops/ai/dependency-trust.md の基準に照らす (3 つの問い、公開から 7 日)。
+    # - root は合言葉なしで、root@localhost だけを作る (MYSQL_ROOT_HOST)。入れるのはコンテナの中 (docker exec) からだけで、
+    #   runner に出した口からは入れない。テストの利用者 app と、その合言葉は、下の step が run ごとに作る (この workflow に合言葉の字を書かない)。
+    # - 口は runner の空いた口に出す (ports にコンテナの口だけを書く)。テストは job.services.mysql.ports で口を読む。
+    # - health は TCP で見る (初めの用意の間の mysqld は網を閉じているので、用意が済むまで通らない)。
+    # - mysqld の引数 (command) は渡さず、本番と同じく既定で動かす。隔離の水準は、結合テストの step が SET PERSIST でそろえる (1 つの mysqld で 2 つの水準を流す)。
+    services:
+      mysql:
+        image: mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: localhost
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 90
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,6 +164,71 @@ jobs:
           PASSCODE: dummy
           ADMIN_PASSWORD: dummy
           API_ADMIN_PASSCODE: dummy-passcode-for-ci-build-32chars
+
+      # MySQL の結合テストの DB を用意する (#120)。docs/setup.md の Step 4 と同じ形: database は utf8mb4_0900_bin、
+      # 利用者 app は platform と同じ 9 種の権限と同時 20 本 (権限の文では _ が任意の 1 字に当たるので \_ にする)。
+      # app の合言葉は run ごとに作って伏せ、RUNNER_TEMP のファイルにだけ置く (下の結合テストの step が読む)。SQL は標準入力で渡し、コマンドの引数に載せない。
+      # ここでは app で TCP に入らない (mysql の CLI は TLS で入り、合言葉の cache を温める。結合テストの最初の接続 (testDb.ts の
+      # resetSchema の接続) に、作り直したばかりの mysqld へ TLS なしで入るときの RSA の公開鍵の道を通らせるため。CICD.md の「DBの接続の5つ」)。
+      # root が root@localhost のほかに無いこと (外に出した口から root で入れないこと) も照らす (service の MYSQL_ROOT_HOST の 1 行が守る)。
+      - name: Prepare the MySQL database for the integration tests
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          password="$(openssl rand -hex 24)"
+          [ "${#password}" -eq 48 ] || { echo "failed to make a password"; exit 1; }
+          echo "::add-mask::$password"
+          (umask 077 && printf '%s' "$password" > "$RUNNER_TEMP/test-db-password")
+          docker exec -i "$MYSQL_CONTAINER" mysql -uroot <<SQL
+          CREATE DATABASE speech_spots CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+          CREATE USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '$password' WITH MAX_USER_CONNECTIONS 20;
+          GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON \`speech\_spots\`.* TO 'app'@'%';
+          SQL
+          # 結合テストの前提に効くサーバーの値を記録に残す (本番の値と照らすため。#120)
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SELECT @@version, @@GLOBAL.sql_mode, @@GLOBAL.time_zone, @@system_time_zone, @@character_set_server, @@collation_server, @@GLOBAL.transaction_isolation\G"
+          # -r: 字のまま出す (付けないと、表の形の出力が \ を \\ に逃がし、権限の database の名が違って見える)
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -r -e "SHOW GRANTS FOR 'app'@'%'"
+          remote_root="$(docker exec "$MYSQL_CONTAINER" mysql -uroot -N -B -e "SELECT COUNT(*) FROM mysql.user WHERE user = 'root' AND host <> 'localhost'")"
+          echo "root の localhost のほかの行: $remote_root"
+          [ "$remote_root" = 0 ] || { echo "::error::root が localhost のほかにもある (外に出した口から合言葉なしの root で入れる)"; exit 1; }
+
+      # MySQL の結合テスト (#120)。隔離の水準ごとに 1 回ずつ流す: REPEATABLE READ (MySQL 8.4 の既定。本番の見込み) と READ COMMITTED (#78)。
+      # 水準は SET PERSIST でそろえ (新しい接続から効く。テストの pool は vitest の中で作る)、読み直して違えば落とす。
+      # TEST_DB_* はこの step にだけ置く (job に置くと、vitest.config.ts の fileParallelism で、上の Test の全部のファイルが 1 本ずつ走る)。
+      # 結合テストは TEST_DB_* が欠けると skipped になり、vitest は 0 で終わる。だから JSON の報告で、件数が 0 より多く、
+      # 全件が通り、skipped・todo・失敗が 0 であることを見る (件数は固定しない。結合テストを足す PR でも通るように)。
+      - name: MySQL integration tests (REPEATABLE READ, READ COMMITTED)
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          TEST_DB_HOST: 127.0.0.1
+          TEST_DB_PORT: ${{ job.services.mysql.ports['3306'] }}
+          TEST_DB_USER: app
+          TEST_DB_NAME: speech_spots
+        run: |
+          TEST_DB_PASSWORD="$(cat "$RUNNER_TEMP/test-db-password")"
+          export TEST_DB_PASSWORD
+          for level in REPEATABLE-READ READ-COMMITTED; do
+            echo "::group::MySQL integration tests ($level)"
+            docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SET PERSIST transaction_isolation = '$level'"
+            got="$(docker exec "$MYSQL_CONTAINER" mysql -uroot -N -B -e 'SELECT @@GLOBAL.transaction_isolation')"
+            echo "transaction_isolation=$got"
+            [ "$got" = "$level" ] || { echo "::error::隔離の水準が $level になっていない ($got)"; exit 1; }
+            report="$RUNNER_TEMP/integration-$level.json"
+            pnpm vitest run src/__tests__/integration --reporter=default --reporter=json --outputFile.json="$report"
+            node -e '
+              const [file, level] = process.argv.slice(1);
+              const r = JSON.parse(require("node:fs").readFileSync(file, "utf8"));
+              const line = `total=${r.numTotalTests} passed=${r.numPassedTests} failed=${r.numFailedTests} skipped=${r.numPendingTests} todo=${r.numTodoTests}`;
+              console.log(`MySQL integration tests (${level}): ${line}`);
+              const ok = r.numTotalTests > 0 && r.numPassedTests === r.numTotalTests &&
+                r.numFailedTests === 0 && r.numPendingTests === 0 && r.numTodoTests === 0;
+              if (!ok) {
+                console.log(`::error::MySQL の結合テストが全件は走っていない (${level}: ${line})`);
+                process.exit(1);
+              }
+            ' "$report" "$level"
+            echo "::endgroup::"
+          done
 
   # イメージを build して起動し、確かめる (#69 で build.yml の check から移した。門 ci に入る)。push も login もしない。
   # secrets と variables を使わない (build の引数は、上の app の Build と同じダミー)。

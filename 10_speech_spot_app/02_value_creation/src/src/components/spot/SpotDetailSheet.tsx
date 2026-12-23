@@ -26,7 +26,14 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const carouselRef = useRef<HTMLDivElement>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  // カルーセルの要素。scroll の listener を付ける effect の依存に入れる (#59)。
+  // シートの中身は Radix の Portal が 2 回目の描画で出すので、ref だけでは、要素が出たときに effect が走り直さない
+  const [carouselEl, setCarouselEl] = useState<HTMLDivElement | null>(null);
+  const setCarouselNode = useCallback((node: HTMLDivElement | null) => {
+    carouselRef.current = node;
+    setCarouselEl(node);
+  }, []);
   const [isScrolling, setIsScrolling] = useState(false);
 
   const images = spot?.images || [];
@@ -34,12 +41,33 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
 
   // Reset image index and copy state when spot changes
   // 前の spot の id を state に持ち、描画の中で比べる (effect の中で setState しない)
+  // 拡大表示も閉じる。開いたままシートが閉じても、次に開いたスポットで拡大表示が開いたまま出ないように (#57)
   const [prevSpotId, setPrevSpotId] = useState(spot?.id);
   if (spot?.id !== prevSpotId) {
     setPrevSpotId(spot?.id);
     setCurrentImageIndex(0);
     setCopied(false);
+    setLightboxOpen(false);
   }
+
+  // シートが閉じたら、拡大表示も閉じる (#57)
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setLightboxOpen(false);
+    }
+  }
+
+  // 拡大表示を開いているときの ESC は、拡大表示だけを閉じ、シートは閉じない (#57)。
+  // シートの ESC は Radix が document の capture で受け、拡大表示の window の listener より先に走る。
+  // Radix はこの handler を呼んだ後に defaultPrevented を見て、立っていればシートを閉じない。
+  // 拡大表示を開いていないときは何もしない (今までどおりシートが閉じる)
+  const handleSheetEscapeKeyDown = useCallback((event: KeyboardEvent) => {
+    if (!lightboxOpen) return;
+    event.preventDefault();
+    setLightboxOpen(false);
+  }, [lightboxOpen]);
 
   // カルーセルのスクロール位置を先頭に戻す (DOM の操作なので effect に残す)
   useEffect(() => {
@@ -134,8 +162,9 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
     setIsScrolling(false);
   }, []);
 
+  // 指で送ったときに位置の表示 (i / n) を追わせる listener。要素が出たときにも付ける (#59)
   useEffect(() => {
-    const carousel = carouselRef.current;
+    const carousel = carouselEl;
     if (!carousel) return;
 
     let scrollTimeout: NodeJS.Timeout;
@@ -154,7 +183,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
       carousel.removeEventListener('scroll', onScroll);
       clearTimeout(scrollTimeout);
     };
-  }, [handleScroll, handleScrollEnd]);
+  }, [carouselEl, handleScroll, handleScrollEnd]);
 
   if (!spot) return null;
 
@@ -192,7 +221,12 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="h-[70vh] overflow-y-auto rounded-t-xl" showCloseButton={false}>
+      <SheetContent
+        side="bottom"
+        className="h-[70vh] overflow-y-auto rounded-t-xl"
+        showCloseButton={false}
+        onEscapeKeyDown={handleSheetEscapeKeyDown}
+      >
         <SheetHeader className="text-left">
           <div className="flex items-center justify-between">
             <SheetTitle className="text-xl">{spot.title}</SheetTitle>
@@ -253,7 +287,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
             <div className="relative w-full overflow-hidden rounded-lg bg-zinc-900">
               {/* スクロール可能なカルーセルコンテナ */}
               <div
-                ref={carouselRef}
+                ref={setCarouselNode}
                 className="flex aspect-video w-full snap-x snap-mandatory overflow-x-auto scrollbar-hide"
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
