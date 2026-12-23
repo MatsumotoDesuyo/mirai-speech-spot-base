@@ -9,7 +9,7 @@
  * カルーセルの scroll の listener) は、ここでは確かめられない (本物のブラウザで確かめた。#57・#58・#59 の PR の本文)。
  */
 import { describe, it, expect } from 'vitest';
-import { containedImageRect, isLightboxBackgroundTap, type Rect } from '@/lib/lightboxBackground';
+import { containedImageRect, isLightboxBackgroundTap, LIGHTBOX_OPEN_GRACE_MS, type Rect } from '@/lib/lightboxBackground';
 
 /** 縦長の画面 (390×844) いっぱいの箱 */
 const PORTRAIT_SCREEN: Rect = { left: 0, top: 0, width: 390, height: 844 };
@@ -35,6 +35,7 @@ function tap(overrides: Partial<Parameters<typeof isLightboxBackgroundTap>[0]>) 
     scaleAtStart: 1,
     scaleNow: 1,
     onButton: false,
+    msFromOpenToStart: 10_000,
     ...overrides,
   });
 }
@@ -125,6 +126,15 @@ describe('isLightboxBackgroundTap', () => {
     expect(tap({ x: 195, y: 100, imageBox: zoomedBox, scaleAtStart: 2, scaleNow: 1 })).toBe(false);
     // 拡大した画像の上で、1 倍では帯になる所 (1 倍の画像の上端は 275.75)
     expect(tap({ x: 195, y: 195, imageBox: zoomedBox, scaleAtStart: 2, scaleNow: 1 })).toBe(false);
+  });
+
+  it('VD-LB-17: 拡大表示を開いてから 500 ms より前に始めたタップは、帯の上でも閉じない (シートの写真のダブルタップの 2 回目)', () => {
+    expect(LIGHTBOX_OPEN_GRACE_MS).toBe(500);
+    expect(tap({ x: 195, y: 100, msFromOpenToStart: 0 })).toBe(false);
+    expect(tap({ x: 195, y: 100, msFromOpenToStart: 499 })).toBe(false);
+    // 500 ms からは、ふつうの背景のタップとして閉じる
+    expect(tap({ x: 195, y: 100, msFromOpenToStart: 500 })).toBe(true);
+    expect(tap({ x: 195, y: 100, msFromOpenToStart: Infinity })).toBe(true);
   });
 
   it('VD-LB-12: 1 倍で始めたタップでも、クリックの時に拡大していれば閉じない (ダブルタップで拡大する 2 回目)', () => {
