@@ -68,6 +68,8 @@ APIアクセスをイベントログとして記録する。レート制限の�
 
 索引: `idx_api_access_logs_key_id`、`idx_api_access_logs_accessed_at`、`idx_api_access_logs_rate_limit (api_key_id, accessed_at, response_status)` (前と同じ)。
 
+成功 (200) の記録は、`api_keys` の鍵の行を `SELECT … FOR UPDATE` で押さえた transaction の中で、今日の 200 を数え直してから書く (`MySqlApiAccessLogRepository` の `recordWithinDailyLimit`。同じ鍵の要求を 1 本ずつに並べ、同時に届いた要求でも上限を超えない。#78)。transaction の最初の文を `FOR UPDATE` にする (REPEATABLE READ では、錠の前に錠を取らない読みを置くと、古い snapshot で数える)。
+
 ## Table: `schema_migrations`（当てた migration の記録）
 `version` (`VARCHAR(32)` PK) と `applied_at` (`DATETIME(6)`)。各 migration のファイルが、最後に自分の版を書く。切り替えのデータの変換も、終わりに `import-supabase` を書く。
 
