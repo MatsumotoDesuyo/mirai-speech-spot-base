@@ -8,8 +8,12 @@
 //      (位置は 0〜9。アプリの画像の上限が 10 枚。その外に古い URL が残れば、下の照らしで止まる)。
 //   3. 変える前の行を spot_history に書く (DatabaseSchema.md の「手で変えるとき」と同じ形。この行は古い URL を持つ。変えた記録)。
 //   4. spots の画像の並びを新しい並びに替え、updated_at を上げる (MO の決め H)。2〜4 は「今の並びが台帳の古い並びと同じ」の行だけに当たる。
-// 最後に、数を照らし、合わなければ schema_migrations の NOT NULL の列に NULL を入れて止める (mysql の CLI は誤りで止まり、
-// transaction は取り消される。db/convert/to-mysql.mjs と同じ手)。合えば、入れた照らしの行を同じ transaction で消してから COMMIT する。
+// 最後に数を照らし、その結果で COMMIT か ROLLBACK かをサーバーの側で選ぶ (PREPARE)。合わなければ ROLLBACK の後に誤りを出して
+// 止める (無い表を読む。終了コードを 0 にしない)。流し方 (--force・source・対話) によらず、合わないときは確定しない
+// (PR #134 のレビュー 1 回目の必須 1)。どの書く文も @n24_run = 1 の行にだけ当たるので、途中で接続が切れて CLI が繋ぎ直しても
+// (新しい接続では @n24_run が NULL)、続きの文は何も書かない。印を立てる文は autocommit = 0 も同じ文で立てる: 印を立てる文そのものが
+// 新しい接続で流し直されても (CLI は切れた文を繋ぎ直した後にもう 1 度流す)、書く文が 1 文ずつ確定することはない。
+// 行の鍵は FOR UPDATE INTO @n24_lock で取る (行を返さない。流した出力に spot の id を出さない)。
 //
 // 逆向き (reverse) は、古い URL と新しい URL を入れ替えた同じ形 (戻す手)。
 // 字の値 (spot の id と URL) は、形を照らしてから SQL に入れる (逃がしの要る字を持たない形だけを通す)。
@@ -63,6 +67,9 @@ export function countSql(items) {
     oldInSpots: `SELECT COUNT(*) FROM spots, ${imgs} WHERE j.url IN (${olds})`,
     oldInHistory: `SELECT COUNT(*) FROM spot_history, ${hist} WHERE spot_history.spot_id IN (${ids}) AND j.url IN (${olds})`,
     newInHistory: `SELECT COUNT(*) FROM spot_history, ${hist} WHERE spot_history.spot_id IN (${ids}) AND j.url IN (${news})`,
+    // 履歴の全部の行 (回の外の spot の写しを含む) の中の、回の古い URL・新しい URL (回の外の写しは替えない。0 でなければ PM に返す)
+    oldInHistoryAll: `SELECT COUNT(*) FROM spot_history, ${hist} WHERE j.url IN (${olds})`,
+    newInHistoryAll: `SELECT COUNT(*) FROM spot_history, ${hist} WHERE j.url IN (${news})`,
   };
 }
 
@@ -80,24 +87,27 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
   const its = reverse ? items.map((i) => ({ spotId: i.spotId, oldImages: i.newImages, newImages: i.oldImages })) : items;
   const images = its.reduce((s, i) => s + i.oldImages.length, 0);
   const guardName = `n24-${batch}-${reverse ? 'rev' : 'fwd'}`;
+  // 照らしが合わなかったときに読む無い表の名 (誤りの文言に出る。英数字と _ だけ)
+  const guardTable = `n24_check_failed_rolled_back_${reverse ? 'rev' : 'fwd'}`;
   const out = [];
   out.push(`-- #24・#26 既にある画像の URL の替え (${reverse ? '逆向き: 新しい URL を古い URL に戻す' : '前向き'})。回 ${batch}: spot ${its.length}、画像 ${images}`);
   if (header) for (const l of header.split('\n')) out.push(`-- ${l}`);
-  out.push('-- 流し方: mysql --default-character-set=utf8mb4 ... < このファイル (誤りで止まり、transaction は取り消される)');
+  out.push('-- 流し方 (README の段 5 の命令の全文): 標準入力で渡す。--force・source・対話の形を使わない。終了コードを見る');
   out.push(`SET SESSION sql_mode = '${SQL_MODE}';`);
   out.push('SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;');
   out.push("SET time_zone = '+00:00';");
   out.push('START TRANSACTION;');
-  out.push('SET @n24_spots = 0, @n24_hist = 0;');
+  // 印と、自動の確定を止める設定を 1 つの文で (どちらか片方だけが立つ接続を作らない)
+  out.push('SET SESSION autocommit = 0, @n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;');
   its.forEach((it, k) => {
     const id = q(it.spotId);
-    const guard = `id = ${id} AND images = ${jsonArray(it.oldImages)}`;
+    const guard = `id = ${id} AND images = ${jsonArray(it.oldImages)} AND @n24_run = 1`;
     out.push(`-- spot ${k + 1}/${its.length} (画像 ${it.oldImages.length})`);
-    out.push(`SELECT id FROM spots WHERE id = ${id} FOR UPDATE;`);
+    out.push(`SELECT id FROM spots WHERE id = ${id} FOR UPDATE INTO @n24_lock;`);
     it.oldImages.forEach((oldUrl, i) => {
       for (let pos = 0; pos < MAX_IMAGE_INDEX; pos++) {
         out.push(`UPDATE spot_history SET snapshot = JSON_SET(snapshot, '$.images[${pos}]', ${q(it.newImages[i])}) ` +
-          `WHERE spot_id = ${id} AND JSON_EXTRACT(snapshot, '$.images[${pos}]') = ${jsonString(oldUrl)};`);
+          `WHERE spot_id = ${id} AND @n24_run = 1 AND JSON_EXTRACT(snapshot, '$.images[${pos}]') = ${jsonString(oldUrl)};`);
       }
     });
     out.push('INSERT INTO spot_history (id, spot_id, snapshot, operation)');
@@ -115,6 +125,7 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
   // 照らし: この流しで替えた spots の行と書いた履歴の行が、どちらも回の spot の数 / 回の spot の画像は全部が新しい URL で、数が合う / 古い URL を指す spots の行は 0 / 回の spot の履歴に古い URL が残るのは、
   // いま書いた「変える前の行」の分 (= 画像の数) だけ (前からある履歴の古い URL は替わった)
   const cond = [
+    '@n24_run = 1',
     `@n24_spots = ${its.length}`,
     `@n24_hist = ${its.length}`,
     `(${c.batchSpots}) = ${its.length}`,
@@ -123,11 +134,19 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
     `(${c.oldInSpots}) = 0`,
     `(${c.oldInHistory}) = ${images}`,
   ].join('\n  AND ');
-  out.push('-- 照らし (合わなければ NULL を入れて止める。合えば入れた行を消す)');
-  out.push(`INSERT INTO schema_migrations (version) VALUES (IF(\n  ${cond},\n  ${q(guardName)}, NULL));`);
-  out.push(`DELETE FROM schema_migrations WHERE version = ${q(guardName)};`);
-  out.push('COMMIT;');
-  return { sql: out.join('\n') + '\n', spots: its.length, images, guardName };
+  out.push('-- 照らし: 合えば COMMIT、合わなければ ROLLBACK (サーバーの側で選ぶ)');
+  out.push(`SET @n24_ok = IF(\n  ${cond},\n  1, 0);`);
+  out.push("SET @n24_end = IF(@n24_ok = 1, 'COMMIT', 'ROLLBACK');");
+  out.push('PREPARE n24_end FROM @n24_end;');
+  out.push('EXECUTE n24_end;');
+  out.push('DEALLOCATE PREPARE n24_end;');
+  out.push('SET SESSION autocommit = 1;');
+  out.push(`-- 合わなかったときは、取り消した後に誤りを出して止める (無い表 ${guardTable} を読む)`);
+  out.push(`SET @n24_fail = IF(@n24_ok = 1, 'DO 0', 'SELECT 1 FROM ${guardTable}');`);
+  out.push('PREPARE n24_fail FROM @n24_fail;');
+  out.push('EXECUTE n24_fail;');
+  out.push('DEALLOCATE PREPARE n24_fail;');
+  return { sql: out.join('\n') + '\n', spots: its.length, images, guardName, guardTable };
 }
 
 /** 照らしの SQL (読むだけ。数だけを出す)。前向きの向きの items を受け、古い・新しいの両方の数を出す */
@@ -144,6 +163,8 @@ export function verifySql({ batch, items }) {
     ['old_in_spots', c.oldInSpots],
     ['old_in_history', c.oldInHistory],
     ['new_in_history', c.newInHistory],
+    ['old_in_history_all', c.oldInHistoryAll],
+    ['new_in_history_all', c.newInHistoryAll],
     ['all_images_total', 'SELECT COALESCE(SUM(JSON_LENGTH(images)), 0) FROM spots'],
     ['all_images_not_new_form', `SELECT COUNT(*) FROM spots, ${imgs} WHERE j.url NOT REGEXP '/spots/[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg$'`],
   ];

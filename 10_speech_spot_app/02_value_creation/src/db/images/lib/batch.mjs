@@ -102,8 +102,47 @@ export function recordsDigest(records, ns) {
   return sha256(ns.map((n) => `${n}:${records.get(n)?.sha256}:${records.get(n)?.key}`).join('\n'));
 }
 
-/** 消す古い key の並び (小さい順に並べた字) と、その sha256 (承認の照合に使う。key は公開の場に書かない) */
+/** key の並び (小さい順に並べた字) と、その sha256 (key は公開の場に書かない) */
 export function keyListDigest(keys) {
   const sorted = [...keys].sort();
   return { count: sorted.length, sha256: sha256(sorted.join('\n') + '\n'), text: sorted.join('\n') + '\n' };
+}
+
+/**
+ * 承認の照合に使う hash: 並びの種類 (old・new)、key の並びの sha256、台帳の sha256 をまとめたもの。
+ * 消す・上げ直すの命令は、承認されたこの値を --confirm で受けたときだけ動く (並びか台帳が変われば値が変わる)
+ */
+export function approvalDigest({ kind, keys, manifestSha256 }) {
+  if (kind !== 'old' && kind !== 'new') throw new Error('並びの種類が違う');
+  const list = keyListDigest(keys);
+  return { kind, count: list.count, keysSha256: list.sha256, manifestSha256, confirm: sha256(`${kind}\n${list.sha256}\n${manifestSha256}\n`), text: list.text };
+}
+
+/**
+ * 公開の一覧 (/api/spots の応答) を、回の spot ごとに見分ける。new: 並びが新しい並びと同じ、old: 古い並びと同じ、other: どちらでもない、
+ * missing: 一覧に無い。あわせて、一覧の全部の spot の画像のうち、回の古い URL・新しい URL を指す数を数える
+ */
+export function classifySpots(publicSpots, items) {
+  if (!Array.isArray(publicSpots)) throw new Error('一覧が配列でない');
+  const byId = new Map(publicSpots.map((s) => [s.id, s]));
+  const olds = new Set(items.flatMap((i) => i.oldImages));
+  const news = new Set(items.flatMap((i) => i.newImages));
+  const state = { new: [], old: [], other: [], missing: [] };
+  for (const it of items) {
+    const s = byId.get(it.spotId);
+    if (!s) { state.missing.push(it.spotId); continue; }
+    const imgs = JSON.stringify(s.images ?? []);
+    if (imgs === JSON.stringify(it.newImages)) state.new.push(it.spotId);
+    else if (imgs === JSON.stringify(it.oldImages)) state.old.push(it.spotId);
+    else state.other.push(it.spotId);
+  }
+  let oldRefs = 0;
+  let newRefs = 0;
+  for (const s of publicSpots) {
+    for (const u of s.images ?? []) {
+      if (olds.has(u)) oldRefs++;
+      if (news.has(u)) newRefs++;
+    }
+  }
+  return { state, oldRefs, newRefs };
 }

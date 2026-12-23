@@ -1,31 +1,54 @@
-// R2 (S3 の口) への上げ・消し (#24・#26 の段 4・6)。アプリの依存の @aws-sdk/client-s3 を使う (新しい依存なし)。
+// R2 (S3 の口) への上げ・消し (#24・#26 の段 4・6 と、その戻す手)。アプリの依存の @aws-sdk/client-s3 を使う (新しい依存なし)。
 // 鍵は、この仕事だけの鍵 (MO の決め C) を環境変数で受ける。アプリの鍵の名 (R2_*) と分け、値は出力に出さない。
-//   N24_R2_ACCESS_KEY_ID・N24_R2_SECRET_ACCESS_KEY・N24_R2_BUCKET と、N24_R2_ACCOUNT_ID (R2 の口を作る) か N24_R2_ENDPOINT (手元の試し)
+//   N24_R2_ACCESS_KEY_ID・N24_R2_SECRET_ACCESS_KEY・N24_R2_BUCKET と、N24_R2_ACCOUNT_ID (本番の R2 の口) か N24_R2_ENDPOINT (手元の試し) の
+//   どちらか 1 つ (両方あれば止める。どちらを向くかを黙って決めない)
 import { createHash } from 'node:crypto';
 import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const NAMES = ['N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET'];
 
-/** 環境変数から口を作る。足りなければ、名前だけを出して投げる (値は出さない) */
+export const md5Hex = (buf) => createHash('md5').update(buf).digest('hex');
+
+/**
+ * 環境変数から口を作る。足りないか、口が 2 つあれば、名前だけを出して投げる (値は出さない)。
+ * dest は宛先 (口の種類・口・バケット) の hash の頭 16 字 (記録に残し、別の宛先の記録を続きとみなさないため。値は出さない)
+ * @param {Record<string, string | undefined>} [env]
+ */
 export function clientFromEnv(env = process.env) {
   const missing = NAMES.filter((n) => !env[n]);
   if (!env.N24_R2_ENDPOINT && !env.N24_R2_ACCOUNT_ID) missing.push('N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT');
   if (missing.length) throw new Error(`鍵の環境変数が無い: ${missing.join('、')}`);
-  const endpoint = env.N24_R2_ENDPOINT || `https://${env.N24_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+  if (env.N24_R2_ENDPOINT && env.N24_R2_ACCOUNT_ID) throw new Error('N24_R2_ENDPOINT と N24_R2_ACCOUNT_ID の両方がある (どちらか 1 つにする)');
+  const local = Boolean(env.N24_R2_ENDPOINT);
+  const endpoint = local ? env.N24_R2_ENDPOINT : `https://${env.N24_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
   const client = new S3Client({
     region: 'auto',
     endpoint,
-    forcePathStyle: Boolean(env.N24_R2_ENDPOINT), // 手元の試しの偽物は道の形で受ける
+    forcePathStyle: local, // 手元の試しの偽物は道の形で受ける
     credentials: { accessKeyId: env.N24_R2_ACCESS_KEY_ID, secretAccessKey: env.N24_R2_SECRET_ACCESS_KEY },
     // 中身の照らしは、こちらで計算した Content-MD5 で行う。SDK の既定の checksum (CRC32 の後付け) は、要るときだけにする
     // (S3 互換の置き場で扱いが分かれる所を避ける)
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
   });
-  return { client, bucket: env.N24_R2_BUCKET };
+  const dest = createHash('sha256').update(`${local ? 'local' : 'r2'}\n${endpoint}\n${env.N24_R2_BUCKET}`).digest('hex').slice(0, 16);
+  return { client, bucket: env.N24_R2_BUCKET, kind: local ? '手元の口 (N24_R2_ENDPOINT)' : '本番の R2 (N24_R2_ACCOUNT_ID の口)', dest };
 }
 
-export const md5Hex = (buf) => createHash('md5').update(buf).digest('hex');
+/**
+ * 出力に出す誤りの字から、置き場の口・バケット・アカウントと、ホストの名と URL を外す (公開の場に貼られても値が出ないように)
+ * @param {unknown} message
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function cleanMessage(message, env = process.env) {
+  let s = String(message ?? '');
+  for (const v of [env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
+    if (v && v.length >= 3) s = s.split(v).join('<…>');
+  }
+  s = s.replace(/https?:\/\/[^\s'")]+/g, '<URL>');
+  s = s.replace(/\b(?:[A-Za-z0-9-]+\.)+(?:com|net|org|dev|io|jp|app|cloud|invalid|local|internal)\b/g, '<host>');
+  return s;
+}
 
 /** object を読む (中身は取らない)。無ければ exists: false */
 export async function headObject({ client, bucket }, key) {
@@ -39,35 +62,40 @@ export async function headObject({ client, bucket }, key) {
   }
 }
 
+/** 置き場の object が、この大きさと md5 のものか */
+export async function objectMatches(r2, key, size, md5) {
+  const h = await headObject(r2, key);
+  return h.exists && h.size === size && h.etag === md5;
+}
+
 /**
- * 新しい key に 1 つ上げる (段 4)。先に読み、同じ大きさ・同じ md5 のものがあれば上げない (続きから流す)。
- * 違うものがあれば上書きせずに投げる。上げた後に読み直し、大きさと md5 (ETag) を照らす
+ * key に 1 つ上げる (段 4 と、古い object を上げ直す戻す手)。毎回、先に置き場を読む (手元の記録には頼らない):
+ * 同じ大きさ・同じ md5 のものがあれば上げない (already)。違うものがあれば上書きせずに投げる。
+ * 上げた後に読み直し、大きさと md5 (ETag) を照らす
  */
-export async function uploadOne(r2, key, body) {
+export async function putVerified(r2, key, body, contentType) {
   const md5 = md5Hex(body);
   const before = await headObject(r2, key);
   if (before.exists) {
     if (before.size === body.length && before.etag === md5) return { result: 'already', md5 };
-    throw new Error('新しい key に、違う中身の object が既にある (上書きしない)');
+    throw new Error('その key に、違う中身の object が既にある (上書きしない)');
   }
   await r2.client.send(new PutObjectCommand({
     Bucket: r2.bucket,
     Key: key,
     Body: body,
-    ContentType: 'image/jpeg',
+    ContentType: contentType,
     ContentMD5: Buffer.from(md5, 'hex').toString('base64'),
   }));
-  const after = await headObject(r2, key);
-  if (!after.exists || after.size !== body.length || after.etag !== md5) throw new Error('上げた後の読み直しが合わない');
+  if (!(await objectMatches(r2, key, body.length, md5))) throw new Error('上げた後の読み直しが合わない');
   return { result: 'uploaded', md5 };
 }
 
-/** 古い key を 1 つ消す (段 6)。消した後に読み直し、無いことを照らす。初めから無ければ gone */
-export async function deleteOne(r2, key) {
+/** key を 1 つ消す (段 6 と、新しい object を消す戻す手)。消した後に読み直し、無いことを照らす。初めから無ければ gone */
+export async function deleteVerified(r2, key) {
   const before = await headObject(r2, key);
   if (!before.exists) return { result: 'gone' };
   await r2.client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: key }));
-  const after = await headObject(r2, key);
-  if (after.exists) throw new Error('消した後も読める');
+  if ((await headObject(r2, key)).exists) throw new Error('消した後も読める');
   return { result: 'deleted', size: before.size };
 }

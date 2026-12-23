@@ -6,8 +6,10 @@
  * 留めるもの:
  *   - spots の並びが新しい URL になり、updated_at が上がる。変える前の行が履歴に 1 行足される (古い URL を持つ)。
  *   - 前からある履歴の中の古い URL が、並びの位置のまま新しい URL になる。台帳に無い URL と、緯度・経度の小数は 1 ulp も変わらない。
- *   - 今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある、のどれでも、何も変わらずに止まる。
- *   - 逆向きの SQL で戻る。照らしの SQL の数が見込みと合う。照らしの行は schema_migrations に残らない。
+ *   - 今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある・回の外の spot が古い URL を指す、のどれでも、
+ *     何も変わらずに止まる (誤り 1146)。誤りで止まらずに続きを流す形 (mysql の --force と source の形) と、途中で繋ぎ直した形でも、何も変わらない。
+ *   - 回の外の spot の履歴は替えない (照らしの SQL の old_in_history_all に出る)。
+ *   - 流した出力に行が出ない (spot の id を出さない)。逆向きの SQL で戻る。照らしの SQL の数が見込みと合う。schema_migrations に何も残らない。
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import mysql from 'mysql2/promise';
@@ -56,6 +58,48 @@ async function runFile(sql: string): Promise<number | null> {
   } finally {
     await c.end();
   }
+}
+
+/** SQL のファイルを文に分ける (文は行の末の ; で終わる。頭の注記の行は外す) */
+function statements(sql: string): string[] {
+  const out: string[] = [];
+  let cur: string[] = [];
+  for (const line of sql.split('\n')) {
+    if (cur.length === 0 && (line.startsWith('--') || line.trim() === '')) continue;
+    cur.push(line);
+    if (line.endsWith(';')) {
+      out.push(cur.join('\n'));
+      cur = [];
+    }
+  }
+  return out;
+}
+
+/**
+ * 誤りで止まらずに続きを流す形 (mysql の --force と、対話の source の形)。connections に分けて流すと、途中で繋ぎ直した形になる
+ * (前の接続を閉じて、次の接続で続きを流す)。誤りの番号と、行を返した文の数を返す
+ */
+async function runContinuing(sql: string, split: number[] = []): Promise<{ errors: number[]; rowsReturned: number }> {
+  const all = statements(sql);
+  const cuts = [0, ...split, all.length];
+  const errors: number[] = [];
+  let rowsReturned = 0;
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const c = await connect();
+    try {
+      for (const st of all.slice(cuts[k], cuts[k + 1])) {
+        try {
+          const [res] = await c.query(st);
+          if (Array.isArray(res) && res.length > 0) rowsReturned++;
+        } catch (e) {
+          errors.push((e as { errno?: number }).errno ?? -1);
+        }
+      }
+    } finally {
+      await c.end();
+    }
+  }
+  return { errors, rowsReturned };
 }
 
 async function q<T = RowDataPacket>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -127,7 +171,7 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
     await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([old('b1'), old('x')]), B]);
     const before = await q('SELECT id, images, updated_at FROM spots ORDER BY id');
     const histBefore = await q('SELECT id, snapshot FROM spot_history ORDER BY id');
-    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1048); // 照らしの NULL
+    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1146); // 照らしの NULL
     expect(await q('SELECT id, images, updated_at FROM spots ORDER BY id')).toEqual(before);
     expect(await q('SELECT id, snapshot FROM spot_history ORDER BY id')).toEqual(histBefore);
     expect(await q('SELECT version FROM schema_migrations WHERE version LIKE "n24-%"')).toHaveLength(0);
@@ -138,7 +182,7 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
     expect(await runFile(sql)).toBeNull();
     const snap = await q('SELECT id, images, updated_at FROM spots ORDER BY id');
     const hist = await q('SELECT id, snapshot FROM spot_history ORDER BY id');
-    expect(await runFile(sql)).toBe(1048);
+    expect(await runFile(sql)).toBe(1146);
     expect(await q('SELECT id, images, updated_at FROM spots ORDER BY id')).toEqual(snap);
     expect(await q('SELECT id, snapshot FROM spot_history ORDER BY id')).toEqual(hist);
   });
@@ -147,7 +191,7 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
     const many = Array.from({ length: 10 }, (_, i) => old(`f${i}`)).concat([old('a1')]);
     await q("INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('a0000000-0000-4000-8000-000000000009', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')", [A, JSON.stringify(many)]);
     const before = await q('SELECT id, images FROM spots ORDER BY id');
-    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1048);
+    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1146);
     expect(await q('SELECT id, images FROM spots ORDER BY id')).toEqual(before);
   });
 
@@ -164,5 +208,70 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
       expect(h.lng).toBe(LNG);
     }
     expect(await verify()).toMatchObject({ batch_images_new: 0, batch_images_old: 3, old_in_spots: 3, new_in_history: 3 });
+  });
+
+  const snapshot = async () => ({
+    spots: await q('SELECT id, images, updated_at FROM spots ORDER BY id'),
+    history: await q('SELECT id, snapshot FROM spot_history ORDER BY id'),
+    migrations: await q('SELECT version FROM schema_migrations ORDER BY version'),
+  });
+
+  it('誤りで止まらずに続きを流す形 (--force・source) でも、照らしが合わなければ何も変わらない (サーバーの側で ROLLBACK を選ぶ)', async () => {
+    await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([old('b1'), old('x')]), B]);
+    const before = await snapshot();
+    for (const reverse of [false, true]) {
+      const r = await runContinuing(batchSql({ batch: 'trial', items: ITEMS, reverse }).sql);
+      expect(r.errors).toContain(1146); // 合わなかったことは誤りで知らせる
+      expect(await snapshot()).toEqual(before);
+    }
+  });
+
+  it('途中で接続が切れて繋ぎ直した形 (続きを新しい接続で流す) でも、何も変わらない', async () => {
+    const before = await snapshot();
+    const sql = batchSql({ batch: 'trial', items: ITEMS }).sql;
+    const n = statements(sql).length;
+    for (const cut of [5, Math.floor(n / 2), n - 8]) {
+      const r = await runContinuing(sql, [cut]);
+      expect(r.errors).toContain(1146);
+      expect(await snapshot()).toEqual(before);
+    }
+  });
+
+  it('照らしが合わないとき、どの文の所で繋ぎ直しても (切れた文から新しい接続で流し直す)、何も変わらない (前向き・逆向き)', async () => {
+    // 印 (@n24_run) を立てる文と、transaction を外さない印 (autocommit = 0) を同じ文にしているので、印を立てる文が新しい接続で流し直されても、
+    // 書く文は自動の確定にならない
+    await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([old('b1'), old('x')]), B]);
+    const before = await snapshot();
+    for (const reverse of [false, true]) {
+      const sql = batchSql({ batch: 'trial', items: ITEMS, reverse }).sql;
+      const n = statements(sql).length;
+      for (let cut = 1; cut < n; cut++) {
+        const r = await runContinuing(sql, [cut]);
+        expect(r.errors.length, `切る所 ${cut}`).toBeGreaterThan(0);
+        expect(await snapshot(), `切る所 ${cut}`).toEqual(before);
+      }
+    }
+  }, 120_000);
+
+  it('流した出力に行が出ない (行の鍵は INTO で取る。spot の id を出さない)', async () => {
+    const r = await runContinuing(batchSql({ batch: 'trial', items: ITEMS }).sql);
+    expect(r.errors).toEqual([]);
+    expect(r.rowsReturned).toBe(0);
+    expect(await images(A)).toEqual([NEW.a1, NEW.a2]);
+  });
+
+  it('回の外の spot が回の古い URL を指していると、何も変えずに止まる', async () => {
+    await q('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([old('c1'), old('a2')]), C]);
+    const before = await snapshot();
+    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1146);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('回の外の spot の履歴にある回の古い URL は替えない (照らしの SQL の old_in_history_all に出る)', async () => {
+    await q("INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('c0000000-0000-4000-8000-000000000002', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')", [C, JSON.stringify([old('a1')])]);
+    expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBeNull();
+    const hc = await historyOf(C);
+    expect(hc.map((h) => h.images)).toContainEqual([old('a1')]);
+    expect(await verify()).toMatchObject({ old_in_history: 3, old_in_history_all: 4 });
   });
 });
