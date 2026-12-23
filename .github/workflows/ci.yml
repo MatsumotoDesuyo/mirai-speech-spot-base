@@ -181,7 +181,8 @@ jobs:
           SQL
           # 結合テストの前提に効くサーバーの値を記録に残す (本番の値と照らすため。sql_mode は platform に問い合わせ中。#120)
           docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SELECT @@version, @@GLOBAL.sql_mode, @@GLOBAL.time_zone, @@system_time_zone, @@character_set_server, @@collation_server, @@GLOBAL.transaction_isolation\G"
-          docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SHOW GRANTS FOR 'app'@'%'"
+          # -r: 字のまま出す (付けないと、表の形の出力が \ を \\ に逃がし、権限の database の名が違って見える)
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -r -e "SHOW GRANTS FOR 'app'@'%'"
 
       # MySQL の結合テスト (#120)。隔離の水準ごとに 1 回ずつ流す: REPEATABLE READ (MySQL 8.4 の既定。本番の見込み) と READ COMMITTED (#78)。
       # 水準は SET PERSIST でそろえ (新しい接続から効く。テストの pool は vitest の中で作る)、読み直して違えば落とす。
