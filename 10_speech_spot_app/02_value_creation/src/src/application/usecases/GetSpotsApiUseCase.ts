@@ -70,7 +70,7 @@ export class GetSpotsApiUseCase {
 
     // スポットデータ取得 (UC-GA-02。#76。落ちたら 500 で、成功を記録しない。R-RL-01 の「500 は数えない」)
     // 行の形のまま読み (findAllForMap は新しい順)、古い順に 1 行ずつ Spot に直す。保存の検査に通らない行は飛ばす
-    // (findAll は、検査に通らない行が 1 つでもあると全体で投げるので使わない)
+    // (前のリポジトリの findAll は、検査に通らない行が 1 つでもあると全体で投げたので使わなかった。findAll は #121 で消した)
     const rows = await this.spotRepository.findAllForMap();
     const spots: Spot[] = [];
     const skipped: SkippedSpot[] = [];

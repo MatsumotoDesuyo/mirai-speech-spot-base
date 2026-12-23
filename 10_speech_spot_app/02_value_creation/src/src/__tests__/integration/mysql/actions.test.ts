@@ -69,6 +69,25 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
   });
 
+  it('編集の途中で削除されたスポットの編集は、保存できなかったことを返して拒む。DB は変わらず、想定外の誤りとして出さない (UC-US-E02。#121)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const created = await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+      const id = created.data!.id;
+      expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
+
+      const updated = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '更新後', existingImages: [] }));
+
+      expect(updated).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
+      expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
+      const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
+      expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT']);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('画像の公開の URL の下に無い画像は、DB に届かずに拒まれる (R-SV-09)', async () => {
     const result = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://images.example.org/x.jpg'] }));
 
