@@ -7,6 +7,8 @@
  *   前の区切りの画像が、次に開いた画面に入らないようにするため (PR #116 のレビュー 1 回目の必須 1)。
  * - 閉じたら、ぼかしの道具 (Worker) を手放す。止まった流れは、ぼかしの道具に頼まない (Worker を作り直さない)。
  * - 位置の調整の往復 (画面が一時的に閉じる) では、区切りを変えず、道具も手放さない (処理を続け、戻ったら画像がある)。
+ * - 道具の読み込みを待つ間は、投稿者が「やめる」でき (cancel)、その組の画像は付けずに、画面を使える状態に戻す。
+ *   読み込みは裏で続ける (次に画像を選んだときに使う)。遅い回線で数分かかることがあるため (PR #116 のレビュー 2 回目の必須 1)。
  */
 
 /** 画面に出す処理の段 */
@@ -50,6 +52,8 @@ export interface ImageIntake {
   newSession(): void;
   /** 画像を 1 枚ずつ処理する。区切りが変わったら、残りを処理せず null を返す (結果を捨てる) */
   add(files: readonly File[], onPhase: (phase: IntakePhase) => void): Promise<IntakeResult | null>;
+  /** 読み込みを待っている組をやめる (その組の画像は付けず、やめた文言を失敗として返す)。処理に入った組には効かない */
+  cancel(): void;
 }
 
 /** 区切りが変わったので止めた印 (画面には出さない) */
@@ -61,6 +65,8 @@ export class IntakeClosedError extends Error {
 }
 
 const FALLBACK_MESSAGE = '画像の処理に失敗しました';
+/** 読み込みを待つのをやめたときの文言 */
+export const INTAKE_CANCELLED_MESSAGE = '準備を待つのをやめたため、画像を付けませんでした';
 
 const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message : FALLBACK_MESSAGE);
 
@@ -85,6 +91,8 @@ export function formatFailures(failures: readonly IntakeFailure[], total: number
 
 export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
   let session = 0;
+  /** 読み込みを待っている組の、やめる手 */
+  const cancels = new Set<() => void>();
 
   return {
     open() {
@@ -96,6 +104,9 @@ export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
     },
     newSession() {
       session++;
+    },
+    cancel() {
+      for (const c of [...cancels]) c();
     },
     async add(files, onPhase) {
       const mine = session;
@@ -109,12 +120,28 @@ export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
 
       onPhase({ kind: 'loading' });
       let notReady: unknown = null;
+      let cancelled = false;
+      let stop = () => {};
+      const cancel = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      const onCancel = () => {
+        cancelled = true;
+        stop();
+      };
+      cancels.add(onCancel);
       try {
-        await deps.whenReady();
+        // race は whenReady にも受け手を付けるので、やめた後に読み込みが失敗しても、拾われない誤りにはならない
+        await Promise.race([deps.whenReady(), cancel]);
       } catch (e) {
         notReady = e;
+      } finally {
+        cancels.delete(onCancel);
       }
       if (!current()) return null;
+      if (cancelled) {
+        return { added, failures: countFailures(files.map(() => INTAKE_CANCELLED_MESSAGE)) };
+      }
       if (notReady !== null) {
         // 道具を読み込めなければ、どの画像もぼかせない (1 枚ずつ読み直して待たせない)
         return { added, failures: countFailures(files.map(() => messageOf(notReady))) };

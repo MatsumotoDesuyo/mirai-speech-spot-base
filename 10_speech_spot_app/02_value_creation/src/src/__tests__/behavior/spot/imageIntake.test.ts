@@ -12,7 +12,7 @@
  * 1 枚の処理 (描き直し) は、門 (gate) を開けるまで待つ偽物にする。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createImageIntake, formatFailures, IntakeClosedError, type IntakePhase } from '@/lib/imageIntake';
+import { createImageIntake, formatFailures, IntakeClosedError, INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
 import { createFaceBlurrer, FACE_BLUR_FAILED_MESSAGE, type FaceBlurWorker } from '@/lib/faceBlur/faceBlur';
 import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
 
@@ -302,6 +302,66 @@ describe('R-SV-11: 画像を受け取る流れ (投稿の画面)', () => {
     const r = await intake.add([file('bad1'), file('ok'), file('bad2')], () => {});
     expect(r?.added.map((f) => f.name)).toEqual(['ok']);
     expect(r?.failures).toEqual([{ message: '画像を読み込めませんでした', count: 2 }]);
+  });
+
+  describe('読み込みを待つのをやめる (cancel)', () => {
+    it('読み込みを待っている組をやめると、画像を処理せず、やめた文言を枚数とともに返す。読み込みは裏で続ける', async () => {
+      initReply = 'hang';
+      const { intake } = setup();
+      const p = intake.add([file('a'), file('b')], () => {});
+      await tick();
+      intake.cancel();
+      expect(await p).toEqual({ added: [], failures: [{ message: INTAKE_CANCELLED_MESSAGE, count: 2 }] });
+      expect(INTAKE_CANCELLED_MESSAGE).toBe('準備を待つのをやめたため、画像を付けませんでした');
+      expect(gates).toHaveLength(0);
+      expect(workers).toHaveLength(1);
+      expect(workers[0].terminated).toBe(0); // 読み込みは捨てない
+    });
+
+    it('やめた後に読み込みが終われば、次に選んだ画像は、その読み込みを使って処理する', async () => {
+      initReply = 'hang';
+      const { intake } = setup();
+      const first = intake.add([file('a')], () => {});
+      await tick();
+      intake.cancel();
+      await first;
+      workers[0].onmessage?.({ data: { type: 'ready' } }); // 裏の読み込みが終わった
+      const second = intake.add([file('b')], () => {});
+      await openGate(1);
+      expect((await second)?.added.map((f) => f.name)).toEqual(['out-b']);
+      expect(workers).toHaveLength(1);
+    });
+
+    it('やめた後に読み込みが失敗しても、拾われない誤りにならない', async () => {
+      let rejectReady!: (e: unknown) => void;
+      const intake = createImageIntake({
+        processFile: async (f) => f,
+        preload: () => {},
+        whenReady: () => new Promise<void>((_, reject) => (rejectReady = reject)),
+        release: () => {},
+      });
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on('unhandledRejection', onUnhandled);
+      const p = intake.add([file('a')], () => {});
+      await tick();
+      intake.cancel();
+      await p;
+      rejectReady(new Error('offline'));
+      await tick();
+      await tick();
+      process.off('unhandledRejection', onUnhandled);
+      expect(unhandled).toEqual([]);
+    });
+
+    it('処理に入った組には効かない (やめる手は、読み込みを待つ間だけ)', async () => {
+      const { intake } = setup();
+      const p = intake.add([file('a'), file('b')], () => {});
+      await openGate(1);
+      intake.cancel();
+      await openGate(2);
+      expect((await p)?.added).toHaveLength(2);
+    });
   });
 
   describe('失敗の文言', () => {

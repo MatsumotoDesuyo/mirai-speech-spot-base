@@ -17,8 +17,11 @@ import {
   FACE_BLUR_FAILED_MESSAGE,
   FACE_BLUR_LOAD_ATTEMPTS,
   FACE_BLUR_TIMEOUT_MS,
+  FACE_BLUR_LOAD_STALL_MS,
+  FACE_BLUR_LOAD_LIMIT_MS,
   type FaceBlurWorker,
 } from '@/lib/faceBlur/faceBlur';
+import { withFetchProgress } from '@/lib/faceBlur/fetchProgress';
 import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
 
 type Reply = FaceBlurResponse | 'hang' | 'crash';
@@ -101,6 +104,11 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
     it('1 枚のぼかしは 60 秒まで待ち、読み込みは (誤りのときだけ) 1 回だけ読み直す (2 回まで)', () => {
       expect(FACE_BLUR_TIMEOUT_MS).toBe(60_000);
       expect(FACE_BLUR_LOAD_ATTEMPTS).toBe(2);
+    });
+
+    it('読み込みは、受け取りの進みが 30 秒無いとき、または全体で 10 分を超えたときに、読み込めないとみなす', () => {
+      expect(FACE_BLUR_LOAD_STALL_MS).toBe(30_000);
+      expect(FACE_BLUR_LOAD_LIMIT_MS).toBe(600_000);
     });
 
     it('ぼかせなかったときの誤りは、投稿の画面に出す決まった文言', () => {
@@ -197,26 +205,72 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
       expect(workers).toHaveLength(2);
     });
 
-    it('読み込みは時間で切らない (遅い回線でも、取り終えるまで待ち、取りかけを捨てない)', async () => {
+    /** 読み込みに答えず、test が進み (progress) と ready を送る Worker */
+    const manualInit: Behavior = (req) => (req.type === 'init' ? 'hang' : ok(req));
+    const send = (w: FakeWorker, data: FaceBlurResponse) => w.onmessage?.({ data });
+
+    it('遅いだけの回線: 進み (progress) がある間は、何分でも待ち、取りかけを捨てない', async () => {
       vi.useFakeTimers();
-      let ready!: () => void;
-      const slowInit: Behavior = (req) => {
-        if (req.type === 'init') {
-          ready = () => workers[0].onmessage?.({ data: { type: 'ready' } });
-          return 'hang';
-        }
-        return ok(req);
-      };
-      const blurrer = setup(slowInit);
+      const blurrer = setup(manualInit);
       const ctx = new FakeCtx(2, 2);
       const p = blurrer.beforeEncode(asCtx(ctx), 2, 2);
-      await vi.advanceTimersByTimeAsync(10 * 60_000); // 10 分たっても
-      expect(workers).toHaveLength(1); // 取り直さない
+      for (let t = 0; t < 5 * 60_000; t += 20_000) {
+        await vi.advanceTimersByTimeAsync(20_000); // 30 秒より短い間あきで進みが来る
+        send(workers[0], { type: 'progress' });
+      }
+      expect(workers).toHaveLength(1); // 5 分たっても取り直さない
       expect(workers[0].terminated).toBe(0); // 捨てない
       expect(ctx.reads).toBe(0);
-      ready(); // 取り終えた
+      send(workers[0], { type: 'ready' }); // 取り終えた
       await vi.advanceTimersByTimeAsync(0);
       await p;
+      expect(ctx.puts).toHaveLength(1);
+    });
+
+    it('止まった取得: 進みが 30 秒無ければ、その Worker を捨てて読み直し、それも止まれば FaceBlurError (描き戻さない)', async () => {
+      vi.useFakeTimers();
+      const blurrer = setup(manualInit);
+      const ctx = new FakeCtx(2, 2);
+      const p = blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10_000);
+      send(workers[0], { type: 'progress' }); // 少しは進んだ後に、黙る
+      await vi.advanceTimersByTimeAsync(FACE_BLUR_LOAD_STALL_MS - 1);
+      expect(workers[0].terminated).toBe(0); // 進みの後 30 秒まではまだ待つ
+      await vi.advanceTimersByTimeAsync(1);
+      expect(workers[0].terminated).toBe(1); // 30 秒、進みが無い
+      expect(workers).toHaveLength(2); // 読み直す
+      await vi.advanceTimersByTimeAsync(FACE_BLUR_LOAD_STALL_MS);
+      expect(await p).toBeInstanceOf(FaceBlurError);
+      expect(workers[1].terminated).toBe(1);
+      expect(ctx.reads).toBe(0);
+      expect(ctx.puts).toHaveLength(0);
+    });
+
+    it('全体の上限: 進みがあっても、読み込みの全体 (読み直しを含む) が 10 分を超えたら FaceBlurError', async () => {
+      vi.useFakeTimers();
+      const blurrer = setup(manualInit);
+      const p = blurrer.whenReady().catch((e: unknown) => e);
+      for (let t = 0; t < FACE_BLUR_LOAD_LIMIT_MS - 10_000; t += 10_000) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        send(workers[workers.length - 1], { type: 'progress' });
+      }
+      expect(workers).toHaveLength(1);
+      expect(workers[0].terminated).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await p).toBeInstanceOf(FaceBlurError);
+      expect(workers[0].terminated).toBe(1);
+      expect(workers).toHaveLength(1); // 上限を過ぎたら読み直さない
+    });
+
+    it('進みの知らせは、ぼかしの答えには数えない', async () => {
+      const progressFirst: Behavior = (req) => {
+        if (req.type === 'init') return { type: 'ready' };
+        queueMicrotask(() => send(workers[0], { type: 'progress' }));
+        return ok(req);
+      };
+      const blurrer = setup(progressFirst);
+      const ctx = new FakeCtx(2, 2);
+      await blurrer.beforeEncode(asCtx(ctx), 2, 2);
       expect(ctx.puts).toHaveLength(1);
     });
 
@@ -307,6 +361,22 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
       expect(workers).toHaveLength(3);
     });
 
+    it('preload の失敗は console に警告するが、画面を閉じて止めたとき (release) は警告しない', async () => {
+      const warn = vi.mocked(console.warn);
+      const failing = setup((req) => (req.type === 'init' ? { type: 'initError', message: 'offline' } : ok(req)));
+      failing.preload();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      warn.mockClear();
+      const hanging = setup(() => 'hang');
+      hanging.preload();
+      await new Promise((r) => setTimeout(r, 0));
+      hanging.release();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it('release は Worker を捨て、待っている頼みは FaceBlurError になる。次は新しく読み込む', async () => {
       const hangBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'hang');
       const blurrer = setup(hangBlur, ok);
@@ -325,6 +395,42 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
       await new Promise((r) => setTimeout(r, 0));
       blurrer.release();
       expect(workers[0].terminated).toBe(1);
+    });
+  });
+  describe('読み込みの進みを知らせる fetch (Worker の中で使う)', () => {
+    function streamResponse(chunks: Uint8Array[], init: ResponseInit = { status: 200, headers: { 'content-type': 'application/wasm' } }) {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          chunks.forEach((x) => c.enqueue(x));
+          c.close();
+        },
+      });
+      return new Response(body, init);
+    }
+
+    it('受け取った分だけ知らせ、本体・状態・header はそのまま渡す', async () => {
+      const seen: number[] = [];
+      const f = withFetchProgress(async () => streamResponse([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]), (n) => seen.push(n));
+      const res = await f('http://localhost/x.wasm');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('application/wasm');
+      expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual([1, 2, 3, 4, 5]);
+      expect(seen).toEqual([0, 3, 2]); // header が届いた・3 バイト・2 バイト
+    });
+
+    it('本体の無い応答と、2xx の外の応答は、そのまま返す (header が届いたことは知らせる)', async () => {
+      const seen: number[] = [];
+      const notFound = new Response('nf', { status: 404 });
+      const f = withFetchProgress(async () => notFound, (n) => seen.push(n));
+      expect(await f('http://localhost/x')).toBe(notFound);
+      expect(seen).toEqual([0]);
+    });
+
+    it('取得の誤りは、そのまま投げる', async () => {
+      const f = withFetchProgress(async () => {
+        throw new TypeError('network');
+      }, () => {});
+      await expect(f('http://localhost/x')).rejects.toThrow('network');
     });
   });
 });

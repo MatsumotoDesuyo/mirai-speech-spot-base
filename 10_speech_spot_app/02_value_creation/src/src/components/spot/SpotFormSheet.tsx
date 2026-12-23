@@ -494,6 +494,12 @@ export default function SpotFormSheet({
                     ? '顔をぼかす準備をしています...'
                     : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
                 </span>
+                {/* 読み込みを待つ間だけ、待たずにやめられる (その画像は付けず、画面は使える。#23。PR #116 のレビュー 2 回目) */}
+                {phase?.kind === 'loading' && (
+                  <button type="button" onClick={() => imageIntake.cancel()} className="ml-auto text-xs underline">
+                    やめる
+                  </button>
+                )}
               </div>
             )}
 

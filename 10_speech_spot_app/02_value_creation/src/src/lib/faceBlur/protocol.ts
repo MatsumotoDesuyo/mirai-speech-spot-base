@@ -10,6 +10,8 @@ export type FaceBlurRequest =
   | { type: 'blur'; id: number; width: number; height: number; pixels: ArrayBuffer };
 
 export type FaceBlurResponse =
+  /** 読み込みの進み (Worker が動き出した・wasm かモデルを受け取っている)。画面の側は、これが一定の時間来なければ止まったとみなす */
+  | { type: 'progress' }
   | { type: 'ready' }
   | { type: 'initError'; message: string }
   | { type: 'done'; id: number; pixels: ArrayBuffer; faces: number }
