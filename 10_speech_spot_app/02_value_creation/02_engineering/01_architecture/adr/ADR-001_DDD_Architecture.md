@@ -89,3 +89,4 @@ Domain 層は他のどの層にも依存しない（依存性逆転の原則）�
 この ADR の本文は、採用した時 (2026-04-05) の記録として書き換えない。上の「コンテキスト」「各層の責務」「ネガティブ」の Supabase の字は、その時の形。
 
 - 2026-12-05: DB を Supabase から platform (my-server) の MySQL に入れ替えた (#73)。Infrastructure 層の DB との通信は `mysql2` で、リポジトリの取り出し口は `src/infrastructure/repositories/index.ts`。層の分け方と依存の向きは変えていない (振る舞いテストは、リポジトリの取り出し口の偽物で、DB の道具によらずに走る。[TestStrategy.md](../TestStrategy.md))。
+- 2026-12-23: 使われていなかった画像の保存の抽象と実装 (`IImageStorage`・`R2ImageStorage`、`src/lib/r2/client.ts` の `uploadImage`) を消した (#63)。画像は 2026-04-05 から、ブラウザが presigned URL で R2 に直に上げ、サーバーは上げ先の URL を発行するだけ (`src/lib/r2/client.ts` の `generatePresignedUploadUrl`。Server Action が直に呼ぶ)。上の図の「Storage実装」、「各層の責務」の表の Infrastructure の行の「R2 との通信」(今、R2 と話すのは層の外の `src/lib/r2/client.ts` だけ)、「導入したドメインモデル」の表の「`ISpotRepository` 他3件」のうち `IImageStorage` の分は、採用した時の形。層の分け方と依存の向きは変えていない。
