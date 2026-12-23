@@ -36,6 +36,10 @@ src/
 │   │   │   ├── getUploadUrls.test.ts
 │   │   │   ├── listMapSpots.test.ts
 │   │   │   ├── compressImage.test.ts
+│   │   │   ├── faceBlur.test.ts
+│   │   │   ├── faceBlurDetect.test.ts
+│   │   │   ├── faceBlurP7.test.ts
+│   │   │   ├── imageIntake.test.ts
 │   │   │   └── lightboxBackground.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
@@ -111,6 +115,7 @@ src/
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
+| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・読み込みは進みがある間は待ち、進みが 30 秒無いか全体で 10 分を超えたら誤り・1 枚のぼかしは 60 秒・ぼかせなかったときに描き戻さない・preload と release）、読み込みの進みを知らせる fetch（`fetchProgress.ts`）、投稿の画面が画像を受け取る流れ（`src/lib/imageIntake.ts`。中身の区切り: 位置の調整の往復では落とさない・閉じたら残りを処理せず結果を捨てる・閉じた後に Worker を作り直さない・読み込みを待つのをやめる・失敗の文言の枚数）。投稿の画面の側のつなぎ（`SpotFormSheet.tsx` の guard、位置の調整の見分け、`newSession`、「やめる」の手）は node のテストに入らないので、本物のブラウザで確かめた（PR #116 の本文）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts`、`behavior/spot/imageIntake.test.ts` |
 | VD-LB | 画像の拡大表示（Lightbox）の背景のタップの判定（ユースケースではない。UC-VD の一部。部品 `ImageLightbox` が使う純粋な関数 `src/lib/lightboxBackground.ts`。#58）。`object-contain` で見えている画像の矩形、帯の上は閉じて画像の上（境を含む）は閉じないこと、拡大中とボタンの上は閉じないこと、画像が見えていないときは全面を背景とみなすこと。仕様は [SpotDetail.md](../../01_design/01_behaviors/SpotDetail.md) の「画像の全画面表示（Lightbox）」 | `behavior/spot/lightboxBackground.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
@@ -142,6 +147,7 @@ src/
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 | ブラウザの Canvas と画像・heic-convert | `vi.stubGlobal('document' / 'Image')` で偽物にし（Canvas は呼ばれた手を記録し、`toBlob` は決まったバイトを返す）、`vi.mock('heic-convert/browser')` | `behavior/spot/compressImage.test.ts` だけ。テストの環境は node のまま（jsdom・canvas の道具は入れない。#25） |
+| 顔のぼかしの Worker と Canvas の ctx | `createFaceBlurrer` に偽物の Worker を渡し（頼みを記録し、決めた答え・時間切れ・落ちるを返す）、ctx も偽物にする（読んだ画素と描き戻した画素を記録する） | `behavior/spot/faceBlur.test.ts` と `behavior/spot/imageIntake.test.ts`（流れのテストは、本物の `createFaceBlurrer` に偽物の Worker を渡し、1 枚の描き直しを門で待つ偽物にする）。顔のモデルは偽物にせず、本物を onnxruntime-web（Node の WASM）で読み込む（`behavior/spot/faceBlurDetect.test.ts`。#23） |
 | Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
