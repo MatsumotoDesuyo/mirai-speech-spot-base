@@ -1,0 +1,307 @@
+/**
+ * 振る舞いテスト: 顔のぼかし (画面の側の手。読み込み・順・時間切れ・ぼかせなかったとき)
+ *
+ * 仕様根拠:
+ *   - Rule: SpotValidation (R-SV-11)
+ *   - ImageManagement の「顔のぼかし」
+ *   - MO の決め (#23 の 7956969300・7983002570): ぼかせなかったときは、その画像を付けない (G)。
+ *     投稿の画面を開いたときに裏で読み込む (H)。
+ *
+ * Worker は偽物 (頼みを記録し、決めた答えを返す)。顔を見つける・ぼかすの中身は faceBlurDetect / faceBlurP7 のテスト。
+ * Canvas の ctx も偽物 (getImageData の画素と、putImageData に渡った画素を記録する)。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  createFaceBlurrer,
+  FaceBlurError,
+  FACE_BLUR_FAILED_MESSAGE,
+  FACE_BLUR_LOAD_ATTEMPTS,
+  FACE_BLUR_TIMEOUT_MS,
+  type FaceBlurWorker,
+} from '@/lib/faceBlur/faceBlur';
+import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
+
+type Reply = FaceBlurResponse | 'hang' | 'crash';
+type Behavior = (req: FaceBlurRequest) => Reply;
+
+class FakeWorker implements FaceBlurWorker {
+  onmessage: ((event: { data: FaceBlurResponse }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  posted: FaceBlurRequest[] = [];
+  transfers: (Transferable[] | undefined)[] = [];
+  terminated = 0;
+  constructor(private behave: Behavior) {}
+  postMessage(message: FaceBlurRequest, transfer?: Transferable[]) {
+    this.posted.push(message);
+    this.transfers.push(transfer);
+    const reply = this.behave(message);
+    if (reply === 'hang') return;
+    queueMicrotask(() => {
+      if (reply === 'crash') this.onerror?.(new Error('worker crashed'));
+      else this.onmessage?.({ data: reply });
+    });
+  }
+  terminate() {
+    this.terminated++;
+  }
+}
+
+/** 読み込みは ready、ぼかしは画素の値を 255 - v にして返す (どの画素が戻ったかを見るため) */
+const ok: Behavior = (req) => {
+  if (req.type === 'init') return { type: 'ready' };
+  const px = new Uint8ClampedArray(req.pixels);
+  for (let i = 0; i < px.length; i++) px[i] = 255 - px[i];
+  return { type: 'done', id: req.id, pixels: px.buffer, faces: 1 };
+};
+
+class FakeCtx {
+  puts: Uint8ClampedArray[] = [];
+  reads = 0;
+  constructor(private w: number, private h: number, private fill = 10) {}
+  getImageData(x: number, y: number, w: number, h: number) {
+    this.reads++;
+    expect([x, y, w, h]).toEqual([0, 0, this.w, this.h]);
+    return { data: new Uint8ClampedArray(w * h * 4).fill(this.fill), width: w, height: h };
+  }
+  createImageData(w: number, h: number) {
+    return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h };
+  }
+  putImageData(img: { data: Uint8ClampedArray }, x: number, y: number) {
+    expect([x, y]).toEqual([0, 0]);
+    this.puts.push(img.data.slice());
+  }
+}
+const asCtx = (c: FakeCtx) => c as unknown as CanvasRenderingContext2D;
+
+let workers: FakeWorker[];
+let behaviors: Behavior[];
+function setup(...b: Behavior[]) {
+  behaviors = b;
+  workers = [];
+  return createFaceBlurrer({
+    createWorker: () => {
+      const w = new FakeWorker(behaviors[Math.min(workers.length, behaviors.length - 1)]);
+      workers.push(w);
+      return w;
+    },
+    modelUrl: () => 'http://localhost/models/yunet/face_detection_yunet_2026may.onnx',
+  });
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
+  describe('値', () => {
+    it('1 回の頼みは 60 秒まで待ち、読み込みは 1 回だけ読み直す (2 回まで)', () => {
+      expect(FACE_BLUR_TIMEOUT_MS).toBe(60_000);
+      expect(FACE_BLUR_LOAD_ATTEMPTS).toBe(2);
+    });
+
+    it('ぼかせなかったときの誤りは、投稿の画面に出す決まった文言', () => {
+      const e = new FaceBlurError();
+      expect(e.message).toBe('顔をぼかせなかったため、画像を付けませんでした');
+      expect(e.message).toBe(FACE_BLUR_FAILED_MESSAGE);
+      expect(e.name).toBe('FaceBlurError');
+    });
+  });
+
+  describe('ぼかせたとき', () => {
+    it('Canvas の画素を Worker に渡し (transfer)、Worker がぼかした画素を Canvas に描き戻す', async () => {
+      const blurrer = setup(ok);
+      const ctx = new FakeCtx(4, 3, 10);
+      await blurrer.beforeEncode(asCtx(ctx), 4, 3);
+
+      expect(workers).toHaveLength(1);
+      const [init, blur] = workers[0].posted;
+      expect(init).toEqual({ type: 'init', modelUrl: 'http://localhost/models/yunet/face_detection_yunet_2026may.onnx' });
+      expect(blur.type).toBe('blur');
+      if (blur.type !== 'blur') return;
+      expect([blur.width, blur.height]).toEqual([4, 3]);
+      expect(workers[0].transfers[1]).toEqual([blur.pixels]); // 写さずに渡す
+      expect(ctx.puts).toHaveLength(1);
+      expect(Array.from(ctx.puts[0])).toEqual(new Array(4 * 3 * 4).fill(245)); // Worker が返した画素
+    });
+
+    it('2 枚目からは、読み込んだ Worker を使い回す', async () => {
+      const blurrer = setup(ok);
+      await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      await blurrer.beforeEncode(asCtx(new FakeCtx(3, 2)), 3, 2);
+      expect(workers).toHaveLength(1);
+      expect(workers[0].posted.map((m) => m.type)).toEqual(['init', 'blur', 'blur']);
+    });
+
+    it('同時に頼まれても 1 枚ずつ順に行う (2 枚目の画素を読むのは、1 枚目が終わった後)', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const slowFirst: Behavior = (req) => {
+        if (req.type === 'init') return { type: 'ready' };
+        if (req.id === 1) {
+          void gate.then(() => workers[0].onmessage?.({ data: { type: 'done', id: 1, pixels: req.pixels, faces: 0 } }));
+          return 'hang';
+        }
+        return ok(req);
+      };
+      const blurrer = setup(slowFirst);
+      const a = new FakeCtx(2, 2), b = new FakeCtx(2, 2);
+      const pa = blurrer.beforeEncode(asCtx(a), 2, 2);
+      const pb = blurrer.beforeEncode(asCtx(b), 2, 2);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(a.reads).toBe(1);
+      expect(b.reads).toBe(0);
+      release();
+      await pa;
+      await pb;
+      expect(b.reads).toBe(1);
+      expect(workers[0].posted.map((m) => m.type)).toEqual(['init', 'blur', 'blur']);
+    });
+  });
+
+  describe('ぼかせなかったとき (その画像を付けない)', () => {
+    const initError: Behavior = (req) => (req.type === 'init' ? { type: 'initError', message: 'failed to fetch' } : ok(req));
+
+    it('読み込みに 1 回失敗しても、1 回だけ読み直して、ぼかす', async () => {
+      const blurrer = setup(initError, ok);
+      const ctx = new FakeCtx(2, 2);
+      await blurrer.beforeEncode(asCtx(ctx), 2, 2);
+      expect(workers).toHaveLength(2);
+      expect(workers[0].terminated).toBe(1); // 失敗した Worker は捨てる
+      expect(ctx.puts).toHaveLength(1);
+    });
+
+    it('読み込みに 2 回失敗したら FaceBlurError (Canvas は描き戻さない)。次の画像では、また読み込みを試す', async () => {
+      const blurrer = setup(initError);
+      const ctx = new FakeCtx(2, 2);
+      const err = await blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(FaceBlurError);
+      expect((err as Error).message).toBe(FACE_BLUR_FAILED_MESSAGE);
+      expect(workers).toHaveLength(2);
+      expect(workers.every((w) => w.terminated === 1)).toBe(true);
+      expect(ctx.reads).toBe(0);
+      expect(ctx.puts).toHaveLength(0);
+
+      behaviors = [ok];
+      await blurrer.beforeEncode(asCtx(ctx), 2, 2);
+      expect(workers).toHaveLength(3);
+      expect(ctx.puts).toHaveLength(1);
+    });
+
+    it('Worker が読み込みの途中で落ちても、読み直す', async () => {
+      const blurrer = setup(() => 'crash', ok);
+      await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      expect(workers).toHaveLength(2);
+    });
+
+    it('読み込みが 60 秒を超えたら失敗として読み直し、それも超えたら FaceBlurError', async () => {
+      vi.useFakeTimers();
+      const blurrer = setup(() => 'hang');
+      const p = blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(workers).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(workers).toHaveLength(2);
+      expect(workers[0].terminated).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await p).toBeInstanceOf(FaceBlurError);
+    });
+
+    it('1 枚のぼかしが 60 秒を超えたら FaceBlurError。その Worker は捨て、次の画像は新しく読み込む', async () => {
+      vi.useFakeTimers();
+      const hangBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'hang');
+      const blurrer = setup(hangBlur, ok);
+      const ctx = new FakeCtx(2, 2);
+      const p = blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(FACE_BLUR_TIMEOUT_MS);
+      expect(await p).toBeInstanceOf(FaceBlurError);
+      expect(workers[0].terminated).toBe(1);
+      expect(ctx.puts).toHaveLength(0);
+
+      vi.useRealTimers();
+      await blurrer.beforeEncode(asCtx(ctx), 2, 2);
+      expect(workers).toHaveLength(2);
+      expect(ctx.puts).toHaveLength(1);
+    });
+
+    it('Worker が誤りを返したら FaceBlurError (その Worker は捨てる)', async () => {
+      const blurError: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : { type: 'error', id: req.id, message: 'run failed' });
+      const blurrer = setup(blurError);
+      const ctx = new FakeCtx(2, 2);
+      expect(await blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
+      expect(workers[0].terminated).toBe(1);
+      expect(ctx.puts).toHaveLength(0);
+    });
+
+    it('ぼかしの途中で Worker が落ちたら FaceBlurError', async () => {
+      const crashBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'crash');
+      const blurrer = setup(crashBlur);
+      expect(await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
+    });
+
+    it('Worker が返した画素の大きさが合わなければ FaceBlurError (描き戻さない)', async () => {
+      const wrongSize: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : { type: 'done', id: req.id, pixels: new ArrayBuffer(4), faces: 0 });
+      const blurrer = setup(wrongSize);
+      const ctx = new FakeCtx(2, 2);
+      expect(await blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
+      expect(ctx.puts).toHaveLength(0);
+    });
+
+    it('1 枚がぼかせなくても、次の画像は順に続ける', async () => {
+      let n = 0;
+      const failFirstBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : n++ === 0 ? { type: 'error', id: req.id, message: 'x' } : ok(req));
+      const blurrer = setup(failFirstBlur);
+      const a = new FakeCtx(2, 2), b = new FakeCtx(2, 2);
+      const [ra, rb] = await Promise.allSettled([blurrer.beforeEncode(asCtx(a), 2, 2), blurrer.beforeEncode(asCtx(b), 2, 2)]);
+      expect(ra.status).toBe('rejected');
+      expect(rb.status).toBe('fulfilled');
+      expect(b.puts).toHaveLength(1);
+    });
+  });
+
+  describe('裏での読み込みと、手放し', () => {
+    it('preload は Worker を作って読み込み、ぼかすときはその Worker を使う', async () => {
+      const blurrer = setup(ok);
+      blurrer.preload();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(workers).toHaveLength(1);
+      expect(workers[0].posted.map((m) => m.type)).toEqual(['init']);
+      await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      expect(workers).toHaveLength(1);
+    });
+
+    it('preload の失敗は投げない (ぼかすときに、もう一度読み込む)', async () => {
+      const blurrer = setup((req) => (req.type === 'init' ? { type: 'initError', message: 'offline' } : ok(req)));
+      expect(() => blurrer.preload()).not.toThrow();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(workers).toHaveLength(2);
+      behaviors = [ok];
+      await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      expect(workers).toHaveLength(3);
+    });
+
+    it('release は Worker を捨て、待っている頼みは FaceBlurError になる。次は新しく読み込む', async () => {
+      const hangBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'hang');
+      const blurrer = setup(hangBlur, ok);
+      const p = blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 0));
+      blurrer.release();
+      expect(await p).toBeInstanceOf(FaceBlurError);
+      expect(workers[0].terminated).toBe(1);
+      await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2);
+      expect(workers).toHaveLength(2);
+    });
+
+    it('読み込みの途中の release も、その Worker を捨てる', async () => {
+      const blurrer = setup(() => 'hang');
+      blurrer.preload();
+      await new Promise((r) => setTimeout(r, 0));
+      blurrer.release();
+      expect(workers[0].terminated).toBe(1);
+    });
+  });
+});

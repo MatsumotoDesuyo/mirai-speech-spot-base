@@ -26,6 +26,7 @@ import {
   CarAccessibility,
 } from '@/lib/constants';
 import { compressImage } from '@/lib/imageCompression';
+import { faceBlur } from '@/lib/faceBlur';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
 
@@ -68,6 +69,8 @@ export default function SpotFormSheet({
   const isEditMode = !!editSpot;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
+  // 画像の処理の進み具合 (何枚目か)。処理していないときは null
+  const [processing, setProcessing] = useState<{ current: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   
   // フォーム状態
@@ -120,6 +123,13 @@ export default function SpotFormSheet({
     }
   }, [open, initializeForm]);
 
+  // 顔のぼかし (R-SV-11。#23): 投稿の画面を開いたときに、裏でモデルと runtime を読み込む。閉じたら Worker を捨てて memory を返す
+  useEffect(() => {
+    if (!open) return;
+    faceBlur.preload();
+    return () => faceBlur.release();
+  }, [open]);
+
   // 調整済み位置の反映: adjustedLocation が前の描画から替わったら、描画の中で反映する
   // 前提: adjustedLocation が非 null に替わるのは、位置調整の確定 (MapView の handlePositionAdjustConfirm) のときだけで、
   // そのとき isReturningFromAdjustRef は true なので、上の effect はフォームを初期化しない。この前提が崩れる呼び出し元
@@ -132,30 +142,38 @@ export default function SpotFormSheet({
     }
   }
 
-  // 画像ドロップゾーン（圧縮処理付き）
-  const onDrop = useCallback(async (acceptedFiles: File[]) => {
+  // 選んだ画像・撮った写真を、1 枚ずつ描き直して (R-SV-10)、顔をぼかしてから (R-SV-11) 並びに足す。
+  // 1 枚ずつ順に行う (顔のぼかしは memory を多く使うため)。処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)
+  const addImages = useCallback(async (files: File[]) => {
+    if (files.length === 0) return;
     setIsCompressing(true);
     setError(null);
-    
+    const added: ImagePreview[] = [];
+    const failures: string[] = [];
     try {
-      const compressedImages = await Promise.all(
-        acceptedFiles.map(async (file) => {
-          const compressedFile = await compressImage(file);
-          return {
-            file: compressedFile,
-            preview: URL.createObjectURL(compressedFile),
-          };
-        })
-      );
-      setImages((prev) => [...prev, ...compressedImages]);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '画像の処理に失敗しました';
-      console.error('Image compression error:', message);
-      setError(message);
+      for (let i = 0; i < files.length; i++) {
+        setProcessing({ current: i + 1, total: files.length });
+        try {
+          const file = await compressImage(files[i], { beforeEncode: faceBlur.beforeEncode });
+          added.push({ file, preview: URL.createObjectURL(file) });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : '画像の処理に失敗しました';
+          console.error('Image processing error:', message);
+          failures.push(message);
+        }
+      }
     } finally {
+      if (added.length > 0) setImages((prev) => [...prev, ...added]);
+      if (failures.length > 0) {
+        setError(failures.length === 1 ? failures[0] : `${failures[0]}（${failures.length} 枚）`);
+      }
+      setProcessing(null);
       setIsCompressing(false);
     }
   }, []);
+
+  // 画像ドロップゾーン
+  const onDrop = useCallback((acceptedFiles: File[]) => addImages(acceptedFiles), [addImages]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -171,30 +189,11 @@ export default function SpotFormSheet({
     noKeyboard: false,
   });
 
-  // カメラで撮影（モバイル用・圧縮処理付き）
+  // カメラで撮影（モバイル用）
   const handleCameraCapture = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
-      setIsCompressing(true);
-      setError(null);
-      
-      try {
-        const compressedImages = await Promise.all(
-          Array.from(files).map(async (file) => {
-            const compressedFile = await compressImage(file);
-            return {
-              file: compressedFile,
-              preview: URL.createObjectURL(compressedFile),
-            };
-          })
-        );
-        setImages((prev) => [...prev, ...compressedImages]);
-      } catch (err) {
-        console.error('Image compression error:', err);
-        setError('画像の処理に失敗しました');
-      } finally {
-        setIsCompressing(false);
-      }
+      await addImages(Array.from(files));
     }
     // 同じファイルを再選択できるようにリセット
     e.target.value = '';
@@ -433,6 +432,7 @@ export default function SpotFormSheet({
           {/* 写真アップロード */}
           <div className="space-y-2">
             <Label>写真（任意）</Label>
+            <p className="text-xs text-zinc-600">顔は、自動でぼかしてから上げます (見落とすことがあります)</p>
             <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 mb-2">
               <p className="font-medium mb-1">📸 撮影のポイント</p>
               <ul className="list-disc list-inside space-y-0.5">
@@ -467,11 +467,14 @@ export default function SpotFormSheet({
               </label>
             </div>
 
-            {/* 圧縮中の表示 */}
+            {/* 処理中の表示 (描き直しと顔のぼかし) */}
             {isCompressing && (
               <div className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>画像を最適化しています...</span>
+                <span>
+                  顔をぼかしています...
+                  {processing && processing.total > 1 ? ` (${processing.current}/${processing.total})` : ''}
+                </span>
               </div>
             )}
 

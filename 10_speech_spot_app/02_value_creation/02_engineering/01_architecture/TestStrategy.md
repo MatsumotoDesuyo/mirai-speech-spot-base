@@ -35,7 +35,10 @@ src/
 │   │   │   ├── deleteSpot.test.ts
 │   │   │   ├── getUploadUrls.test.ts
 │   │   │   ├── listMapSpots.test.ts
-│   │   │   └── compressImage.test.ts
+│   │   │   ├── compressImage.test.ts
+│   │   │   ├── faceBlur.test.ts
+│   │   │   ├── faceBlurDetect.test.ts
+│   │   │   └── faceBlurP7.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -110,6 +113,7 @@ src/
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
+| R-SV-11 | 上げる画像の顔のぼかし（ユースケースではない。ブラウザの部品 `src/lib/faceBlur/`。#23）。P7 の値と塗り方（モデルに頼らない純な関数。範囲の外は変えない・芯はぼける・縁のなじませ・ぼけの広がりが σ・alpha は変えない）、YuNet の入力と出力の読み方・閾値・NMS・ぼかしの範囲の広げ、置いたモデル（自分の origin の下のパス・sha256・LICENSE・onnxruntime-web で読み込めて人の写らない画像から顔を出さない）、Worker が読む runtime の束ねが外の CDN を指さないこと、画面の側の手（Worker との受け渡し・1 枚ずつ・読み直し 1 回・60 秒・ぼかせなかったときに描き戻さない・preload と release）。Worker の中で本当にぼけること、外へ通信しないことは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/faceBlurP7.test.ts`、`behavior/spot/faceBlurDetect.test.ts`、`behavior/spot/faceBlur.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -140,6 +144,7 @@ src/
 | Cloudflare R2 | `vi.mock('@/lib/r2/client')` | `uploadImage` の戻り値をモック |
 | 環境変数 | `vi.stubEnv()` | PASSCODE, ADMIN_PASSWORD 等 |
 | ブラウザの Canvas と画像・heic-convert | `vi.stubGlobal('document' / 'Image')` で偽物にし（Canvas は呼ばれた手を記録し、`toBlob` は決まったバイトを返す）、`vi.mock('heic-convert/browser')` | `behavior/spot/compressImage.test.ts` だけ。テストの環境は node のまま（jsdom・canvas の道具は入れない。#25） |
+| 顔のぼかしの Worker と Canvas の ctx | `createFaceBlurrer` に偽物の Worker を渡し（頼みを記録し、決めた答え・時間切れ・落ちるを返す）、ctx も偽物にする（読んだ画素と描き戻した画素を記録する） | `behavior/spot/faceBlur.test.ts` だけ。顔のモデルは偽物にせず、本物を onnxruntime-web（Node の WASM）で読み込む（`behavior/spot/faceBlurDetect.test.ts`。#23） |
 | Sentry の送る手 | `vi.mock('@/lib/observability/sentry')` で `reportToSentry` を偽物にする | `behavior/observability/unexpectedErrors.test.ts` だけ。ほかの振る舞いテストは Sentry を初期化しないので、送る手は何もしない（#88） |
 
 現在の Server Actions は Application 層の UseCase を呼び出す薄いアダプターとなっているが、振る舞いテストは引き続き Server Action を直接呼び出す形式を維持する（エンドツーエンドの振る舞いを検証するため）。
