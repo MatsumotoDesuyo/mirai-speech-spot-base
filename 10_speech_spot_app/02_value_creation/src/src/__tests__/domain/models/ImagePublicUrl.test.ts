@@ -45,7 +45,7 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       }
     });
 
-    it('今ある画像の URL の形を受ける: 昔の上げ方 (uploadImage。ファイルの名前のまま。日本語・空白・# ? % @ を含みうる)', () => {
+    it('公開の URL + / の後ろの字は絞らない: 日本語・空白・# ? % @ を含む URL も受ける (host は前の字で決まる。今ある画像の key には無い字)', () => {
       const base = ImagePublicUrl.parse('https://r2.example.com')!;
       for (const url of [
         'https://r2.example.com/spots/1712345678901-写真 テスト.jpg',
