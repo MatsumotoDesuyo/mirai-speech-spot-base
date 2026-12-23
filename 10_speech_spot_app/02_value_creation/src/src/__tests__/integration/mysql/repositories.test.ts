@@ -10,6 +10,8 @@ import { hasTestDb, resetSchema } from './testDb';
 import { getPool } from '@/infrastructure/db/pool';
 import { getSpotRepository, getApiKeyRepository, getApiAccessLogRepository } from '@/infrastructure/repositories';
 import { Spot } from '@/domain/models/spot/Spot';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
+import { describeError } from '@/lib/describeError';
 import { toDbDateTime, startOfTodayUtc } from '@/infrastructure/db/timestamps';
 
 const API_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?\+00:00$/;
@@ -310,17 +312,14 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(ips[0].ip_address).toBeNull();
     });
 
-    it('無い鍵への記録は FK で入らないが、API の応答は変えない (記録の失敗は投げない)', async () => {
+    it('無い鍵への記録は FK で入らず、AccessLogWriteError を投げる (記録の失敗を飲み込まない。#119)', async () => {
       const logs = getApiAccessLogRepository();
-      const original = console.error;
-      const errors: string[] = [];
-      console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
-      try {
-        await expect(logs.insert({ apiKeyId: '00000000-0000-4000-8000-000000000000', responseStatus: 200, ipAddress: null })).resolves.toBeUndefined();
-      } finally {
-        console.error = original;
-      }
-      expect(errors.join('\n')).toContain('ER_NO_REFERENCED_ROW_2');
+      const err = await logs.insert({ apiKeyId: '00000000-0000-4000-8000-000000000000', responseStatus: 200, ipAddress: null }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AccessLogWriteError);
+      expect(describeError(err)).toBe('AccessLogWriteError (code: ER_NO_REFERENCED_ROW_2)');
       expect(await rows<RowDataPacket>('SELECT id FROM api_access_logs')).toHaveLength(0);
     });
   });
