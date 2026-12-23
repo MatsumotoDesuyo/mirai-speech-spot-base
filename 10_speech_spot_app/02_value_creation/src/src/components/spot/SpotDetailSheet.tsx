@@ -34,12 +34,33 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
 
   // Reset image index and copy state when spot changes
   // 前の spot の id を state に持ち、描画の中で比べる (effect の中で setState しない)
+  // 拡大表示も閉じる。開いたままシートが閉じても、次に開いたスポットで拡大表示が開いたまま出ないように (#57)
   const [prevSpotId, setPrevSpotId] = useState(spot?.id);
   if (spot?.id !== prevSpotId) {
     setPrevSpotId(spot?.id);
     setCurrentImageIndex(0);
     setCopied(false);
+    setLightboxOpen(false);
   }
+
+  // シートが閉じたら、拡大表示も閉じる (#57)
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setLightboxOpen(false);
+    }
+  }
+
+  // 拡大表示を開いているときの ESC は、拡大表示だけを閉じ、シートは閉じない (#57)。
+  // シートの ESC は Radix が document の capture で受け、拡大表示の window の listener より先に走る。
+  // Radix はこの handler を呼んだ後に defaultPrevented を見て、立っていればシートを閉じない。
+  // 拡大表示を開いていないときは何もしない (今までどおりシートが閉じる)
+  const handleSheetEscapeKeyDown = useCallback((event: KeyboardEvent) => {
+    if (!lightboxOpen) return;
+    event.preventDefault();
+    setLightboxOpen(false);
+  }, [lightboxOpen]);
 
   // カルーセルのスクロール位置を先頭に戻す (DOM の操作なので effect に残す)
   useEffect(() => {
@@ -192,7 +213,12 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="h-[70vh] overflow-y-auto rounded-t-xl" showCloseButton={false}>
+      <SheetContent
+        side="bottom"
+        className="h-[70vh] overflow-y-auto rounded-t-xl"
+        showCloseButton={false}
+        onEscapeKeyDown={handleSheetEscapeKeyDown}
+      >
         <SheetHeader className="text-left">
           <div className="flex items-center justify-between">
             <SheetTitle className="text-xl">{spot.title}</SheetTitle>
