@@ -26,7 +26,14 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const carouselRef = useRef<HTMLDivElement>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  // カルーセルの要素。scroll の listener を付ける effect の依存に入れる (#59)。
+  // シートの中身は Radix の Portal が 2 回目の描画で出すので、ref だけでは、要素が出たときに effect が走り直さない
+  const [carouselEl, setCarouselEl] = useState<HTMLDivElement | null>(null);
+  const setCarouselNode = useCallback((node: HTMLDivElement | null) => {
+    carouselRef.current = node;
+    setCarouselEl(node);
+  }, []);
   const [isScrolling, setIsScrolling] = useState(false);
 
   const images = spot?.images || [];
@@ -155,8 +162,9 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
     setIsScrolling(false);
   }, []);
 
+  // 指で送ったときに位置の表示 (i / n) を追わせる listener。要素が出たときにも付ける (#59)
   useEffect(() => {
-    const carousel = carouselRef.current;
+    const carousel = carouselEl;
     if (!carousel) return;
 
     let scrollTimeout: NodeJS.Timeout;
@@ -175,7 +183,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
       carousel.removeEventListener('scroll', onScroll);
       clearTimeout(scrollTimeout);
     };
-  }, [handleScroll, handleScrollEnd]);
+  }, [carouselEl, handleScroll, handleScrollEnd]);
 
   if (!spot) return null;
 
@@ -279,7 +287,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
             <div className="relative w-full overflow-hidden rounded-lg bg-zinc-900">
               {/* スクロール可能なカルーセルコンテナ */}
               <div
-                ref={carouselRef}
+                ref={setCarouselNode}
                 className="flex aspect-video w-full snap-x snap-mandatory overflow-x-auto scrollbar-hide"
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
