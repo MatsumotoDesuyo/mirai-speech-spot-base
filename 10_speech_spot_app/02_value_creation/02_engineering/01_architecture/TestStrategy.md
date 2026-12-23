@@ -35,7 +35,8 @@ src/
 │   │   │   ├── deleteSpot.test.ts
 │   │   │   ├── getUploadUrls.test.ts
 │   │   │   ├── listMapSpots.test.ts
-│   │   │   └── compressImage.test.ts
+│   │   │   ├── compressImage.test.ts
+│   │   │   └── lightboxBackground.test.ts
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
@@ -110,6 +111,7 @@ src/
 |:---|:---|:---|
 | UC-CS | CreateSpot | `behavior/spot/createSpot.test.ts`、`behavior/spot/getUploadUrls.test.ts`（UC-CS-04） |
 | R-SV-10 | 上げる画像の描き直し（ユースケースではない。ブラウザの部品 `src/lib/imageCompression.ts` の `compressImage`。#25）。どの画像もそのまま返さず、Canvas で描き直した JPEG を返すこと、元のバイトと元の名前が出力に届かないこと（名前は乱数）、縮め・白の下地・差し込み口（#23。heic-convert の道でも）の順と失敗、投稿の画面に出す決まった誤りの文言。Canvas の書き出しにメタ情報が無いことと向きは、ここでは確かめられない（手元の本物のブラウザで確かめた。PR の本文） | `behavior/spot/compressImage.test.ts` |
+| VD-LB | 画像の拡大表示（Lightbox）の背景のタップの判定（ユースケースではない。UC-VD の一部。部品 `ImageLightbox` が使う純粋な関数 `src/lib/lightboxBackground.ts`。#58）。`object-contain` で見えている画像の矩形、帯の上は閉じて画像の上（境を含む）は閉じないこと、拡大中とボタンの上は閉じないこと、画像が見えていないときは全面を背景とみなすこと。仕様は [SpotDetail.md](../../01_design/01_behaviors/SpotDetail.md) の「画像の全画面表示（Lightbox）」 | `behavior/spot/lightboxBackground.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
@@ -128,7 +130,7 @@ src/
 | ID | ユースケース | 除外理由 |
 |:---|:---|:---|
 | UC-BM | BrowseMap（UC-BM-05 を除く） | Mapbox/Geolocation API等のブラウザAPI依存。E2Eテストで担保。 |
-| UC-VD | ViewSpotDetail | UIコンポーネントの表示ロジック。E2Eテストで担保。 |
+| UC-VD | ViewSpotDetail | UIコンポーネントの表示ロジック。E2Eテストで担保。拡大表示の背景のタップの判定（純粋な関数）だけは VD-LB で留める。部品の配線（ESCの行き先、カルーセルのscrollのlistener、クリックが判定に届くこと）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（#57・#58・#59 の PR の本文）。 |
 
 #### モック戦略
 

@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { isLightboxBackgroundTap } from '@/lib/lightboxBackground';
 
 interface ImageLightboxProps {
   images: string[];
@@ -25,7 +26,8 @@ export default function ImageLightbox({
   
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
-  
+  const imgRef = useRef<HTMLImageElement>(null);
+
   // タッチ操作用
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
@@ -209,12 +211,25 @@ export default function ImageLightbox({
     setIsDragging(false);
   }, [scale, handlePrev, handleNext]);
 
-  // オーバーレイクリックで閉じる
+  // 背景 (見えている画像の外の黒い帯) のクリック・タップで閉じる (#58)
+  // 画像の箱は全面を覆うので、クリックの target ではなく、座標と見えている画像の矩形で決める。
+  // ボタンの上と、拡大中は閉じない (判定は src/lib/lightboxBackground.ts)
   const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    if (e.target === containerRef.current) {
+    const target = e.target instanceof Element ? e.target : null;
+    const img = imgRef.current;
+    const close = isLightboxBackgroundTap({
+      x: e.clientX,
+      y: e.clientY,
+      imageBox: img ? img.getBoundingClientRect() : null,
+      naturalWidth: img?.naturalWidth ?? 0,
+      naturalHeight: img?.naturalHeight ?? 0,
+      scale,
+      onButton: target?.closest('button') != null,
+    });
+    if (close) {
       onOpenChange(false);
     }
-  }, [onOpenChange]);
+  }, [scale, onOpenChange]);
 
   if (!open) return null;
 
@@ -264,6 +279,7 @@ export default function ImageLightbox({
           }}
         >
           <Image
+            ref={imgRef}
             src={images[currentIndex]}
             alt={`画像 ${currentIndex + 1}`}
             fill
