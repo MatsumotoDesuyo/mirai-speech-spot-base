@@ -1,7 +1,7 @@
 /**
  * 結合テスト: MySQL のリポジトリ (#73)。TEST_DB_* があるときだけ走る (testDb.ts)。
  *
- * 留めるもの: migration が platform と同じ権限の利用者で当たる、接続の照合順序と時刻帯、
+ * 留めるもの: migration が platform と同じ権限の利用者で、本番の当て方と同じ sql_mode で当たる、接続の照合順序と時刻帯、
  * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、編集の途中の削除、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
  */
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
@@ -70,6 +70,13 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect(tables.map((r) => r.t)).toEqual(['api_access_logs', 'api_keys', 'schema_migrations', 'spot_history', 'spots']);
       expect(new Set(tables.map((r) => r.c))).toEqual(new Set(['utf8mb4_0900_bin']));
       expect((await rows<RowDataPacket>('SELECT version FROM schema_migrations')).map((r) => r.version)).toEqual(['0001']);
+    });
+
+    it('migration を当てる接続の sql_mode はサーバーの既定のまま (本番で当てる mysql の CLI と同じ。IGNORE_SPACE なし。#129)', async () => {
+      const { files, sessionSqlMode, globalSqlMode } = await resetSchema();
+      expect(files.length).toBeGreaterThan(0);
+      expect(sessionSqlMode).not.toContain('IGNORE_SPACE');
+      expect(sessionSqlMode).toBe(globalSqlMode);
     });
 
     it('接続の照合順序は utf8mb4_0900_bin (値どうしの比べも字のまま)、時刻帯は +00:00、sql_mode はサーバーの既定', async () => {
