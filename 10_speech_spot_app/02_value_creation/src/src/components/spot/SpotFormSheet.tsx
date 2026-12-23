@@ -28,7 +28,7 @@ import {
 import { compressImage } from '@/lib/imageCompression';
 import { faceBlur } from '@/lib/faceBlur';
 import { formatFailures, type IntakePhase } from '@/lib/imageIntake';
-import { createManualBlurController } from '@/lib/manualBlur/controller';
+import { createManualBlurController, MANUAL_SHIELD_AFTER_MS } from '@/lib/manualBlur/controller';
 import { createSpotImageIntake } from '@/lib/spotImageIntake';
 import ManualBlurEditor from '@/components/spot/ManualBlurEditor';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
@@ -83,6 +83,22 @@ export default function SpotFormSheet({
   const [isCompressing, setIsCompressing] = useState(false);
   // 画像の処理の段 (読み込み中か、何枚目か)。処理していないときは null
   const [phase, setPhase] = useState<IntakePhase | null>(null);
+  // 手でぼかす流れの間と、その後 MANUAL_SHIELD_AFTER_MS は、投稿の画面を外側の押し・Esc で閉じず、中の物も押させない (覆い)。
+  // 手でぼかす画面の答えのボタンの二度押しの 2 回目が、消えた画面の後ろに当たって、書いた中身を消さないため (PR #127 のレビュー 2 回目の必須 1)
+  const [manualShield, setManualShield] = useState(false);
+  const shieldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropShield = useCallback(() => {
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = null;
+    setManualShield(false);
+  }, []);
+  const onPhase = useCallback((next: IntakePhase) => {
+    setPhase(next);
+    if (next.kind !== 'manual') return;
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = null;
+    setManualShield(true);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   
   // フォーム状態
@@ -125,7 +141,8 @@ export default function SpotFormSheet({
     imageIntake.newSession();
     setIsCompressing(false);
     setPhase(null);
-  }, [editSpot]);
+    dropShield();
+  }, [editSpot, dropShield]);
 
   // シートが開いたとき、またはeditSpotが変わったときに初期化
   useEffect(() => {
@@ -169,7 +186,7 @@ export default function SpotFormSheet({
     if (files.length === 0) return;
     setIsCompressing(true);
     setError(null);
-    const result = await imageIntake.add(files, setPhase);
+    const result = await imageIntake.add(files, onPhase);
     if (!result) return;
     if (result.added.length > 0) {
       const added: ImagePreview[] = result.added.map((file) => ({ file, preview: URL.createObjectURL(file) }));
@@ -178,7 +195,13 @@ export default function SpotFormSheet({
     if (result.failures.length > 0) setError(formatFailures(result.failures, files.length));
     setPhase(null);
     setIsCompressing(false);
-  }, []);
+    // 手でぼかした組の後は、しばらく覆いを残す
+    if (shieldTimer.current) clearTimeout(shieldTimer.current);
+    shieldTimer.current = setTimeout(() => {
+      shieldTimer.current = null;
+      setManualShield(false);
+    }, MANUAL_SHIELD_AFTER_MS);
+  }, [onPhase]);
 
   // 画像ドロップゾーン
   const onDrop = useCallback((acceptedFiles: File[]) => addImages(acceptedFiles), [addImages]);
@@ -268,6 +291,7 @@ export default function SpotFormSheet({
     imageIntake.newSession();
     setIsCompressing(false);
     setPhase(null);
+    dropShield();
   };
 
   // ピン位置調整を要求
@@ -407,7 +431,17 @@ export default function SpotFormSheet({
       if (isOpen && editSpot) initializeForm();
       onOpenChange(isOpen);
     }}>
-      <SheetContent side="bottom" className="h-[85vh] overflow-y-auto rounded-t-xl">
+      <SheetContent
+        side="bottom"
+        className="h-[85vh] overflow-y-auto rounded-t-xl"
+        // 覆いの間は、外側の押し・Esc で閉じない (手でぼかす画面のボタンの二度押しで、書いた中身を消さない)
+        onInteractOutside={(e) => {
+          if (manualShield) e.preventDefault();
+        }}
+        onEscapeKeyDown={(e) => {
+          if (manualShield) e.preventDefault();
+        }}
+      >
         <SheetHeader className="text-left">
           <SheetTitle>{isEditMode ? 'スポットを編集' : '新しいスポットを登録'}</SheetTitle>
           <SheetDescription>
@@ -707,7 +741,7 @@ export default function SpotFormSheet({
           </div>
         </form>
         {/* 自動でぼかせなかった画像を、手でぼかす画面 (全画面の重ね) */}
-        <ManualBlurEditor controller={manualBlur} />
+        <ManualBlurEditor controller={manualBlur} shield={manualShield} />
       </SheetContent>
     </Sheet>
   );

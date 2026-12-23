@@ -5,7 +5,7 @@
  * - 答えは 3 つ: 示した所にぼかして付ける (apply)、この画像を付けない (skip)、残りを付けない (skipRest)。
  * - 答えは、画像が見えてから MANUAL_ANSWER_GUARD_MS より後に始まった押し (pointerdown・キー) のものだけを受ける。
  *   前の画像の確定の二度押し・押しっぱなし・連打・止まっている間に溜まった触れが、見ていない次の画像の答えにならないため
- *   (PR #127 のレビュー 1 回目の必須 1)。
+ *   (PR #127 のレビュー 1 回目の必須 1)。示さずに付ける答え (G2) は、MANUAL_EMPTY_ANSWER_GUARD_MS より後 (同じレビューの 2 回目の推奨 1)。
  * - 投稿の画面が閉じた・新しい中身になったら、待っている頼みを止める (cancelAll。ManualBlurCancelled で reject)。その画像は付けない。
  * - 手でぼかすための beforeEncode (createManualBeforeEncode) は、描き直しの口 (compressImage。#25) の中で頼み、
  *   答えが apply のときだけ、示した所に P7 を当ててから JPEG にさせる。ほかの答え・止めたときは投げて、JPEG にさせない (上げない)。
@@ -16,6 +16,25 @@ import { MANUAL_BLUR_POLICY } from './policy';
 
 /** 画像が見えてから、答えを受け始めるまでの間 (ms)。二度押しの 2 回目 (ふつう 0.5 秒より短い) を受けない長さ */
 export const MANUAL_ANSWER_GUARD_MS = 600;
+
+/**
+ * 示さずに付ける答え (「ぼかさずに付ける」。G2) を受け始めるまでの間 (ms)。G2 は、投稿者がその画像を見て、人が写っていないと選ぶ形なので、
+ * ほかの答えより長くする。「ぼかさずに付ける」を続けて押したとき (間 1 秒までの二度押し、100 ms ごとに 1 秒ほどの連打) の後の押しが、
+ * ほとんど見ていない次の画像を、ぼかさずに付けないため (PR #127 のレビュー 2 回目の推奨 1)。それより長く押し続けるのは、投稿者の選びとして受ける。
+ */
+export const MANUAL_EMPTY_ANSWER_GUARD_MS = 1500;
+
+/**
+ * 手でぼかす流れが終わった後、投稿の画面を外側の押し・Esc で閉じず、投稿の画面の中の物も押させない間 (ms。覆い)。
+ * 手でぼかす画面の答えのボタンの二度押し (1 秒まで)・押しっぱなし・連打の後ろの押しが、消えた手でぼかす画面の後ろに当たって、
+ * 投稿の画面を閉じ (書いた中身が消える)、または中の物 (投稿のボタンなど) を押さないため (PR #127 のレビュー 2 回目の必須 1)。
+ */
+export const MANUAL_SHIELD_AFTER_MS = 1200;
+
+/** その答えを受け始めるまでの間 */
+export function answerGuardMs(answer: ManualBlurAnswer): number {
+  return answer.kind === 'apply' && answer.regions.length === 0 ? MANUAL_EMPTY_ANSWER_GUARD_MS : MANUAL_ANSWER_GUARD_MS;
+}
 
 /** 確定の後、元の大きさでぼかせなかった (memory が足りないなど) ときに、画面に出す文言 */
 export const MANUAL_BLUR_FAILED_MESSAGE = 'ぼかせなかったため、画像を付けませんでした';
@@ -74,11 +93,11 @@ export interface ManualBlurController {
   current(): ManualBlurRequest | null;
   /** 今の頼みが替わったら知らせる。返り値で知らせを止める */
   subscribe(listener: () => void): () => void;
-  /** 画面が、今の頼みの画像を描き終えた (at は performance.now() の時計)。答えは at + MANUAL_ANSWER_GUARD_MS から受ける */
+  /** 画面が、今の頼みの画像を描き終えた (at は performance.now() の時計)。答えは at + answerGuardMs(答え) から受ける */
   shown(id: number, at: number): void;
   /**
    * 画面からの答え。今の頼みの id に当たり、答えの元の押しが始まった時刻 pressedAt (performance.now() の時計) が、
-   * 画像が見えた時刻 + MANUAL_ANSWER_GUARD_MS 以後のときだけ受ける。受けたら true
+   * 画像が見えた時刻 + answerGuardMs(答え) 以後のときだけ受ける。受けたら true
    */
   answer(id: number, answer: ManualBlurAnswer, pressedAt: number): boolean;
   /** 待っている頼みを止める (ManualBlurCancelled) */
@@ -123,7 +142,7 @@ export function createManualBlurController(): ManualBlurController {
     answer(id, answer, pressedAt) {
       if (!current || current.id !== id || !settle) return false;
       // 見えていない画像・見えてすぐの押し・見える前に始まった押しは受けない
-      if (shownAt === null || !(pressedAt >= shownAt + MANUAL_ANSWER_GUARD_MS)) return false;
+      if (shownAt === null || !(pressedAt >= shownAt + answerGuardMs(answer))) return false;
       const { resolve } = settle;
       finish();
       resolve(answer);

@@ -26,6 +26,8 @@ import {
   createManualBlurController,
   MANUAL_ANSWER_GUARD_MS,
   MANUAL_BLUR_FAILED_MESSAGE,
+  MANUAL_EMPTY_ANSWER_GUARD_MS,
+  answerGuardMs,
   ManualBlurCancelled,
   ManualBlurFailed,
   ManualBlurSkipped,
@@ -161,11 +163,14 @@ describe('R-SV-11: 手でぼかす画面', () => {
       expect(c.answer(id, { kind: 'apply', regions: [] }, 5000)).toBe(false); // まだ描かれていない
       c.shown(id, 1000);
       c.shown(id, 4000); // 2 度目の知らせで、見えた時刻を後ろにずらさない
-      expect(c.answer(id, { kind: 'apply', regions: [] }, 900)).toBe(false); // 見える前に始まった押し (押しっぱなし)
-      expect(c.answer(id, { kind: 'apply', regions: [] }, 1000)).toBe(false); // 見えたときの押し
-      expect(c.answer(id, { kind: 'apply', regions: [] }, 1000 + MANUAL_ANSWER_GUARD_MS - 1)).toBe(false); // 二度押しの 2 回目・連打
-      expect(c.answer(id, { kind: 'apply', regions: [] }, Number.NaN)).toBe(false);
-      expect(c.answer(id, { kind: 'apply', regions: [] }, -Infinity)).toBe(false); // この画面のボタンで始まっていない押し
+      const marked: ManualBlurAnswer = { kind: 'apply', regions: [{ x0: 0, y0: 0, x1: 2, y1: 2, shape: 'ellipse' }] };
+      for (const a of [marked, { kind: 'skip' } as const]) {
+        expect(c.answer(id, a, 900)).toBe(false); // 見える前に始まった押し (押しっぱなし)
+        expect(c.answer(id, a, 1000)).toBe(false); // 見えたときの押し
+        expect(c.answer(id, a, 1000 + MANUAL_ANSWER_GUARD_MS - 1)).toBe(false); // 二度押しの 2 回目・連打
+        expect(c.answer(id, a, Number.NaN)).toBe(false);
+        expect(c.answer(id, a, -Infinity)).toBe(false); // この画面のボタンで始まっていない押し
+      }
       expect(c.current()).not.toBeNull();
       expect(c.answer(id, { kind: 'skip' }, 1000 + MANUAL_ANSWER_GUARD_MS)).toBe(true);
       expect(await p).toEqual({ kind: 'skip' });
@@ -177,16 +182,54 @@ describe('R-SV-11: 手でぼかす画面', () => {
       const first = c.request(image, 1, 2);
       const a = c.current()!.id;
       c.shown(a, 0);
-      expect(c.answer(a, { kind: 'apply', regions: [] }, 700)).toBe(true);
+      expect(c.answer(a, { kind: 'apply', regions: [] }, MANUAL_EMPTY_ANSWER_GUARD_MS)).toBe(true);
       await first;
       const second = c.request(image, 2, 2);
       const b = c.current()!.id;
-      c.shown(b, 780); // 次の画像は、確定の 80 ms 後に描かれた
-      for (const at of [750, 790, 850, 1000, 1300]) {
-        // 二度押し (150〜700 ms の間)・押しっぱなし・連打
-        expect(c.answer(b, { kind: 'apply', regions: [] }, at)).toBe(false);
+      const t = MANUAL_EMPTY_ANSWER_GUARD_MS;
+      c.shown(b, t + 80); // 次の画像は、確定の 80 ms 後に描かれた
+      for (const at of [t + 50, t + 90, t + 150, t + 300, t + 600]) {
+        // 二度押し (150〜600 ms の間)・押しっぱなし・連打
+        expect(c.answer(b, { kind: 'skip' }, at)).toBe(false);
         expect(c.answer(a, { kind: 'apply', regions: [] }, at + 1000)).toBe(false); // 古い id
       }
+      expect(c.current()?.id).toBe(b);
+      c.cancelAll();
+      await expect(second).rejects.toBeInstanceOf(ManualBlurCancelled);
+    });
+
+    it('2 回目の推奨 1: 示さずに付ける答え (「ぼかさずに付ける」) は、見えてから 1.5 秒より後の押しだけを受ける。ほかの答えは 0.6 秒のまま', async () => {
+      expect(MANUAL_EMPTY_ANSWER_GUARD_MS).toBe(1500);
+      const empty: ManualBlurAnswer = { kind: 'apply', regions: [] };
+      const marked: ManualBlurAnswer = { kind: 'apply', regions: [{ x0: 0, y0: 0, x1: 2, y1: 2, shape: 'ellipse' }] };
+      expect(answerGuardMs(empty)).toBe(MANUAL_EMPTY_ANSWER_GUARD_MS);
+      expect([answerGuardMs(marked), answerGuardMs({ kind: 'skip' }), answerGuardMs({ kind: 'skipRest' })]).toEqual([600, 600, 600]);
+      const c = createManualBlurController();
+      const p = c.request(image, 1, 1);
+      const id = c.current()!.id;
+      c.shown(id, 0);
+      for (const at of [600, 700, 1000, 1499]) expect(c.answer(id, empty, at)).toBe(false);
+      expect(c.answer(id, empty, 1500)).toBe(true);
+      expect(await p).toEqual(empty);
+      const q = c.request(image, 1, 1);
+      c.shown(c.current()!.id, 0);
+      expect(c.answer(c.current()!.id, marked, 600)).toBe(true);
+      expect(await q).toEqual(marked);
+    });
+
+    it('2 回目の推奨 1: 1 枚目を「ぼかさずに付ける」で付けた押しの続き (1 秒までの二度押し・1 秒ほどの連打) は、2 枚目を付けない', async () => {
+      const c = createManualBlurController();
+      const empty: ManualBlurAnswer = { kind: 'apply', regions: [] };
+      const first = c.request(image, 1, 3);
+      c.shown(c.current()!.id, 0);
+      const t0 = 2000; // 1 枚目を見てから押した
+      expect(c.answer(c.current()!.id, empty, t0)).toBe(true);
+      await first;
+      const second = c.request(image, 2, 3);
+      const b = c.current()!.id;
+      c.shown(b, t0 + 120); // 2 枚目は 120 ms 後に描かれた
+      const presses = [t0 + 700, t0 + 1000, ...Array.from({ length: 10 }, (_, i) => t0 + 100 * (i + 1))];
+      for (const at of presses) expect(c.answer(b, empty, at)).toBe(false);
       expect(c.current()?.id).toBe(b);
       c.cancelAll();
       await expect(second).rejects.toBeInstanceOf(ManualBlurCancelled);
@@ -236,7 +279,7 @@ describe('R-SV-11: 手でぼかす画面', () => {
       else {
         const id = c.current()!.id;
         c.shown(id, 0);
-        expect(c.answer(id, answer, MANUAL_ANSWER_GUARD_MS)).toBe(true);
+        expect(c.answer(id, answer, answerGuardMs(answer))).toBe(true);
       }
       return { error: await done, ...t };
     }

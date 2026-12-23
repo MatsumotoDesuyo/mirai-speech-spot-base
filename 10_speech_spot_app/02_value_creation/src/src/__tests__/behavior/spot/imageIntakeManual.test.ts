@@ -9,7 +9,7 @@
  * 投稿の画面 (SpotFormSheet.tsx) と同じ組み立て (src/lib/spotImageIntake.ts の createSpotImageIntake。本物のつなぎ) に、
  * 本物のぼかしの道具 (createFaceBlurrer に偽物の Worker を渡したもの)、本物の頼み (createManualBlurController) を渡す。
  * 描き直し (compressImage) だけを偽物にする (node には Canvas が無い)。手でぼかす画面の答えは、テストが返す
- * (画面と同じく、見えた時刻を知らせ、MANUAL_ANSWER_GUARD_MS の後に始まった押しとして答える)。
+ * (画面と同じく、見えた時刻を知らせ、その答えの待ち (answerGuardMs) の後に始まった押しとして答える)。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
@@ -20,6 +20,7 @@ import {
   createManualBlurController,
   MANUAL_ANSWER_GUARD_MS,
   MANUAL_BLUR_FAILED_MESSAGE,
+  answerGuardMs,
   type ManualBlurAnswer,
   type ManualBlurController,
   type ManualBlurRequest,
@@ -129,7 +130,7 @@ function setup(opts: Setup = {}) {
   async function answer(a: ManualBlurAnswer) {
     const r = await nextRequest();
     controller.shown(r.id, 0);
-    expect(controller.answer(r.id, a, MANUAL_ANSWER_GUARD_MS)).toBe(true);
+    expect(controller.answer(r.id, a, answerGuardMs(a))).toBe(true);
     return r;
   }
   async function waitGate(n: number) {
@@ -258,6 +259,7 @@ describe('R-SV-11: 手でぼかす流れの細部 (PR #127 のレビュー 1 回
     for (const at of [900, 1050, 1150, 1300, 1600]) {
       // 押しっぱなし (見える前に始まった押し)・二度押しの 2 回目・連打
       expect(t.controller.answer(second.id, { kind: 'apply', regions: [] }, at)).toBe(false);
+      expect(t.controller.answer(second.id, { kind: 'skip' }, at)).toBe(false);
     }
     await tick();
     expect(t.controller.current()?.id).toBe(second.id);
@@ -298,6 +300,19 @@ describe('R-SV-11: 手でぼかす流れの細部 (PR #127 のレビュー 1 回
     const r = await p;
     expect(r?.added.map((f) => f.name)).toEqual(['manual-b']);
     expect(r?.failures).toEqual([{ message: MANUAL_BLUR_FAILED_MESSAGE, count: 1 }]);
+  });
+
+  it('2 回目の任意 1: 手でぼかす道の画像を描き直している間に画面を閉じたら、手でぼかす画面に頼まない (次に開いた画面に出さない)', async () => {
+    const t = setup({ initReply: 'initError', gated: true });
+    t.intake.open();
+    const p = t.intake.add([file('a')], () => {});
+    await t.waitGate(1); // 手でぼかす道の描き直しが、門で止まっている
+    t.intake.close();
+    t.gates[0]();
+    expect(await p).toBeNull();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(t.requests).toEqual([]);
+    expect(t.controller.current()).toBeNull();
   });
 
   it('推奨 3: 今の区切りのまま頼みが止められても (2 本目の流れなど)、文言を出さず、その流れの残りを頼まない', async () => {

@@ -9,13 +9,19 @@
  *   (PR #127 のレビュー 1 回目の推奨 1)。元の大きさへの当ては、確定の後に 1 回だけ (controller.ts)。
  * - 答えのボタンは、画像が見えてから少しの間 (MANUAL_ANSWER_GUARD_MS) 押せない。答えは、この画面のボタンで始まった押しのものだけを渡す
  *   (前の画像の確定の二度押し・押しっぱなしが、次の画像の答えにならない。同じレビューの必須 1。受けるかは controller が決める)。
- * - 「ぼかして付ける」は、示した所が 0 の間は押せない。示さずに付ける (G2) のは、上の端に置いた「ぼかさずに付ける」(見た目も別)。
+ * - 「ぼかして付ける」は、示した所が 0 の間は押せない。示さずに付ける (G2) のは、上の端 (題の行) に置いた「ぼかさずに付ける」(見た目も別)。
+ *   「ぼかさずに付ける」は、画像が見えてから MANUAL_EMPTY_ANSWER_GUARD_MS (1.5 秒) は押せない (G2 は、投稿者が画像を見て選ぶ形のため)。
  *   下の答えのボタンの並びは、画像ごとに変えない (最後の画像でも「残りを付けない」の場所を空ける)。下のボタンの所を続けて押しても、
  *   示していない画像は付かない (付けない側にしか届かない)。
  * - Worker・onnxruntime-web・モデルに頼らない (P7 は純な関数)。自動の道具が動かない端末でも動く。
  * - 閉じる (Esc) は「この画像を付けない」と同じ。
+ * - 手でぼかす流れの間 (画像と画像の間) と、流れが終わった後の少しの間は、shield が真で、透明な覆いを投稿の画面の上に置く。
+ *   答えのボタンの二度押し・押しっぱなし・連打の後ろの押しは、覆いが受け止める (投稿の画面の中の物を押さない。
+ *   投稿の画面を外側の押し・Esc で閉じないのは、投稿の画面の側。PR #127 のレビュー 2 回目の必須 1)。
+ * - 高さの小さな画面 (640px 以下) では、説明の字を読み上げだけにし、ボタンを 40px にして、画像を出す所を広げる (同じレビューの推奨 2)。
  */
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { applyP7, type BlurShape } from '@/lib/faceBlur/p7';
@@ -42,6 +48,7 @@ import {
 } from '@/lib/manualBlur/gesture';
 import {
   MANUAL_ANSWER_GUARD_MS,
+  MANUAL_EMPTY_ANSWER_GUARD_MS,
   type ManualBlurAnswer,
   type ManualBlurController,
   type ManualBlurImage,
@@ -54,8 +61,10 @@ const PREVIEW_LONG_SIDE = 720;
 
 const SIZE_LABEL: Record<TapSize, string> = { small: '小', medium: '中', large: '大' };
 
-/** 道具のボタン (触れる的として 44px の高さ。PR #127 のレビュー 1 回目の任意 6) */
-const TOOL = 'h-11 min-w-11 px-3';
+/** 道具のボタン (触れる的として 44px の高さ。PR #127 のレビュー 1 回目の任意 6)。高さの小さな画面では 40px */
+const TOOL = 'h-11 min-w-11 px-3 [@media(max-height:640px)]:h-10 [@media(max-height:640px)]:min-w-10 [@media(max-height:640px)]:px-2';
+/** 答えのボタン */
+const ANSWER = 'h-11 [@media(max-height:640px)]:h-10';
 
 interface Preview {
   data: Uint8ClampedArray;
@@ -84,9 +93,23 @@ function makePreview(image: ManualBlurImage): Preview {
   return { data: sctx.getImageData(0, 0, width, height).data, width, height, k };
 }
 
-export default function ManualBlurEditor({ controller }: { controller: ManualBlurController }) {
+export default function ManualBlurEditor({ controller, shield = false }: { controller: ManualBlurController; shield?: boolean }) {
   const request = useSyncExternalStore(controller.subscribe, controller.current, () => null);
-  if (!request) return null;
+  if (!request) {
+    // 手でぼかす画面が出ていない間の覆い (投稿の画面 (z-50) より上。押しは受け止めて、何もしない)
+    if (!shield || typeof document === 'undefined') return null;
+    return createPortal(
+      <div
+        data-manual-shield=""
+        aria-hidden
+        className="fixed inset-0 z-[60]"
+        style={{ pointerEvents: 'auto', touchAction: 'none' }}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={(e) => e.preventDefault()}
+      />,
+      document.body,
+    );
+  }
   // 頼みが替わったら、示した所も、押せるまでの間も初めから (key で作り直す)
   return <Editor key={request.id} request={request} controller={controller} />;
 }
@@ -100,6 +123,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
   const [shape, setShape] = useState<BlurShape>('ellipse');
   const [dragView, setDragView] = useState<GestureDrag | null>(null);
   const [ready, setReady] = useState(false);
+  const [readyEmpty, setReadyEmpty] = useState(false);
   const gesture = useRef(GESTURE_IDLE);
   /** この画面のボタンで始まった、最後の押し (どのボタンか・いつか。performance.now() の時計) */
   const press = useRef<{ button: AnswerButton; at: number } | null>(null);
@@ -116,18 +140,19 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
   // 画像が描かれた (canvas が置かれた後の 2 回目の frame) 時刻を controller に知らせ、少しの間の後にボタンを押せる見た目にする
   useEffect(() => {
     if (!canvas) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     let f2 = 0;
     const f1 = requestAnimationFrame(() => {
       f2 = requestAnimationFrame(() => {
         controller.shown(id, performance.now());
-        timer = setTimeout(() => setReady(true), MANUAL_ANSWER_GUARD_MS);
+        timers.push(setTimeout(() => setReady(true), MANUAL_ANSWER_GUARD_MS));
+        timers.push(setTimeout(() => setReadyEmpty(true), MANUAL_EMPTY_ANSWER_GUARD_MS));
       });
     });
     return () => {
       cancelAnimationFrame(f1);
       cancelAnimationFrame(f2);
-      if (timer) clearTimeout(timer);
+      timers.forEach(clearTimeout);
     };
   }, [controller, id, canvas]);
 
@@ -251,35 +276,32 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         onPointerDownOutside={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
         // dark: 暗い地の上で、ボタン (outline など) の色を暗い地の組にする (白い地に白い字にしない)
-        className="dark top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-2 rounded-none border-0 bg-zinc-950 p-3 text-white sm:max-w-none"
+        className="dark top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-2 rounded-none border-0 bg-zinc-950 p-3 text-white sm:max-w-none [@media(max-height:640px)]:gap-1.5 [@media(max-height:640px)]:p-2"
       >
-        <div className="space-y-1">
+        {/* 題の行。示さずに付ける (G2) は、確定のボタン (下の端) から遠い、この行の右に、別の見た目で置く。示した所があるときは見えなくするが、
+            場所は空けたままにする (画像の位置をずらさない)。下のボタンの二度押し・連打は、ここに届かない (PR #127 のレビュー 1 回目の必須 1) */}
+        <div className="flex items-center justify-between gap-2">
           <DialogTitle className="text-base">
             手でぼかす{total > 1 ? ` (${index}/${total})` : ''}
           </DialogTitle>
-          <DialogDescription className="text-xs text-zinc-300">
-            顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、引いて囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
-          </DialogDescription>
-        </div>
-
-        {/* 示さずに付ける (G2) は、確定のボタン (下の端) から遠い上の端に、別の見た目で置く。示した所があるときは見えなくするが、
-            場所は空けたままにする (画像の位置をずらさない)。下のボタンの二度押し・連打は、ここに届かない (PR #127 のレビュー 1 回目の必須 1) */}
-        {MANUAL_BLUR_POLICY.allowEmptyConfirm && (
-          <div className={`flex flex-wrap items-center justify-end gap-2 text-xs text-zinc-300 ${empty ? '' : 'invisible'}`}>
-            <span>人が写っていない写真なら</span>
+          {MANUAL_BLUR_POLICY.allowEmptyConfirm && (
             <Button
               type="button"
               variant="secondary"
-              className="h-11"
-              disabled={!ready || !empty}
+              className={`${ANSWER} ${empty ? '' : 'invisible'}`}
+              disabled={!readyEmpty || !empty}
               data-answer="empty"
               onPointerDown={onAnswerPointerDown}
               onClick={onAnswerClick}
             >
               ぼかさずに付ける
             </Button>
-          </div>
-        )}
+          )}
+        </div>
+        <DialogDescription className="text-xs text-zinc-300 [@media(max-height:640px)]:sr-only">
+          顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、引いて囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
+          {MANUAL_BLUR_POLICY.allowEmptyConfirm && '人が写っていない写真は「ぼかさずに付ける」で、ぼかさずに付けられます。'}
+        </DialogDescription>
 
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <canvas
@@ -296,7 +318,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         </div>
 
         <div className="flex flex-wrap items-center gap-1 text-xs">
-          <span className="text-zinc-300">触れたときの大きさ</span>
+          <span className="text-zinc-300 [@media(max-height:640px)]:sr-only">触れたときの大きさ</span>
           {(['small', 'medium', 'large'] as const).map((s) => (
             <Button key={s} type="button" variant={toggle(size === s)} className={TOOL} onClick={() => setSize(s)}>
               {SIZE_LABEL[s]}
@@ -321,7 +343,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
           <Button
             type="button"
             variant="outline"
-            className="h-11"
+            className={ANSWER}
             disabled={!ready}
             data-answer="skip"
             onPointerDown={onAnswerPointerDown}
@@ -334,7 +356,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
             <Button
               type="button"
               variant="outline"
-              className={`h-11 ${index < total ? '' : 'invisible'}`}
+              className={`${ANSWER} ${index < total ? '' : 'invisible'}`}
               disabled={!ready || index >= total}
               data-answer="skipRest"
               onPointerDown={onAnswerPointerDown}
@@ -345,7 +367,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
           )}
           <Button
             type="button"
-            className="h-11"
+            className={ANSWER}
             disabled={!ready || empty}
             data-answer="apply"
             onPointerDown={onAnswerPointerDown}
