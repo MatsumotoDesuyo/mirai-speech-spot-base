@@ -2,7 +2,8 @@
  * MySQL の結合テストの用意 (#73)
  *
  * - 走るのは、環境変数 TEST_DB_HOST・TEST_DB_PORT・TEST_DB_USER・TEST_DB_PASSWORD・TEST_DB_NAME が全部あるときだけ。
- *   無ければ skipped (CI では走らない。CI で走らせるのは後の子。#48 §12)。
+ *   無ければ skipped。CI は job app の service の mysql に向けて、隔離の水準ごとに流し、skipped が 1 件でもあれば落とす
+ *   (.github/workflows/ci.yml の「MySQL integration tests」。#120)。
  * - 宛先は 127.0.0.1 か localhost だけ (表を落として作り直すため)。本番の DB_* とは名前を分けている。
  * - 手元の用意は TestStrategy.md の「MySQL の結合テスト」(mysql:8.4、utf8mb4_0900_bin の database、platform と同じ 9 種の権限の利用者)。
  * - アプリの pool (src/infrastructure/db/pool.ts) が読む DB_* は、ここで TEST_DB_* の値にする (import の前に)。
