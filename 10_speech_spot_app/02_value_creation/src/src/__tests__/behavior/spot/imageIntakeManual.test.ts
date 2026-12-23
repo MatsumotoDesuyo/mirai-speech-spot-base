@@ -6,18 +6,20 @@
  *   - ImageManagement の「顔のぼかし」の「手でぼかす」
  *   - MO の決め: G (改め) (#23 の 7957050299)、G1 は入らない・G2 はよい (#23 の 7989732726)
  *
- * 投稿の画面 (SpotFormSheet.tsx) と同じ組み立てにする: 流れ (imageIntake) に、本物のぼかしの道具 (createFaceBlurrer に
- * 偽物の Worker を渡したもの)、本物の頼み (createManualBlurController)、本物の手でぼかすための beforeEncode を渡す。
- * 描き直し (compressImage) だけを偽物にする (node には Canvas が無い)。手でぼかす画面の答えは、テストが返す。
+ * 投稿の画面 (SpotFormSheet.tsx) と同じ組み立て (src/lib/spotImageIntake.ts の createSpotImageIntake。本物のつなぎ) に、
+ * 本物のぼかしの道具 (createFaceBlurrer に偽物の Worker を渡したもの)、本物の頼み (createManualBlurController) を渡す。
+ * 描き直し (compressImage) だけを偽物にする (node には Canvas が無い)。手でぼかす画面の答えは、テストが返す
+ * (画面と同じく、見えた時刻を知らせ、MANUAL_ANSWER_GUARD_MS の後に始まった押しとして答える)。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createImageIntake, INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
-import { createFaceBlurrer, FaceBlurError, FACE_BLUR_FAILED_MESSAGE, type FaceBlurWorker } from '@/lib/faceBlur/faceBlur';
+import { INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
+import { createSpotImageIntake } from '@/lib/spotImageIntake';
+import { createFaceBlurrer, FACE_BLUR_FAILED_MESSAGE, type FaceBlurWorker, type FaceBlurrer } from '@/lib/faceBlur/faceBlur';
 import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
 import {
-  createManualBeforeEncode,
   createManualBlurController,
-  ManualBlurSkipped,
+  MANUAL_ANSWER_GUARD_MS,
+  MANUAL_BLUR_FAILED_MESSAGE,
   type ManualBlurAnswer,
   type ManualBlurController,
   type ManualBlurRequest,
@@ -50,13 +52,15 @@ class FakeWorker implements FaceBlurWorker {
 }
 
 const W = 8, H = 6;
-function makeCtx() {
+function makeCtx(putFails = false) {
   const data = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < data.length; i++) data[i] = (i * 37) % 256;
   return {
     getImageData: () => ({ data: data.slice(), width: W, height: H }),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: () => {},
+    putImageData: () => {
+      if (putFails) throw new RangeError('Array buffer allocation failed');
+    },
   } as unknown as CanvasRenderingContext2D;
 }
 
@@ -72,6 +76,10 @@ interface Setup {
   manualOnLoadCancel?: boolean;
   /** 自動の描き直しの門 (開けるまで、その画像の描き直しは止まっている) */
   gated?: boolean;
+  /** 道具の読み込みを待つ口が、この誤りで終わる (FaceBlurError でない誤り) */
+  whenReadyError?: Error;
+  /** 手でぼかす画面で、元の大きさに描き戻せない (memory が足りないなど) */
+  putFails?: boolean;
 }
 
 function setup(opts: Setup = {}) {
@@ -89,31 +97,25 @@ function setup(opts: Setup = {}) {
     const r = controller.current();
     if (r) requests.push(r);
   });
-  // 投稿の画面 (SpotFormSheet.tsx) と同じ組み立て。描き直しだけ偽物 (bad- で始まる名は、読めない画像。
+  const faceBlur: FaceBlurrer = opts.whenReadyError
+    ? { ...blurrer, whenReady: () => Promise.reject(opts.whenReadyError) }
+    : blurrer;
+  // 本物のつなぎ (投稿の画面と同じ)。描き直しだけ偽物 (bad- で始まる名は、読めない画像。
   // enc- で始まる名は、ぼかした後の書き出しに失敗する画像 (自動のぼかしの失敗ではない))
-  const intake = createImageIntake({
-    processFile: async (f, guard) => {
+  const intake = createSpotImageIntake({
+    compress: async (f, options) => {
       if (opts.gated) await new Promise<void>((r) => gates.push(r));
       if (f.name.startsWith('bad-')) throw new Error(DECODE_FAILED);
-      guard();
-      await blurrer.beforeEncode(makeCtx(), W, H);
+      const before = requests.length;
+      await options.beforeEncode!(makeCtx(opts.putFails), W, H);
       if (f.name.startsWith('enc-')) throw new Error(ENCODE_FAILED);
-      log.push(`auto:${f.name}`);
-      return new File([f], `auto-${f.name}`);
+      const kind = requests.length > before ? 'manual' : 'auto';
+      log.push(`${kind}:${f.name}`);
+      return new File([f], `${kind}-${f.name}`);
     },
-    preload: () => blurrer.preload(),
-    whenReady: () => blurrer.whenReady(),
-    release: () => blurrer.release(),
-    processManually: async (f, guard, index, total) => {
-      if (f.name.startsWith('bad-')) throw new Error(DECODE_FAILED);
-      await createManualBeforeEncode(controller, index, total, guard)(makeCtx(), W, H);
-      log.push(`manual:${f.name}`);
-      return new File([f], `manual-${f.name}`);
-    },
-    isBlurFailure: (e) => e instanceof FaceBlurError,
-    isManualSkip: (e) => (e instanceof ManualBlurSkipped ? { rest: e.rest } : null),
-    cancelManual: () => controller.cancelAll(),
-    manualOnLoadCancel: opts.manualOnLoadCancel ?? MANUAL_BLUR_POLICY.enterOnLoadCancel,
+    faceBlur,
+    manualBlur: controller,
+    policy: { enterOnLoadCancel: opts.manualOnLoadCancel ?? MANUAL_BLUR_POLICY.enterOnLoadCancel },
   });
 
   /** 手でぼかす画面への頼みが出るまで待つ */
@@ -123,10 +125,11 @@ function setup(opts: Setup = {}) {
     expect(r).not.toBeNull();
     return r!;
   }
-  /** 画面の答え */
+  /** 画面の答え (画面と同じく、見えた時刻を知らせ、押せるようになった後の押しとして答える) */
   async function answer(a: ManualBlurAnswer) {
     const r = await nextRequest();
-    controller.answer(r.id, a);
+    controller.shown(r.id, 0);
+    expect(controller.answer(r.id, a, MANUAL_ANSWER_GUARD_MS)).toBe(true);
     return r;
   }
   async function waitGate(n: number) {
@@ -192,7 +195,7 @@ describe('R-SV-11: 自動でぼかせなかった画像は、手でぼかす画�
     // 道具が読めない組では、どれも手でぼかす道に入るが、読めない画像は手でぼかす画面に出す前に失敗する
     expect(r?.added.map((f) => f.name)).toEqual(['manual-a']);
     expect(r?.failures).toEqual([{ message: DECODE_FAILED, count: 1 }]);
-    expect(t.requests.map((q) => q.index)).toEqual([2]);
+    expect(t.requests.map((q) => [q.index, q.total])).toEqual([[1, 1]]); // 読めない画像は数に入れない (任意 2)
 
     const t2 = setup();
     t2.intake.open();
@@ -238,6 +241,74 @@ describe('R-SV-11: 自動でぼかせなかった画像は、手でぼかす画�
       expect(t.requests).toHaveLength(1);
       expect(t.log.filter((x) => x.startsWith('manual:'))).toEqual([]);
     }
+  });
+});
+
+describe('R-SV-11: 手でぼかす流れの細部 (PR #127 のレビュー 1 回目)', () => {
+  it('必須 1: 1 枚目の確定の二度押し・押しっぱなし・連打は、2 枚目の答えにならない (2 枚目は付かない)', async () => {
+    const t = setup({ initReply: 'initError' });
+    t.intake.open();
+    const p = t.intake.add([file('a'), file('b')], () => {});
+    const first = await t.nextRequest();
+    t.controller.shown(first.id, 0);
+    expect(t.controller.answer(first.id, { kind: 'apply', regions: [REGION] }, 1000)).toBe(true);
+    const second = await t.nextRequest();
+    expect(second.index).toBe(2);
+    t.controller.shown(second.id, 1100); // 次の画像は確定の 100 ms 後に描かれた
+    for (const at of [900, 1050, 1150, 1300, 1600]) {
+      // 押しっぱなし (見える前に始まった押し)・二度押しの 2 回目・連打
+      expect(t.controller.answer(second.id, { kind: 'apply', regions: [] }, at)).toBe(false);
+    }
+    await tick();
+    expect(t.controller.current()?.id).toBe(second.id);
+    expect(t.log).toEqual(['manual:a']);
+    // 見てから押した答えだけを受ける
+    expect(t.controller.answer(second.id, { kind: 'skip' }, 1100 + MANUAL_ANSWER_GUARD_MS)).toBe(true);
+    const r = await p;
+    expect(r?.added.map((f) => f.name)).toEqual(['manual-a']);
+  });
+
+  it('任意 2: 画面に出す前に失敗した画像 (読めない画像) は、何枚目かと全体の数に入れない', async () => {
+    const t = setup({ initReply: 'initError' });
+    t.intake.open();
+    const phases: IntakePhase[] = [];
+    const p = t.intake.add([file('bad-x'), file('a'), file('bad-y'), file('b')], (ph) => phases.push(ph));
+    const r1 = await t.answer({ kind: 'skip' });
+    const r2 = await t.answer({ kind: 'skip' });
+    await p;
+    expect([r1.index, r1.total]).toEqual([1, 3]); // 1 枚目の読めない画像を除いた。3 枚目はまだ読めないと分からない
+    expect([r2.index, r2.total]).toEqual([2, 2]);
+    expect(phases.filter((ph) => ph.kind === 'manual').at(-1)).toEqual({ kind: 'manual', current: 2, total: 2 });
+  });
+
+  it('任意 3: 道具の読み込みが FaceBlurError でない誤りで終わったときは、手でぼかす画面に回さない (その文言を出す)', async () => {
+    const t = setup({ whenReadyError: new Error('想定の外の誤り') });
+    t.intake.open();
+    const r = await t.intake.add([file('a'), file('b')], () => {});
+    expect(r).toEqual({ added: [], failures: [{ message: '想定の外の誤り', count: 2 }] });
+    expect(t.requests).toEqual([]);
+  });
+
+  it('推奨 3: 確定の後に元の大きさでぼかせないときは、その画像を付けず、決まった日本語の文言を出す。次の画像には進む', async () => {
+    const t = setup({ initReply: 'initError', putFails: true });
+    t.intake.open();
+    const p = t.intake.add([file('a'), file('b')], () => {});
+    await t.answer({ kind: 'apply', regions: [REGION] });
+    await t.answer({ kind: 'apply', regions: [] }); // 描き戻さない (G2) ので付く
+    const r = await p;
+    expect(r?.added.map((f) => f.name)).toEqual(['manual-b']);
+    expect(r?.failures).toEqual([{ message: MANUAL_BLUR_FAILED_MESSAGE, count: 1 }]);
+  });
+
+  it('推奨 3: 今の区切りのまま頼みが止められても (2 本目の流れなど)、文言を出さず、その流れの残りを頼まない', async () => {
+    const t = setup({ initReply: 'initError' });
+    t.intake.open();
+    const p = t.intake.add([file('a'), file('b')], () => {});
+    await t.nextRequest();
+    t.controller.cancelAll();
+    const r = await p;
+    expect(r).toEqual({ added: [], failures: [] });
+    expect(t.requests).toHaveLength(1);
   });
 });
 

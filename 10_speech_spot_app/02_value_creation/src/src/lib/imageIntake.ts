@@ -47,10 +47,11 @@ export interface ImageIntakeDeps {
   /** ぼかしの道具を手放す */
   release: () => void;
   /**
-   * 自動でぼかせなかった画像を、手でぼかす (PR-3)。index は 1 から、total は手でぼかす画像の数。
+   * 自動でぼかせなかった画像を、手でぼかす (PR-3)。画面に出す直前に numbering を 1 回呼び、何枚目か (1 から) と、手でぼかす画像の数を得る
+   * (画面に出す前に失敗した画像 (読めない画像など) は数えない。PR #127 のレビュー 1 回目の任意 2)。
    * 投稿者が付けないと選んだときは、isManualSkip が真の誤りで reject する (rest が真なら残りも付けない)。省くと、手でぼかす道は無い
    */
-  processManually?: (file: File, guard: () => void, index: number, total: number) => Promise<File>;
+  processManually?: (file: File, guard: () => void, numbering: () => { index: number; total: number }) => Promise<File>;
   /** 自動のぼかしの失敗か (手でぼかす道に回すか) */
   isBlurFailure?: (e: unknown) => boolean;
   /** 投稿者が付けないと選んだ誤りか。rest が真なら、残りも付けない */
@@ -193,13 +194,33 @@ export function createImageIntake(deps: ImageIntakeDeps): ImageIntake {
       }
 
       // 自動でぼかせなかった画像を、1 枚ずつ手でぼかす (投稿者が確定した画像だけを足す)
+      // 数は、画面に出した画像で数える。画面に出す前に失敗した画像は、全体の数から除く
+      let shownCount = 0;
+      let dropped = 0;
+      let lastPhase = '';
+      const manualPhase = (n: number, total: number) => {
+        if (lastPhase === `${n}/${total}`) return;
+        lastPhase = `${n}/${total}`;
+        onPhase({ kind: 'manual', current: n, total });
+      };
       for (let i = 0; i < manual.length && deps.processManually; i++) {
         if (!current()) return null;
-        onPhase({ kind: 'manual', current: i + 1, total: manual.length });
+        manualPhase(shownCount + 1, manual.length - dropped);
+        let numbered = false;
+        const numbering = () => {
+          if (!numbered) {
+            numbered = true;
+            shownCount++;
+          }
+          const n = { index: shownCount, total: manual.length - dropped };
+          manualPhase(n.index, n.total);
+          return n;
+        };
         try {
-          added.push(await deps.processManually(manual[i], guard, i + 1, manual.length));
+          added.push(await deps.processManually(manual[i], guard, numbering));
         } catch (e) {
           if (!current()) return null;
+          if (!numbered) dropped++;
           const skip = deps.isManualSkip?.(e) ?? null;
           if (skip) {
             if (skip.rest) break;

@@ -3,9 +3,15 @@
 /**
  * 手でぼかす画面 (R-SV-11。#23 の PR-3)。自動でぼかせなかった画像を、投稿者が示した所に P7 を当ててから付ける。
  * - 取り込みの流れが、controller に 1 枚ずつ頼む。この画面は今の頼みを読み、答え (ぼかして付ける・付けない・残りを付けない) を返す。
- * - 示す手: 触れる (顔の大きさの範囲を置く。大きさは 3 段。顔 / ナンバーで形を替える)、なぞって囲む (矩形。人だかりはまとめて 1 つで囲める)、
- *   1 つ戻す、選んだ所を消す。拡大は入れない。
- * - 見本は、縮めた写し (長辺 720px まで) に P7 を当てて出す。元の大きさへの当ては、確定の後に 1 回だけ (controller.ts)。
+ * - 示す手: 触れる (顔の大きさの範囲を置く。大きさは 3 段。顔 / ナンバーで形を替える)、引いて囲む (矩形。人だかりはまとめて 1 つで囲める)、
+ *   1 つ戻す、選んだ所を消す。拡大は入れない。指の扱いは gesture.ts (1 本の指だけを見る。少し動いた触れは触れる)。
+ * - 見本は、縮めた写し (長辺 720px まで) に P7 を当てて出す。ぼかしは示した所が替わったときだけ計り、引いている間は枠だけを描き直す
+ *   (PR #127 のレビュー 1 回目の推奨 1)。元の大きさへの当ては、確定の後に 1 回だけ (controller.ts)。
+ * - 答えのボタンは、画像が見えてから少しの間 (MANUAL_ANSWER_GUARD_MS) 押せない。答えは、この画面のボタンで始まった押しのものだけを渡す
+ *   (前の画像の確定の二度押し・押しっぱなしが、次の画像の答えにならない。同じレビューの必須 1。受けるかは controller が決める)。
+ * - 「ぼかして付ける」は、示した所が 0 の間は押せない。示さずに付ける (G2) のは、上の端に置いた「ぼかさずに付ける」(見た目も別)。
+ *   下の答えのボタンの並びは、画像ごとに変えない (最後の画像でも「残りを付けない」の場所を空ける)。下のボタンの所を続けて押しても、
+ *   示していない画像は付かない (付けない側にしか届かない)。
  * - Worker・onnxruntime-web・モデルに頼らない (P7 は純な関数)。自動の道具が動かない端末でも動く。
  * - 閉じる (Esc) は「この画像を付けない」と同じ。
  */
@@ -24,15 +30,32 @@ import {
   toImagePoint,
   type TapSize,
 } from '@/lib/manualBlur/regions';
-import type { ManualBlurController, ManualBlurImage, ManualBlurRequest } from '@/lib/manualBlur/controller';
+import {
+  GESTURE_IDLE,
+  gestureCancel,
+  gestureDown,
+  gestureMove,
+  gestureUp,
+  type GestureDrag,
+  type GesturePoint,
+  type GestureResult,
+} from '@/lib/manualBlur/gesture';
+import {
+  MANUAL_ANSWER_GUARD_MS,
+  type ManualBlurAnswer,
+  type ManualBlurController,
+  type ManualBlurImage,
+  type ManualBlurRequest,
+} from '@/lib/manualBlur/controller';
 import { MANUAL_BLUR_POLICY } from '@/lib/manualBlur/policy';
 
 /** 見本の長辺 (px)。元の大きさで当てると、大きな範囲で 1 秒ほどかかるため (PR-3 の計画) */
 const PREVIEW_LONG_SIDE = 720;
-/** これ (CSS px) より動かさずに離したら、触れたとみなす */
-const TAP_MOVE_PX = 8;
 
 const SIZE_LABEL: Record<TapSize, string> = { small: '小', medium: '中', large: '大' };
+
+/** 道具のボタン (触れる的として 44px の高さ。PR #127 のレビュー 1 回目の任意 6) */
+const TOOL = 'h-11 min-w-11 px-3';
 
 interface Preview {
   data: Uint8ClampedArray;
@@ -64,39 +87,57 @@ function makePreview(image: ManualBlurImage): Preview {
 export default function ManualBlurEditor({ controller }: { controller: ManualBlurController }) {
   const request = useSyncExternalStore(controller.subscribe, controller.current, () => null);
   if (!request) return null;
-  // 頼みが替わったら、示した所を初めから (key で作り直す)
+  // 頼みが替わったら、示した所も、押せるまでの間も初めから (key で作り直す)
   return <Editor key={request.id} request={request} controller={controller} />;
 }
 
-interface Drag {
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-  /** 押した所 (CSS px) */
-  sx: number;
-  sy: number;
-}
+type AnswerButton = 'apply' | 'empty' | 'skip' | 'skipRest';
 
 function Editor({ request, controller }: { request: ManualBlurRequest; controller: ManualBlurController }) {
   const { id, image, index, total } = request;
   const [state, dispatch] = useReducer(regionsReducer, EMPTY_REGIONS);
   const [size, setSize] = useState<TapSize>('medium');
   const [shape, setShape] = useState<BlurShape>('ellipse');
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [dragView, setDragView] = useState<GestureDrag | null>(null);
+  const [ready, setReady] = useState(false);
+  const gesture = useRef(GESTURE_IDLE);
+  /** この画面のボタンで始まった、最後の押し (どのボタンか・いつか。performance.now() の時計) */
+  const press = useRef<{ button: AnswerButton; at: number } | null>(null);
+  // canvas は state で持つ (dialog の portal は、初めの commit の後に中身を置くので、ref の effect では初めの描きを逃す)
+  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const preview = useMemo(() => makePreview(image), [image]);
+  // ぼかした見本は、示した所が替わったときだけ作る (引いている間は作り直さない)
+  const blurred = useMemo(() => {
+    const px = preview.data.slice();
+    applyP7(px, preview.width, preview.height, state.regions.map((r) => scaleRegion(r, preview.k)));
+    return new ImageData(px, preview.width, preview.height);
+  }, [preview, state.regions]);
 
-  // 見本を描く: 縮めた写しに P7 を当て、示した所の枠と、囲んでいる途中の矩形を重ねる
+  // 画像が描かれた (canvas が置かれた後の 2 回目の frame) 時刻を controller に知らせ、少しの間の後にボタンを押せる見た目にする
   useEffect(() => {
-    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let f2 = 0;
+    const f1 = requestAnimationFrame(() => {
+      f2 = requestAnimationFrame(() => {
+        controller.shown(id, performance.now());
+        timer = setTimeout(() => setReady(true), MANUAL_ANSWER_GUARD_MS);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(f1);
+      cancelAnimationFrame(f2);
+      if (timer) clearTimeout(timer);
+    };
+  }, [controller, id, canvas]);
+
+  // 見本を描く: ぼかした見本に、示した所の枠と、囲んでいる途中の矩形を重ねる
+  useEffect(() => {
     if (!canvas) return;
     const frame = requestAnimationFrame(() => {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      const px = preview.data.slice();
-      applyP7(px, preview.width, preview.height, state.regions.map((r) => scaleRegion(r, preview.k)));
-      ctx.putImageData(new ImageData(px, preview.width, preview.height), 0, 0);
+      ctx.putImageData(blurred, 0, 0);
       const lw = Math.max(1.5, preview.width / 360);
       state.regions.forEach((r, i) => {
         const s = scaleRegion(r, preview.k);
@@ -110,67 +151,105 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         }
         ctx.stroke();
       });
-      if (drag) {
+      if (dragView) {
         ctx.setLineDash([lw * 3, lw * 2]);
         ctx.lineWidth = lw;
         ctx.strokeStyle = '#ffcc00';
         const k = preview.k;
-        ctx.strokeRect(Math.min(drag.ax, drag.bx) * k, Math.min(drag.ay, drag.by) * k, Math.abs(drag.bx - drag.ax) * k, Math.abs(drag.by - drag.ay) * k);
+        const d = dragView;
+        ctx.strokeRect(Math.min(d.ax, d.bx) * k, Math.min(d.ay, d.by) * k, Math.abs(d.bx - d.ax) * k, Math.abs(d.by - d.ay) * k);
         ctx.setLineDash([]);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [preview, state, drag]);
+  }, [canvas, blurred, preview, state, dragView]);
 
-  const pointOf = (e: React.PointerEvent<HTMLCanvasElement>) =>
-    toImagePoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), image);
+  const pointOf = (e: React.PointerEvent<HTMLCanvasElement>): GesturePoint => {
+    const p = toImagePoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), image);
+    return { id: e.pointerId, x: p.x, y: p.y, cx: e.clientX, cy: e.clientY };
+  };
+
+  const place = (result: GestureResult) => {
+    if (!result) return;
+    if (result.kind === 'box') {
+      // 囲んだ所は、形の選びによらず矩形 (角丸。角のごく近くは、ぼかしが薄い) にする (人だかりの四隅を、楕円のように大きく残さない)
+      const boxed = dragRegion(result.ax, result.ay, result.bx, result.by, image, 'roundedRect');
+      if (boxed) {
+        dispatch({ type: 'add', region: boxed });
+        return;
+      }
+    }
+    const x = result.kind === 'box' ? result.ax : result.x;
+    const y = result.kind === 'box' ? result.ay : result.y;
+    const hit = hitTest(state.regions, x, y);
+    if (result.kind === 'tap' && hit >= 0) {
+      dispatch({ type: 'select', index: hit === state.selected ? null : hit });
+      return;
+    }
+    const tapped = tapRegion(x, y, image, size, shape);
+    if (overlapsImage(tapped, image)) dispatch({ type: 'add', region: tapped });
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // 捕まえられなくても、押して離すだけで足りる
     }
-    const p = pointOf(e);
-    setDrag({ ax: p.x, ay: p.y, bx: p.x, by: p.y, sx: e.clientX, sy: e.clientY });
+    gesture.current = gestureDown(gesture.current, pointOf(e));
+    setDragView(gesture.current.drag);
   };
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drag) return;
-    const p = pointOf(e);
-    setDrag({ ...drag, bx: p.x, by: p.y });
+    const next = gestureMove(gesture.current, pointOf(e));
+    if (next === gesture.current) return;
+    gesture.current = next;
+    setDragView(next.drag);
   };
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drag) return;
-    const p = pointOf(e);
-    const moved = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) >= TAP_MOVE_PX;
-    setDrag(null);
-    // 囲んだ所は、形の選びによらず矩形 (角丸) にする (囲んだ所がそのままぼける。人だかりの四隅を残さない)
-    const boxed = moved ? dragRegion(drag.ax, drag.ay, p.x, p.y, image, 'roundedRect') : null;
-    if (boxed) {
-      dispatch({ type: 'add', region: boxed });
-      return;
-    }
-    const hit = hitTest(state.regions, drag.ax, drag.ay);
-    if (!moved && hit >= 0) {
-      dispatch({ type: 'select', index: hit === state.selected ? null : hit });
-      return;
-    }
-    const tapped = tapRegion(drag.ax, drag.ay, image, size, shape);
-    if (overlapsImage(tapped, image)) dispatch({ type: 'add', region: tapped });
+    const { state: next, result } = gestureUp(gesture.current, pointOf(e));
+    gesture.current = next;
+    setDragView(next.drag);
+    place(result);
+  };
+  const onPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    gesture.current = gestureCancel(gesture.current, e.pointerId);
+    setDragView(gesture.current.drag);
   };
 
-  const answerApply = () => controller.answer(id, { kind: 'apply', regions: state.regions });
-  const answerSkip = () => controller.answer(id, { kind: 'skip' });
-  const answerSkipRest = () => controller.answer(id, { kind: 'skipRest' });
+  // 答えのボタン (data-answer で見分ける): 押しが始まった時刻を持ち、離したとき (click) に、その時刻と一緒に答える。
+  // キー (Enter・Space) の click (detail が 0) は、その時刻。この画面のボタンで始まっていない押しは、受けない時刻 (-Infinity) にする
+  const buttonOf = (e: React.SyntheticEvent<HTMLElement>) => e.currentTarget.dataset.answer as AnswerButton;
+  const onAnswerPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    press.current = { button: buttonOf(e), at: performance.now() };
+  };
+  const onAnswerClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const button = buttonOf(e);
+    const p = press.current;
+    const at = e.detail === 0 ? performance.now() : p && p.button === button ? p.at : -Infinity;
+    const answer: ManualBlurAnswer =
+      button === 'apply'
+        ? { kind: 'apply', regions: state.regions }
+        : button === 'empty'
+          ? { kind: 'apply', regions: [] }
+          : { kind: button };
+    controller.answer(id, answer, at);
+  };
+
   const empty = state.regions.length === 0;
-  const canConfirm = !empty || MANUAL_BLUR_POLICY.allowEmptyConfirm;
   const toggle = (on: boolean) => (on ? 'default' : 'outline');
 
   return (
-    <Dialog open onOpenChange={(open) => !open && answerSkip()}>
+    <Dialog open onOpenChange={() => {}}>
       <DialogContent
         showCloseButton={false}
+        onEscapeKeyDown={(e) => {
+          e.preventDefault();
+          if (!e.repeat) controller.answer(id, { kind: 'skip' }, performance.now());
+        }}
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
         // dark: 暗い地の上で、ボタン (outline など) の色を暗い地の組にする (白い地に白い字にしない)
         className="dark top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-2 rounded-none border-0 bg-zinc-950 p-3 text-white sm:max-w-none"
       >
@@ -179,13 +258,32 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
             手でぼかす{total > 1 ? ` (${index}/${total})` : ''}
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-300">
-            顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、なぞって囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
+            顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、引いて囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
           </DialogDescription>
         </div>
 
+        {/* 示さずに付ける (G2) は、確定のボタン (下の端) から遠い上の端に、別の見た目で置く。示した所があるときは見えなくするが、
+            場所は空けたままにする (画像の位置をずらさない)。下のボタンの二度押し・連打は、ここに届かない (PR #127 のレビュー 1 回目の必須 1) */}
+        {MANUAL_BLUR_POLICY.allowEmptyConfirm && (
+          <div className={`flex flex-wrap items-center justify-end gap-2 text-xs text-zinc-300 ${empty ? '' : 'invisible'}`}>
+            <span>人が写っていない写真なら</span>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-11"
+              disabled={!ready || !empty}
+              data-answer="empty"
+              onPointerDown={onAnswerPointerDown}
+              onClick={onAnswerClick}
+            >
+              ぼかさずに付ける
+            </Button>
+          </div>
+        )}
+
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <canvas
-            ref={canvasRef}
+            ref={setCanvas}
             width={preview.width}
             height={preview.height}
             className="max-h-full max-w-full cursor-crosshair touch-none select-none"
@@ -193,43 +291,67 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => setDrag(null)}
+            onPointerCancel={onPointerCancel}
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-1 text-xs">
           <span className="text-zinc-300">触れたときの大きさ</span>
           {(['small', 'medium', 'large'] as const).map((s) => (
-            <Button key={s} type="button" size="sm" variant={toggle(size === s)} className="h-7 px-2" onClick={() => setSize(s)}>
+            <Button key={s} type="button" variant={toggle(size === s)} className={TOOL} onClick={() => setSize(s)}>
               {SIZE_LABEL[s]}
             </Button>
           ))}
           <span className="ml-2 text-zinc-300">形</span>
-          <Button type="button" size="sm" variant={toggle(shape === 'ellipse')} className="h-7 px-2" onClick={() => setShape('ellipse')}>
+          <Button type="button" variant={toggle(shape === 'ellipse')} className={TOOL} onClick={() => setShape('ellipse')}>
             顔
           </Button>
-          <Button type="button" size="sm" variant={toggle(shape === 'roundedRect')} className="h-7 px-2" onClick={() => setShape('roundedRect')}>
+          <Button type="button" variant={toggle(shape === 'roundedRect')} className={TOOL} onClick={() => setShape('roundedRect')}>
             ナンバー
           </Button>
-          <Button type="button" size="sm" variant="outline" className="ml-2 h-7 px-2" disabled={empty} onClick={() => dispatch({ type: 'undo' })}>
+          <Button type="button" variant="outline" className={TOOL} disabled={empty} onClick={() => dispatch({ type: 'undo' })}>
             1 つ戻す
           </Button>
-          <Button type="button" size="sm" variant="outline" className="h-7 px-2" disabled={state.selected === null} onClick={() => dispatch({ type: 'deleteSelected' })}>
+          <Button type="button" variant="outline" className={TOOL} disabled={state.selected === null} onClick={() => dispatch({ type: 'deleteSelected' })}>
             選んだ所を消す
           </Button>
         </div>
 
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" onClick={answerSkip}>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            disabled={!ready}
+            data-answer="skip"
+            onPointerDown={onAnswerPointerDown}
+            onClick={onAnswerClick}
+          >
             この画像を付けない
           </Button>
-          {total > 1 && index < total && (
-            <Button type="button" variant="outline" onClick={answerSkipRest}>
+          {/* 2 枚以上の組では、最後の画像でも場所を空けたままにする (ボタンの並びを、画像ごとにずらさない) */}
+          {total > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              className={`h-11 ${index < total ? '' : 'invisible'}`}
+              disabled={!ready || index >= total}
+              data-answer="skipRest"
+              onPointerDown={onAnswerPointerDown}
+              onClick={onAnswerClick}
+            >
               残りを付けない
             </Button>
           )}
-          <Button type="button" disabled={!canConfirm} onClick={answerApply}>
-            {empty ? 'ぼかさずに付ける' : 'ぼかして付ける'}
+          <Button
+            type="button"
+            className="h-11"
+            disabled={!ready || empty}
+            data-answer="apply"
+            onPointerDown={onAnswerPointerDown}
+            onClick={onAnswerClick}
+          >
+            ぼかして付ける
           </Button>
         </div>
       </DialogContent>

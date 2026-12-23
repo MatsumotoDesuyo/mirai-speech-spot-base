@@ -26,10 +26,10 @@ import {
   CarAccessibility,
 } from '@/lib/constants';
 import { compressImage } from '@/lib/imageCompression';
-import { faceBlur, FaceBlurError } from '@/lib/faceBlur';
-import { createImageIntake, formatFailures, type IntakePhase } from '@/lib/imageIntake';
-import { createManualBeforeEncode, createManualBlurController, ManualBlurSkipped } from '@/lib/manualBlur/controller';
-import { MANUAL_BLUR_POLICY } from '@/lib/manualBlur/policy';
+import { faceBlur } from '@/lib/faceBlur';
+import { formatFailures, type IntakePhase } from '@/lib/imageIntake';
+import { createManualBlurController } from '@/lib/manualBlur/controller';
+import { createSpotImageIntake } from '@/lib/spotImageIntake';
 import ManualBlurEditor from '@/components/spot/ManualBlurEditor';
 import { createSpot, updateSpot, getUploadUrls } from '@/app/actions/spot';
 import { Spot } from '@/types/spot';
@@ -39,25 +39,8 @@ const manualBlur = createManualBlurController();
 
 // 画像を受け取る流れ (1 枚ずつ描き直して顔をぼかす。画面の中身の区切りを持つ。R-SV-10・R-SV-11。#23)
 // ぼかしの道具に頼む直前に guard を呼び、画面が閉じた・新しい中身になった後は、道具に頼まない (Worker を作り直さない)
-// 自動でぼかせなかった画像 (FaceBlurError) だけを、手でぼかす画面に回す。「やめる」は回さない (MO の答え G1)
-const imageIntake = createImageIntake({
-  processFile: (file, guard) =>
-    compressImage(file, {
-      beforeEncode: (ctx, width, height) => {
-        guard();
-        return faceBlur.beforeEncode(ctx, width, height);
-      },
-    }),
-  preload: () => faceBlur.preload(),
-  whenReady: () => faceBlur.whenReady(),
-  release: () => faceBlur.release(),
-  processManually: (file, guard, index, total) =>
-    compressImage(file, { beforeEncode: createManualBeforeEncode(manualBlur, index, total, guard) }),
-  isBlurFailure: (e) => e instanceof FaceBlurError,
-  isManualSkip: (e) => (e instanceof ManualBlurSkipped ? { rest: e.rest } : null),
-  cancelManual: () => manualBlur.cancelAll(),
-  manualOnLoadCancel: MANUAL_BLUR_POLICY.enterOnLoadCancel,
-});
+// 自動でぼかせなかった画像 (FaceBlurError) だけを、手でぼかす画面に回す。「やめる」は回さない (MO の答え G1)。つなぎは spotImageIntake.ts
+const imageIntake = createSpotImageIntake({ compress: compressImage, faceBlur, manualBlur });
 
 interface SpotFormSheetProps {
   open: boolean;

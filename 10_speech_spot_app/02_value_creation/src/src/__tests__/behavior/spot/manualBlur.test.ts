@@ -24,10 +24,22 @@ import {
 import {
   createManualBeforeEncode,
   createManualBlurController,
+  MANUAL_ANSWER_GUARD_MS,
+  MANUAL_BLUR_FAILED_MESSAGE,
   ManualBlurCancelled,
+  ManualBlurFailed,
   ManualBlurSkipped,
   type ManualBlurAnswer,
 } from '@/lib/manualBlur/controller';
+import {
+  BOX_MIN_CSS_PX,
+  GESTURE_IDLE,
+  gestureCancel,
+  gestureDown,
+  gestureMove,
+  gestureUp,
+  type GestureState,
+} from '@/lib/manualBlur/gesture';
 import { MANUAL_BLUR_POLICY } from '@/lib/manualBlur/policy';
 import { p7MaskAlpha, type BlurRegion } from '@/lib/faceBlur/p7';
 
@@ -120,7 +132,8 @@ describe('R-SV-11: 手でぼかす画面', () => {
       const p = c.request(image, 1, 2);
       const req = c.current();
       expect(req).toMatchObject({ index: 1, total: 2, image });
-      c.answer(req!.id, { kind: 'skip' });
+      c.shown(req!.id, 1000);
+      expect(c.answer(req!.id, { kind: 'skip' }, 1000 + MANUAL_ANSWER_GUARD_MS)).toBe(true);
       expect(await p).toEqual({ kind: 'skip' });
       expect(c.current()).toBeNull();
       expect(notified).toBe(2); // 頼んだ・答えた
@@ -130,10 +143,53 @@ describe('R-SV-11: 手でぼかす画面', () => {
     it('今の頼みに当たらない答えは受けない', async () => {
       const c = createManualBlurController();
       const p = c.request(image, 1, 1);
-      c.answer(c.current()!.id + 1, { kind: 'skip' });
+      const id = c.current()!.id;
+      c.shown(id + 1, 0); // 別の頼みの「見えた」は数えない
+      expect(c.answer(id, { kind: 'skip' }, 1e9)).toBe(false);
+      c.shown(id, 0);
+      expect(c.answer(id + 1, { kind: 'skip' }, 1e9)).toBe(false);
       expect(c.current()).not.toBeNull();
-      c.answer(c.current()!.id, { kind: 'apply', regions: [] });
+      expect(c.answer(id, { kind: 'apply', regions: [] }, 1e9)).toBe(true);
       expect(await p).toEqual({ kind: 'apply', regions: [] });
+      expect(c.answer(id, { kind: 'skip' }, 1e9)).toBe(false); // 答えた後の同じ id (同じ時の二度押し) は受けない
+    });
+
+    it('必須 1: 画像が見える前・見えてすぐ・見える前に始まった押しの答えは受けない (前の画像の二度押し・押しっぱなし・連打)', async () => {
+      const c = createManualBlurController();
+      const p = c.request(image, 1, 2);
+      const id = c.current()!.id;
+      expect(c.answer(id, { kind: 'apply', regions: [] }, 5000)).toBe(false); // まだ描かれていない
+      c.shown(id, 1000);
+      c.shown(id, 4000); // 2 度目の知らせで、見えた時刻を後ろにずらさない
+      expect(c.answer(id, { kind: 'apply', regions: [] }, 900)).toBe(false); // 見える前に始まった押し (押しっぱなし)
+      expect(c.answer(id, { kind: 'apply', regions: [] }, 1000)).toBe(false); // 見えたときの押し
+      expect(c.answer(id, { kind: 'apply', regions: [] }, 1000 + MANUAL_ANSWER_GUARD_MS - 1)).toBe(false); // 二度押しの 2 回目・連打
+      expect(c.answer(id, { kind: 'apply', regions: [] }, Number.NaN)).toBe(false);
+      expect(c.answer(id, { kind: 'apply', regions: [] }, -Infinity)).toBe(false); // この画面のボタンで始まっていない押し
+      expect(c.current()).not.toBeNull();
+      expect(c.answer(id, { kind: 'skip' }, 1000 + MANUAL_ANSWER_GUARD_MS)).toBe(true);
+      expect(await p).toEqual({ kind: 'skip' });
+      expect(MANUAL_ANSWER_GUARD_MS).toBeGreaterThanOrEqual(500);
+    });
+
+    it('必須 1: 1 枚目を確定した押しの続き (二度押し) は、2 枚目の答えにならない', async () => {
+      const c = createManualBlurController();
+      const first = c.request(image, 1, 2);
+      const a = c.current()!.id;
+      c.shown(a, 0);
+      expect(c.answer(a, { kind: 'apply', regions: [] }, 700)).toBe(true);
+      await first;
+      const second = c.request(image, 2, 2);
+      const b = c.current()!.id;
+      c.shown(b, 780); // 次の画像は、確定の 80 ms 後に描かれた
+      for (const at of [750, 790, 850, 1000, 1300]) {
+        // 二度押し (150〜700 ms の間)・押しっぱなし・連打
+        expect(c.answer(b, { kind: 'apply', regions: [] }, at)).toBe(false);
+        expect(c.answer(a, { kind: 'apply', regions: [] }, at + 1000)).toBe(false); // 古い id
+      }
+      expect(c.current()?.id).toBe(b);
+      c.cancelAll();
+      await expect(second).rejects.toBeInstanceOf(ManualBlurCancelled);
     });
 
     it('止めると (画面が閉じた・新しい中身)、待っている頼みは ManualBlurCancelled になる', async () => {
@@ -172,12 +228,16 @@ describe('R-SV-11: 手でぼかす画面', () => {
       const guard = () => {
         if (closed) throw new Error('closed');
       };
-      const p = createManualBeforeEncode(c, 1, 1, guard)(t.ctx, W, H);
+      const p = createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), guard)(t.ctx, W, H);
       const done = Promise.resolve(p).then(() => null, (e: unknown) => e);
       await Promise.resolve();
       if (guardAfter) closed = true;
       if (answer === 'cancel') c.cancelAll();
-      else c.answer(c.current()!.id, answer);
+      else {
+        const id = c.current()!.id;
+        c.shown(id, 0);
+        expect(c.answer(id, answer, MANUAL_ANSWER_GUARD_MS)).toBe(true);
+      }
       return { error: await done, ...t };
     }
 
@@ -227,11 +287,108 @@ describe('R-SV-11: 手でぼかす画面', () => {
     it('頼む前に画面が閉じていたら、頼まずに投げる', async () => {
       const c = createManualBlurController();
       const t = checkerCtx();
-      const err = await Promise.resolve(createManualBeforeEncode(c, 1, 1, () => {
+      const err = await Promise.resolve(createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), () => {
         throw new Error('closed');
       })(t.ctx, W, H)).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(Error);
       expect(c.current()).toBeNull();
+    });
+
+    it('推奨 3: 元の大きさでぼかせない・描き戻せない・画素を読めないときは、決まった日本語の文言で投げる (付けない)', async () => {
+      const region: BlurRegion = { x0: 16, y0: 12, x1: 48, y1: 36, shape: 'ellipse' };
+      for (const broken of ['put', 'get'] as const) {
+        const c = createManualBlurController();
+        const t = checkerCtx();
+        const ctx = {
+          getImageData: broken === 'get' ? () => { throw new RangeError('Array buffer allocation failed'); } : t.ctx.getImageData,
+          putImageData: () => { throw new Error('injected failure'); },
+        } as unknown as CanvasRenderingContext2D;
+        const done = Promise.resolve(createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), () => {})(ctx, W, H)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        await Promise.resolve();
+        if (broken === 'put') {
+          const id = c.current()!.id;
+          c.shown(id, 0);
+          c.answer(id, { kind: 'apply', regions: [region] }, MANUAL_ANSWER_GUARD_MS);
+        } else {
+          expect(c.current()).toBeNull(); // 読めなければ、画面に出さない
+        }
+        const err = await done;
+        expect(err).toBeInstanceOf(ManualBlurFailed);
+        expect((err as Error).message).toBe(MANUAL_BLUR_FAILED_MESSAGE);
+      }
+    });
+  });
+
+  describe('指・マウスの扱い (gesture)', () => {
+    const pt = (id: number, cx: number, cy: number) => ({ id, x: cx * 5, y: cy * 5, cx, cy });
+
+    it('押して離すと触れる (押した所)。少し動いても (どちらかの向きが 12 CSS px より短ければ) 触れる (任意 1)', () => {
+      // 9 px 動いた触れ (レビュー 1 回目の任意 1 の形) も、斜めに 11 px も触れる
+      expect(BOX_MIN_CSS_PX).toBe(12);
+      for (const [dx, dy] of [[0, 0], [9, 0], [9, 9], [11, -11], [3, 30], [BOX_MIN_CSS_PX - 1, 80]]) {
+        let s: GestureState = gestureDown(GESTURE_IDLE, pt(1, 100, 100));
+        s = gestureMove(s, pt(1, 100 + dx, 100 + dy));
+        const r = gestureUp(s, pt(1, 100 + dx, 100 + dy));
+        expect(r.result).toEqual({ kind: 'tap', x: 500, y: 500 });
+        expect(r.state).toEqual(GESTURE_IDLE);
+      }
+    });
+
+    it('横と縦の両方に 12 CSS px 以上引いて離すと囲む (押した所から離した所まで)', () => {
+      let s = gestureDown(GESTURE_IDLE, pt(1, 100, 100));
+      s = gestureMove(s, pt(1, 120, 130));
+      expect(s.drag).toMatchObject({ ax: 500, ay: 500, bx: 600, by: 650 });
+      const r = gestureUp(s, pt(1, 100 - BOX_MIN_CSS_PX, 100 + BOX_MIN_CSS_PX));
+      expect(r.result).toEqual({ kind: 'box', ax: 500, ay: 500, bx: (100 - BOX_MIN_CSS_PX) * 5, by: (100 + BOX_MIN_CSS_PX) * 5 });
+    });
+
+    it('推奨 4: 指 2 本 (つまんで広げる・1 本を置いたままもう 1 本で触れる) では、何も置かない。すべて離れた後は、また 1 本で置ける', () => {
+      // 2 本を置いて広げ、離す
+      let s = gestureDown(GESTURE_IDLE, pt(1, 100, 100));
+      s = gestureDown(s, pt(2, 140, 140));
+      expect(s.drag).toBeNull();
+      s = gestureMove(s, pt(1, 50, 50));
+      s = gestureMove(s, pt(2, 200, 200));
+      let up = gestureUp(s, pt(1, 50, 50));
+      expect(up.result).toBeNull();
+      up = gestureUp(up.state, pt(2, 200, 200));
+      expect(up.result).toBeNull();
+      expect(up.state).toEqual(GESTURE_IDLE);
+      // 1 本を置いたまま、もう 1 本で触れて離し、初めの 1 本も離す
+      s = gestureDown(GESTURE_IDLE, pt(3, 100, 100));
+      s = gestureDown(s, pt(4, 160, 100));
+      up = gestureUp(s, pt(4, 160, 100));
+      expect(up.result).toBeNull();
+      s = gestureDown(up.state, pt(5, 170, 100)); // 初めの指を置いたまま、また別の指
+      expect(s.drag).toBeNull();
+      up = gestureUp(s, pt(5, 170, 100));
+      up = gestureUp(up.state, pt(3, 100, 100));
+      expect(up.result).toBeNull();
+      expect(up.state).toEqual(GESTURE_IDLE);
+      // その後の 1 本の触れは置ける
+      s = gestureDown(up.state, pt(6, 10, 10));
+      expect(gestureUp(s, pt(6, 10, 10)).result).toEqual({ kind: 'tap', x: 50, y: 50 });
+    });
+
+    it('見ていない指の動き・離しは、引きを変えない。取り消された指の引きはやめる', () => {
+      let s = gestureDown(GESTURE_IDLE, pt(1, 100, 100));
+      expect(gestureMove(s, pt(9, 300, 300))).toBe(s);
+      const other = gestureUp(s, pt(9, 300, 300));
+      expect(other.result).toBeNull();
+      expect(other.state.drag).toEqual(s.drag);
+      s = gestureCancel(s, 1);
+      expect(s).toEqual(GESTURE_IDLE);
+      expect(gestureUp(s, pt(1, 100, 100)).result).toBeNull();
+      // 2 本の後に 1 本が取り消され、残りが離れたら、元に戻る
+      s = gestureDown(gestureDown(GESTURE_IDLE, pt(1, 0, 0)), pt(2, 10, 10));
+      s = gestureCancel(s, 1);
+      expect(s.multi).toBe(true);
+      const last = gestureUp(s, pt(2, 10, 10));
+      expect(last.result).toBeNull();
+      expect(last.state).toEqual(GESTURE_IDLE);
     });
   });
 });
