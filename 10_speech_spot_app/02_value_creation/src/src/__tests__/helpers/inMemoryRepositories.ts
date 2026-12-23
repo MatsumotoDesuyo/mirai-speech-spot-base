@@ -14,7 +14,9 @@
  */
 import type { Spot } from '@/domain/models/spot/Spot';
 import type { ISpotRepository, SpotListItem } from '@/domain/repositories/ISpotRepository';
+import { ApiKeyLookupError } from '@/domain/repositories/IApiKeyRepository';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
+import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
 
 export class InMemorySpotRepository implements ISpotRepository {
@@ -71,7 +73,7 @@ export class InMemoryApiKeyRepository implements IApiKeyRepository {
   readonly keysByHash = new Map<string, { id: string; appName: string; isActive: boolean }>();
   /** findAllWithTodayUsage が返すもの */
   keysWithUsage: ApiKeyWithUsage[] = [];
-  /** true なら、どの操作も DB の失敗として扱う (findByHash は本物と同じく null を返す) */
+  /** true なら、どの操作も DB の失敗として投げる (findByHash は本物と同じく ApiKeyLookupError。null にしない。#119) */
   failing = false;
 
   async insert(data: { appName: string; keyHash: string; keyPrefix: string }): Promise<void> {
@@ -80,7 +82,7 @@ export class InMemoryApiKeyRepository implements IApiKeyRepository {
   }
 
   async findByHash(keyHash: string): Promise<{ id: string; appName: string; isActive: boolean } | null> {
-    if (this.failing) return null;
+    if (this.failing) throw new ApiKeyLookupError('An internal error occurred.');
     return this.keysByHash.get(keyHash) ?? null;
   }
 
@@ -106,6 +108,11 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
   failing = false;
   /** true なら、数え直すときだけ DB の失敗として投げる */
   failingRecount = false;
+  /**
+   * true なら、記録を書けない (#119)。本物と同じく、insert も recordWithinDailyLimit も何も残さずに AccessLogWriteError を投げる
+   * (数え直しの取引は取り消される)
+   */
+  failingWrite = false;
 
   async countTodaySuccessful(): Promise<number> {
     if (this.failing) throw new Error('An internal error occurred.');
@@ -113,12 +120,14 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
   }
 
   async insert(data: { apiKeyId: string; responseStatus: number; ipAddress: string | null }): Promise<void> {
+    if (this.failingWrite) throw new AccessLogWriteError('利用の記録を書けなかった');
     this.inserted.push(data);
   }
 
   async recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome> {
     if (this.failing || this.failingRecount) throw new Error('An internal error occurred.');
     const outcome: DailyLimitOutcome = (this.recountedCount ?? this.todayCount) < data.limit ? 'success' : 'rate_limited';
+    if (this.failingWrite) throw new AccessLogWriteError('利用の記録を書けなかった');
     this.inserted.push({ apiKeyId: data.apiKeyId, responseStatus: outcome === 'success' ? 200 : 429, ipAddress: data.ipAddress });
     return outcome;
   }

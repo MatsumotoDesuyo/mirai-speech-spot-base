@@ -11,6 +11,7 @@
  * 外部 API の一覧で、保存の検査に通らない行を飛ばしたときの知らせ (reportInvalidStoredSpots。#76) も、同じ送る手と抑えを使うのでここに置く。
  */
 import 'server-only';
+import { ApiKeyLookupError } from '@/domain/repositories/IApiKeyRepository';
 import { DbConfigError } from '@/infrastructure/db/pool';
 import { describeError } from '@/lib/describeError';
 import { reportToSentry } from './sentry';
@@ -46,13 +47,22 @@ export class BrokenInputError extends Error {
   readonly name = 'BrokenInputError';
 }
 
-/** 想定外の誤りを、stdout に 1 行残し、Sentry に送る */
+/**
+ * 想定外の誤りを、stdout に 1 行残し、Sentry に送る。
+ * 外の者が起こせる誤りは、alert=p2 を付けず、種類と別の数えの名と、外の者が起こせる側の枠 (external) で数える:
+ * - BrokenInputError (受けた入力の字が壊れている): 数えの名 `<種類>:input`
+ * - ApiKeyLookupError (外部 API の鍵を照らせなかった。#119): 数えの名 `<種類>:key-lookup`。
+ *   鍵を確かめる前に起きるので、DB が落ちている間は、鍵を持たない誰でも起こせる。main で数えると、鍵の無い要求を
+ *   1 分おきに送るだけで本物の想定外の誤りの 1 日の枠を使い切れる (#88 のレビュー 1 回目の必須 2 と同じ考え方)
+ */
 export function reportUnexpectedError(kind: UnexpectedErrorKind, err: unknown): void {
   const { where, alertP2 } = UNEXPECTED_ERROR_KINDS[kind];
   const decision =
     err instanceof BrokenInputError
       ? reportToSentry(kind, err, { alertP2: false, limitKey: `${kind}:input`, pool: 'external' })
-      : reportToSentry(kind, err, { alertP2 });
+      : err instanceof ApiKeyLookupError
+        ? reportToSentry(kind, err, { alertP2: false, limitKey: `${kind}:key-lookup`, pool: 'external' })
+        : reportToSentry(kind, err, { alertP2 });
   console.error(`[${where}] 想定外の誤り (${kind}): ${describeError(err)}${sentryNote(decision)}`);
 }
 
