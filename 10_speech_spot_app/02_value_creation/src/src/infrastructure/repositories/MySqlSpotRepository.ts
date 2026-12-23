@@ -118,7 +118,7 @@ export class MySqlSpotRepository implements ISpotRepository {
       if (!UUID.test(id)) throw new Error('id の形が違う');
       return await inTransaction(this.pool, async (connection) => {
         const before = await this.lockRow(connection, id);
-        if (!before) return null; // 無い id (編集の途中で消されたなど) は、何も変えずに null (呼び手が「削除されたため、保存できませんでした」として拒む。#121)
+        if (!before) return null; // 無い id (編集の途中で消されたなど) は、何も変えずに null (呼び手が SpotNotFoundError で拒む。#121)
         await this.writeHistory(connection, before, 'UPDATE');
         await connection.execute(
           `UPDATE spots

@@ -171,7 +171,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       await expect(update).resolves.toBeNull();
       expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
       expect((await rows<RowDataPacket>('SELECT operation FROM spot_history')).map((r) => r.operation)).toEqual(['INSERT']);
-    }, 15_000); // 鍵を待つ文がそろわないとき (waitForStatementsOnSpots は 5 秒ほど待って投げる)、test の既定の 5 秒より先に、その誤りで落ちるように
+    }, 30_000); // 鍵を待つ文がそろわないとき (waitForStatementsOnSpots は 250 回問い合わせて投げる。問い合わせが遅いと 5 秒より長くかかる)、test の時間切れより先に、その誤りで落ちるように。上限は #120 の後のほかの test (30 秒) とそろえる
 
     it('変える: 途中で落ちたら ROLLBACK し、行も履歴も前のまま', async () => {
       const repo = getSpotRepository();

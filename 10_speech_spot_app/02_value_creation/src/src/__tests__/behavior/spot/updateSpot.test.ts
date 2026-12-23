@@ -146,7 +146,7 @@ describe('UpdateSpot', () => {
       expect(repos.spot.updated).toHaveLength(0);
     });
 
-    it('UC-US-E02: スポットIDが未指定の場合はエラーが返される', async () => {
+    it('スポットIDが未指定の場合はエラーが返される (入力の検査。仕様の UC-US-E02 の「どのスポットにも当たらない id」とは別)', async () => {
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         existingImages: [],
