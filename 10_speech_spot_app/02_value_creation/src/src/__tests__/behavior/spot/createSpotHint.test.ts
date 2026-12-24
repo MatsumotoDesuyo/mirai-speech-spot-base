@@ -21,29 +21,42 @@ import {
   type MediaWindow,
 } from '@/lib/createSpotHint';
 
-/** 作り物の window。query ごとの答えを持ち、change の購読を数え、知らせを送れる */
+/** 作り物の答え (MediaQueryList) の記録。答えごとに、自分の change の購読を持つ */
+interface FakeList {
+  query: string;
+  listeners: Set<() => void>;
+}
+
+/**
+ * 作り物の window。query ごとの答えを持ち、change の購読を数え、知らせを送れる。
+ * ブラウザと同じく、matchMedia を呼ぶたびに別の答えを返す。購読は答えごとに持つので、
+ * 付けたのと別の答えから外しても外れない (#27 の PR のレビュー 1 回目の任意 1)。
+ */
 function fakeWindow(answers: Record<string, boolean>, { withListeners = true } = {}) {
   const asked: string[] = [];
-  const listeners = new Map<string, Set<() => void>>();
+  const lists: FakeList[] = [];
   const win: MediaWindow = {
     matchMedia(query: string) {
       asked.push(query);
+      const rec: FakeList = { query, listeners: new Set() };
+      lists.push(rec);
       const list: ReturnType<NonNullable<MediaWindow['matchMedia']>> = { matches: answers[query] ?? false };
       if (withListeners) {
         list.addEventListener = ((type: string, cb: () => void) => {
-          if (!listeners.has(`${query}|${type}`)) listeners.set(`${query}|${type}`, new Set());
-          listeners.get(`${query}|${type}`)!.add(cb);
+          if (type === 'change') rec.listeners.add(cb);
         }) as MediaQueryList['addEventListener'];
         list.removeEventListener = ((type: string, cb: () => void) => {
-          listeners.get(`${query}|${type}`)?.delete(cb);
+          if (type === 'change') rec.listeners.delete(cb);
         }) as MediaQueryList['removeEventListener'];
       }
       return list;
     },
   };
-  const count = (query: string, type = 'change') => listeners.get(`${query}|${type}`)?.size ?? 0;
-  const fire = (query: string) => listeners.get(`${query}|change`)?.forEach((cb) => cb());
-  return { win, asked, count, fire };
+  /** その query の答えのどれかに付いている change の購読の数 */
+  const count = (query: string) => lists.filter((l) => l.query === query).reduce((n, l) => n + l.listeners.size, 0);
+  /** その query の答えのすべてに change を知らせる */
+  const fire = (query: string) => lists.filter((l) => l.query === query).forEach((l) => [...l.listeners].forEach((cb) => cb()));
+  return { win, asked, lists, count, fire };
 }
 
 afterEach(() => {
@@ -98,19 +111,23 @@ describe('MV-HT: 地図の案内の帯の文 (#27)', () => {
     expect(() => subscribeMousePrimary(() => {}, win)).not.toThrow();
   });
 
-  it('MV-HT-08: 購読は、同じ query の change に 1 つ付け、知らせで呼び返し、外す手で外す', () => {
+  it('MV-HT-08: 購読は、同じ query の change に 1 つ付け、知らせで呼び返し、外す手で、付けたのと同じ答えから外す', () => {
     const f = fakeWindow({ [MOUSE_PRIMARY_QUERY]: true });
     const onChange = vi.fn();
     const off = subscribeMousePrimary(onChange, f.win);
     expect(f.count(MOUSE_PRIMARY_QUERY)).toBe(1);
     expect(f.asked).toEqual([MOUSE_PRIMARY_QUERY]);
+    expect(f.lists[0].listeners.size).toBe(1);
 
     f.fire(MOUSE_PRIMARY_QUERY);
     f.fire(MOUSE_PRIMARY_QUERY);
     expect(onChange).toHaveBeenCalledTimes(2);
 
     off();
+    // ブラウザでは、matchMedia を呼ぶたびに別の答えが返り、付けたのと同じ答えから外さないと外れない
+    expect(f.lists[0].listeners.size).toBe(0);
     expect(f.count(MOUSE_PRIMARY_QUERY)).toBe(0);
+    expect(f.asked).toEqual([MOUSE_PRIMARY_QUERY]);
     f.fire(MOUSE_PRIMARY_QUERY);
     expect(onChange).toHaveBeenCalledTimes(2);
   });
