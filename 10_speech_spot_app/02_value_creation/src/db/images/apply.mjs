@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadState, manifestPath, readManifest, recordRegionsSha, regionsFromBoxes, regionsSha } from '../../tools/existing-images/lib/ledger.mjs';
-import { approvalDigest, classifySpots, compareRuns, itemsFor, planBatch, publicBase, recordsDigest } from './lib/batch.mjs';
+import { approvalDigest, classifySpots, compareRuns, itemsFor, keyDetailDigest, planBatch, publicBase, recordsDigest } from './lib/batch.mjs';
 import { cleanMessage, clientFromEnv, deleteVerified, headObject, md5Hex, objectMatches, putVerified } from './lib/r2.mjs';
 import { batchSql, verifySql } from './lib/sql.mjs';
 
@@ -260,7 +260,9 @@ async function cmdDiff(opts) {
   console.log(JSON.stringify({ batch: batch.batch, new: p.state.new.length, old: p.state.old.length, other: p.state.other.length, missing: p.state.missing.length, oldRefs: p.oldRefs, newRefs: p.newRefs }));
 }
 
-// --- keys: 回の古い key・新しい key の並びを作業のフォルダに書き、数・大きさの和・承認の照合の hash (confirm) を出す ---
+// --- keys: 回の古い key・新しい key の並びを作業のフォルダに書き、数・大きさの和・承認の照合の hash (confirm) を出す。
+//     別に、key ごとの大きさと sha256 の並び (<回>.<old|new>-keys.detail.tsv。NAS の照らしを 1 本ずつにする) も書き、その hash も出す。
+//     古い object の値は取り込んだときの記録 (state/fetch.jsonl)、新しい object の値は出力の記録 (state/process.jsonl) を台帳と結んで作る ---
 function cmdKeys(opts) {
   const work = path.resolve(need(opts, 'work'));
   const batch = readBatch(work, need(opts, 'batch'));
@@ -271,12 +273,18 @@ function cmdKeys(opts) {
     old: k.rows.reduce((s, r) => s + (fetched.get(r.n)?.size ?? 0), 0),
     new: k.rows.reduce((s, r) => s + (records.get(r.n)?.size ?? 0), 0),
   };
+  // 先に両方の detail を作る (記録の欠けがあれば、どのファイルも書かずに止まる)
+  const detail = {
+    old: keyDetailDigest(k.rows.map((r) => ({ key: r.oldKey, size: fetched.get(r.n)?.size, sha256: fetched.get(r.n)?.sha256 }))),
+    new: keyDetailDigest(k.rows.map((r) => ({ key: records.get(r.n).key, size: records.get(r.n).size, sha256: records.get(r.n).sha256 }))),
+  };
   const out = { batch: batch.batch };
   for (const kind of ['old', 'new']) {
     const d = k[kind];
     const f = path.join(work, 'batches', `${batch.batch}.${kind}-keys.txt`);
     writeAtomic(f, d.text);
-    out[kind] = { count: d.count, bytes: bytes[kind], keysSha256: d.keysSha256, manifestSha256: d.manifestSha256, confirm: d.confirm };
+    writeAtomic(path.join(work, 'batches', `${batch.batch}.${kind}-keys.detail.tsv`), detail[kind].text);
+    out[kind] = { count: d.count, bytes: bytes[kind], keysSha256: d.keysSha256, manifestSha256: d.manifestSha256, confirm: d.confirm, detailSha256: detail[kind].sha256 };
   }
   console.log(JSON.stringify(out, null, 1));
 }

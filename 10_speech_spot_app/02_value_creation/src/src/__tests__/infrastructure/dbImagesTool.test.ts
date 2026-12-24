@@ -8,7 +8,9 @@
  *   - 作り直しの照らし: merge した commit の道具で作り直した出力が、レビューした出力とバイトまで同じ。台帳も門に入れる
  *   - R2: 毎回置き場を読む (手元の記録に頼らない)、同じものは上げない・違うものは上書きしない、上げた後に読み直す。
  *     消す・上げ直すは、承認された hash (並びの種類・key の並び・台帳) を渡したときだけ。消す前に公開の一覧と新しい object の中身を読む
- *   - 誤りの字に、置き場の口・ホストの名を出さない
+ *   - 誤りの字・記録・status に、置き場の口・ホストの名と、鍵の ID・秘密・アカウントの ID・bucket の名を出さない。鍵が足りなければ名だけを出す
+ *     (my-server#1101 の 8026934210 の R11。本物に似た形の作り物の値で試す)
+ *   - keys は、key の並びとは別に、key ごとの大きさと sha256 の並び (detail) も書く (同じく R5)。承認の hash は key だけの並びのまま
  * DB に流す SQL そのものの振る舞いは、結合テスト (integration/mysql/imagesSql.test.ts) で留める。R2 と公開の口は手元の偽物
  * (このファイルの中の小さな http の server。道の形の S3 の HEAD・PUT・DELETE と Content-MD5、公開の GET、公開の一覧) で試す。
  */
@@ -21,7 +23,7 @@ import path from 'node:path';
 import { describe, it, expect, afterAll } from 'vitest';
 import { MAX_IMAGE_INDEX, batchSql, validateItems, verifySql } from '../../../db/images/lib/sql.mjs';
 import { approvalDigest, classifySpots, compareRuns, groupBySpot, itemsFor, keyListDigest, planBatch, publicBase } from '../../../db/images/lib/batch.mjs';
-import { cleanMessage } from '../../../db/images/lib/r2.mjs';
+import { cleanMessage, clientFromEnv } from '../../../db/images/lib/r2.mjs';
 import { regionsSha } from '../../../tools/existing-images/lib/ledger.mjs';
 
 const BASE = 'https://images.example.com';
@@ -32,6 +34,12 @@ const old = (s: string) => `${BASE}/spots/1700000000000-${s}.jpg`;
 const newKey = (i: number) => `spots/180000000000${i}-1234567${i}-1234-4123-8123-123456789abc.jpg`;
 const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const md5 = (b: Buffer) => createHash('md5').update(b).digest('hex');
+// 本物に似た形の作り物の値 (R2 のアカウントの ID と鍵の ID は 32 桁、秘密は 64 桁の 16 進)。どれも作り物で、どこにも通じない
+const ACCT = '3f9c2a7e1b5d4c8a9e0f6b2d7c4a1e8f';
+const KEYID = 'a7c3e9f1b5d2486c9e0a1f7b3d5c8e2a';
+const SECRET = '6e2b9d4f8a1c7e3b5d0f9a2c4e6b8d1f3a5c7e9b0d2f4a6c8e1b3d5f7a9c0e2b';
+const BUCKET = 'n24-test-bucket-7f3a';
+const VALUES = [ACCT, KEYID, SECRET, BUCKET];
 
 // 一時のフォルダ: 終わりに、ファイルを 1 つずつ・フォルダを 1 つずつ消す (再帰の削除の命令を使わない)
 const dirs: string[] = [];
@@ -207,14 +215,41 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       expect(m2).not.toMatch(/other-host|xyz|a\.b\.c/);
       expect(m2).toContain('compare.json');
     });
+    it('誤りの字から、鍵の秘密・鍵の ID・アカウントの ID・bucket の値も外す (本番の口の形の文言で)', () => {
+      const env = { N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET, N24_R2_ENDPOINT: '' };
+      const raw = `PUT https://${ACCT}.r2.cloudflarestorage.com/${BUCKET}/spots/x.jpg: Authorization: AWS4-HMAC-SHA256 Credential=${KEYID}/20261224/auto/s3/aws4_request; ` +
+        `account ${ACCT}; host ${ACCT}.r2.cloudflarestorage.com; path /${BUCKET}/spots/x.jpg; key ${KEYID}; secret ${SECRET}`;
+      const m = cleanMessage(raw, env);
+      for (const v of VALUES) expect(m).not.toContain(v);
+      expect(m).toContain('Credential=<…>/'); // 外したことが分かる形で残る
+    });
+    it('本番の口の形 (アカウントの ID) でも、向き先の行と宛先の印に値を出さない。鍵が足りない・口が 2 つの誤りの字そのものも名だけ', () => {
+      const full = { N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET, N24_R2_ENDPOINT: '' };
+      const r2 = clientFromEnv(full);
+      expect(r2.kind).toBe('本番の R2 (N24_R2_ACCOUNT_ID の口)');
+      expect(r2.dest).toMatch(/^[0-9a-f]{16}$/);
+      for (const v of VALUES) expect(`${r2.kind} ${r2.dest}`).not.toContain(v);
+      // 誤りの字は、一番上で cleanMessage を通る前から名だけ (外す手に頼らない)
+      const thrown = (env: Record<string, string>) => {
+        try { clientFromEnv(env); } catch (e) { return String((e as Error).message); }
+        throw new Error('止まらなかった');
+      };
+      const missing = thrown({ ...full, N24_R2_SECRET_ACCESS_KEY: '' });
+      expect(missing).toContain('N24_R2_SECRET_ACCESS_KEY');
+      const both = thrown({ ...full, N24_R2_ENDPOINT: 'http://127.0.0.1:9' });
+      expect(both).toMatch(/両方/);
+      for (const m of [missing, both]) for (const v of VALUES) expect(m).not.toContain(v);
+    });
   });
 
   describe('R2 と公開の口 (apply.mjs を、手元の偽物に向けて走らせる)', () => {
     type Obj = { body: Buffer; etag: string; type: string };
-    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string>; reappear: Set<string> };
+    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string>; reappear: Set<string>; echoPut: string | null; forbidHead: boolean };
     // 1 つの server で、道の形の S3 (/<bucket>/<key>)、公開の GET (/spots/…)、公開の一覧 (/api/spots) を受ける
     function fake(): Promise<Fake> {
-      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>(), reappear: new Set<string>() };
+      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>(), reappear: new Set<string>(), echoPut: null as string | null, forbidHead: false };
+      // echoPut: PUT を断り、誤りの文言に、この字と要求の頭 (Authorization)・host・道をそのまま返す (知りうる値を返す置き場の形)
+      // forbidHead: HEAD を断る (中身は返さない)
       // reappear: 消した直後の 1 回の HEAD だけ無いと答え、その後はまた有る (消した後に別の手が置き直した形)
       const ghosts = new Map<string, { obj: Obj; heads: number }>();
       const server = createServer((req, res) => {
@@ -230,6 +265,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         const key = p.slice(1); // <bucket>/<key>
         f.log.push(`${req.method} ${key}`);
         if (req.method === 'HEAD') {
+          if (f.forbidHead) { res.writeHead(403); res.end(); return; }
           const g = ghosts.get(key);
           if (g && g.heads > 0) { g.heads--; res.writeHead(404); res.end(); return; }
           if (g) { f.store.set(key, g.obj); ghosts.delete(key); }
@@ -243,6 +279,11 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
           const chunks: Buffer[] = [];
           req.on('data', (c) => chunks.push(c));
           req.on('end', () => {
+            if (f.echoPut !== null) {
+              res.writeHead(403, { 'Content-Type': 'application/xml' });
+              res.end(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>${f.echoPut}; authorization=${req.headers.authorization}; host=${req.headers.host}; path=${p}</Message></Error>`);
+              return;
+            }
             const body = Buffer.concat(chunks);
             const d = createHash('md5').update(body).digest();
             if (req.headers['content-md5'] !== d.toString('base64')) { res.writeHead(400); res.end('BadDigest'); return; }
@@ -448,7 +489,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       } finally {
         await new Promise((r) => f.server.close(r));
       }
-    });
+    }, 120_000); // 子の process を 40 回ほど起こす (1 本で 13 秒ほど。手元で全部の test を並べて流すと 30 秒を超えた)
 
     it('新しい object を消す前に、回の spot が公開の一覧に全部あることを見る (空の一覧・一部の一覧では消さない)', async () => {
       const f = await fake();
@@ -542,6 +583,100 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       } finally {
         await new Promise((r) => f.server.close(r));
       }
+    });
+
+    it('鍵が足りないとき・口が 2 つのときは、名だけを出して止まる (値は出さず、置き場に何も送らない)', async () => {
+      const x = folders('http://127.0.0.1:9');
+      expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
+      expect((await run(['plan', '--work', x.work, '--batch', 'k', '--rest'])).code).toBe(0);
+      const none = { N24_R2_ACCOUNT_ID: '', N24_R2_ENDPOINT: '', N24_R2_ACCESS_KEY_ID: '', N24_R2_SECRET_ACCESS_KEY: '', N24_R2_BUCKET: '' };
+      const up = (env: Record<string, string>) => run(['upload', '--work', x.work, '--batch', 'k'], env);
+      const noKey = await up(none);
+      expect(noKey.code).toBe(1);
+      for (const name of ['N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET', 'N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT']) expect(noKey.err).toContain(name);
+      // 一部だけある: 足りない名だけを出し、ある値は出さない
+      const some = await up({ ...none, N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_BUCKET: BUCKET });
+      expect(some.code).toBe(1);
+      expect(some.err).toContain('N24_R2_SECRET_ACCESS_KEY');
+      expect(some.err).not.toMatch(/N24_R2_ACCESS_KEY_ID|N24_R2_BUCKET|N24_R2_ACCOUNT_ID か/);
+      // 口が 2 つ
+      const two = await up({ N24_R2_ACCOUNT_ID: ACCT, N24_R2_ENDPOINT: 'http://127.0.0.1:9', N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET });
+      expect(two.code).toBe(1);
+      expect(two.err).toMatch(/両方/);
+      for (const r of [noKey, some, two]) for (const v of VALUES) expect(r.out + r.err).not.toContain(v);
+      expect(existsSync(path.join(x.work, 'state', 'upload.jsonl'))).toBe(false);
+      expect(existsSync(path.join(x.work, 'state', 'upload-error.jsonl'))).toBe(false);
+    });
+
+    it('置き場が誤りの文言に要求の頭・鍵の ID・秘密・bucket をそのまま返しても、出力・記録・status・一番上の誤りに値を出さない', async () => {
+      const f = await fake();
+      try {
+        const x = folders(f.url);
+        seedOld(f, x);
+        const env = envFor(f, { N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET });
+        expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
+        expect((await run(['plan', '--work', x.work, '--batch', 'e', '--rest'])).code).toBe(0);
+        // 知りうる値を全部返す置き場 (秘密は要求に載らないが、最悪の形として返させる)
+        f.echoPut = `key=${KEYID}; secret=${SECRET}; bucket=${BUCKET}`;
+        const up = await run(['upload', '--work', x.work, '--batch', 'e'], env);
+        expect(up.code).toBe(3);
+        expect(up.out).toContain('"failed":3');
+        const recorded = readFileSync(path.join(x.work, 'state', 'upload-error.jsonl'), 'utf8');
+        // 置き場の文言が記録まで届き、値が外れている
+        expect(recorded).toContain('secret=<…>');
+        expect(recorded).toContain('Credential=<…>/');
+        const st = await run(['status', '--work', x.work]);
+        expect(st.code).toBe(0);
+        // 一番上で止まる誤り: 消す前の新しい object の読みを、置き場が断る
+        f.echoPut = null;
+        f.forbidHead = true;
+        f.publicSpots = [{ id: A, images: [x.nu(1), x.nu(2)] }, { id: B, images: [x.nu(3)] }];
+        const keys = json((await run(['keys', '--work', x.work, '--batch', 'e'])).out);
+        const d = await run(['delete', '--work', x.work, '--batch', 'e', '--origin', f.url, '--confirm', keys.old.confirm], env);
+        expect(d.code).toBe(1);
+        expect(d.err).toMatch(/止まった/);
+        for (const out of [up.out, up.err, recorded, st.out, st.err, d.out, d.err]) for (const v of [KEYID, SECRET, BUCKET]) expect(out).not.toContain(v);
+      } finally {
+        await new Promise((r) => f.server.close(r));
+      }
+    });
+
+    it('keys は、key の並びとは別に、key ごとの大きさと sha256 の並び (detail) も書く。承認の hash は key だけの並びのまま', async () => {
+      const x = folders('http://127.0.0.1:9');
+      const keyOf = (n: number) => newKey(4 - n); // 新しい key を番号と逆の順にして、並べ替えが効くことを見る
+      const reviewed = x.make(false, keyOf);
+      const work = x.make(true, keyOf);
+      expect((await run(['compare', '--work', work, '--reviewed', reviewed, '--commit', x.commit])).code).toBe(0);
+      expect((await run(['plan', '--work', work, '--batch', 'd', '--rest'])).code).toBe(0);
+      const r = await run(['keys', '--work', work, '--batch', 'd']);
+      expect(r.code).toBe(0);
+      const out = json(r.out);
+      const read = (name: string) => readFileSync(path.join(work, 'batches', name), 'utf8');
+      const [oldKeys, oldDetail, newKeys, newDetail] = ['d.old-keys.txt', 'd.old-keys.detail.tsv', 'd.new-keys.txt', 'd.new-keys.detail.tsv'].map(read);
+      // 古い object は取り込んだときの記録、新しい object は出力の記録の値。key の小さい順
+      expect(oldDetail).toBe(x.rows.map((row) => `${row.oldKey}\t${x.inp(row.n).length}\t${sha256(x.inp(row.n))}`).sort().join('\n') + '\n');
+      expect(newDetail).toBe([3, 2, 1].map((n) => `${keyOf(n)}\t${x.out(n).length}\t${sha256(x.out(n))}`).join('\n') + '\n');
+      // key の列は、key の並びのファイルと同じ順
+      const keyColumn = (t: string) => t.split('\n').filter(Boolean).map((l) => l.split('\t')[0]).join('\n') + '\n';
+      expect(keyColumn(oldDetail)).toBe(oldKeys);
+      expect(keyColumn(newDetail)).toBe(newKeys);
+      // detail の hash を出す。承認の hash (keysSha256・confirm) は key だけの並びのまま
+      expect(out.old.detailSha256).toBe(sha256(oldDetail));
+      expect(out.new.detailSha256).toBe(sha256(newDetail));
+      expect(out.old.keysSha256).toBe(sha256(oldKeys));
+      expect(out.new.keysSha256).toBe(sha256(newKeys));
+      const manifestSha256 = sha256(readFileSync(path.join(work, 'manifest.jsonl')));
+      expect(out.old.confirm).toBe(approvalDigest({ kind: 'old', keys: oldKeys.split('\n').filter(Boolean), manifestSha256 }).confirm);
+      expect(out.new.confirm).toBe(approvalDigest({ kind: 'new', keys: newKeys.split('\n').filter(Boolean), manifestSha256 }).confirm);
+      // 取り込みの記録が欠けた枚があれば、どのファイルも書かずに止まる
+      const w2 = x.make(true, keyOf);
+      expect((await run(['compare', '--work', w2, '--reviewed', reviewed, '--commit', x.commit])).code).toBe(0);
+      expect((await run(['plan', '--work', w2, '--batch', 'd', '--rest'])).code).toBe(0);
+      const fetchFile = path.join(w2, 'state', 'fetch.jsonl');
+      put(fetchFile, readFileSync(fetchFile, 'utf8').split('\n').filter((l) => l && JSON.parse(l).n !== 2).join('\n') + '\n');
+      const miss = await run(['keys', '--work', w2, '--batch', 'd']);
+      expect(miss.code).toBe(1);
+      for (const name of ['d.old-keys.txt', 'd.old-keys.detail.tsv', 'd.new-keys.txt', 'd.new-keys.detail.tsv']) expect(existsSync(path.join(w2, 'batches', name))).toBe(false);
     });
 
     it('置き場につながらないときの誤りの字に、口のホストを出さない', async () => {

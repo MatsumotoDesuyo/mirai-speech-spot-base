@@ -36,13 +36,14 @@ export function clientFromEnv(env = process.env) {
 }
 
 /**
- * 出力に出す誤りの字から、置き場の口・バケット・アカウントと、ホストの名と URL を外す (公開の場に貼られても値が出ないように)
+ * 出力に出す誤りの字から、鍵の秘密・鍵の ID・置き場の口・アカウント・バケットの値と、ホストの名と URL を外す (公開の場に貼られても値が出ないように)
  * @param {unknown} message
  * @param {Record<string, string | undefined>} [env]
  */
 export function cleanMessage(message, env = process.env) {
   let s = String(message ?? '');
-  for (const v of [env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
+  // 鍵の ID は要求の頭に載るので、S3 互換の置き場が誤りの文言にそのまま返しうる。秘密は送らないが、念のため同じく外す
+  for (const v of [env.N24_R2_SECRET_ACCESS_KEY, env.N24_R2_ACCESS_KEY_ID, env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
     if (v && v.length >= 3) s = s.split(v).join('<…>');
   }
   s = s.replace(/https?:\/\/[^\s'")]+/g, '<URL>');

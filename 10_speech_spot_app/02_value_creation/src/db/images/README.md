@@ -20,7 +20,7 @@
 | 4 | **公開の URL の照らし**: `check-public --batch <回>`。新しい公開の URL を GET し、200・`image/jpeg`・中身の sha256 が記録と同じことを数える (鍵は要らない)。1 枚でも合わなければ段 5 に進まない | AI | 書かない | — |
 | 5 | **段 5 DB を替える**: 下の「DB に流す命令」の全文のとおり。(a) 流す直前に DB の dump を 1 本取る。(b) `verify.sql` で流す前の数を見込み (下の表) と照らす。(c) `forward.sql` を流し、終了コードが 0 であることを見る。(d) `verify.sql` で流した後の数を見込みと照らす。出すのは数だけ (`forward.sql` は、流しても何も出さない) | platform の PM (ホストで、手動モード)。SQL のファイルの sha256 を MO が承認した後 | DB | 古い object を消す前: `reverse.sql` を同じ命令で流す。DB が壊れたとき: (a) の dump から戻す (platform の手。MO の承認。dump から戻すと履歴の写しの小数がずれうる注意は platform への頼み) |
 | 6 | **画面の確かめ**: `diff --batch <回> --origin <origin>` で、公開の一覧の回の spot が全部新しい並び (`new`) で、古い URL を指す画像が 0 (`oldRefs`) であることを数える。試しの回は、地図の画面で回の spot の画像が出ることも目で見る | AI と MO | 書かない | — |
-| 7 | **翌朝の NAS の照らし**: `keys --batch <回>` が出す古い並びの数・大きさの和・`keysSha256` を platform に渡し、NAS の写しにそれが全部あることと、新しい object を取ったことを照らしてもらう (MO の決め K) | AI と platform | 書かない | — |
+| 7 | **翌朝の NAS の照らし**: `keys --batch <回>` が出す古い並びの数・大きさの和・`keysSha256` と、key ごとの大きさと sha256 の並び (`<回>.old-keys.detail.tsv`・`new-keys.detail.tsv`。下の「作業のフォルダに足すもの」) を platform に渡し、NAS の写しにそれが全部あることと、新しい object を取ったことを 1 本ずつ照らしてもらう (MO の決め K) | AI と platform | 書かない | — |
 | 8 | **段 6 古い object を消す** (区分 5): AI は `delete --batch <回> --origin <origin> --confirm <keys の old.confirm>` の全文と、対象の数・`old.confirm` を Issue に書き、所有者の承認を得て、手動モードで所有者が確認を押す。道具は、消す直前に (i) 公開の一覧で回の spot が全部新しい並びで、古い URL を指す画像が一覧の全部で 0、(ii) 新しい object が全部あり、大きさと md5 が出力と同じ、を読み、どちらかが違えば 1 つも消さない。消した後に、古い object がどれも読めないことを読む。`--confirm` が `old.confirm` と違えば、置き場にも公開の口にも何も送らない | AI が流し、所有者が承認して確認を押す | R2 から消す | `restore-old` (下の「戻す手」) と `reverse.sql` |
 | 9 | **cache と後の照らし**: 画像のホストの cache (最長 4 時間) を消す (platform)。アプリの画像の最適化の cache は、次の deploy で消える。消した翌朝の NAS の回は「消えた」で 1 回知らせが出る (期待どおり)。1 週間後に `diff` と `verify.sql` で、古い URL を指す画像が 0 のまま (開いたままの編集の画面が古い並びで保存すると戻りうるため) | platform と AI | (cache) | — |
 
@@ -138,7 +138,8 @@ DEALLOCATE PREPARE n24_fail;
 ## 鍵 (MO の決め C)
 
 - R2 に書くのは、この仕事だけの期限つきの鍵 (アプリのバケットだけ、Object Read & Write)。作るのは所有者 (区分 3)。作業 PC の金庫に置き、道具には環境変数で渡す (AI は値を見ない)。終わったら消す。
-- 名: `N24_R2_ACCOUNT_ID`・`N24_R2_ACCESS_KEY_ID`・`N24_R2_SECRET_ACCESS_KEY`・`N24_R2_BUCKET` (アプリの鍵の名 `R2_*` と分ける)。手元の試しは `N24_R2_ACCOUNT_ID` の代わりに `N24_R2_ENDPOINT` で偽物に向ける。**両方あれば止まる** (どちらを向くかを黙って決めない)。足りないときは、名だけを出して止まる。
+- 名: `N24_R2_ACCOUNT_ID`・`N24_R2_ACCESS_KEY_ID`・`N24_R2_SECRET_ACCESS_KEY`・`N24_R2_BUCKET` (アプリの鍵の名 `R2_*` と分ける)。手元の試しは `N24_R2_ACCOUNT_ID` の代わりに `N24_R2_ENDPOINT` で偽物に向ける。**両方あれば止まる** (どちらを向くかを黙って決めない)。足りないときは、名だけを出して止まる (どちらも値は出さない)。
+- 道具の出力・誤りの字・記録 (`state/*.jsonl`)・`status` に、この 4 つ (と `N24_R2_ENDPOINT`) の値を出さない。誤りの字は、これらの値・URL・ホストの名の形を外してから出す (置き場が誤りの文言に要求の頭や鍵の ID を返しても外れる)。それでも、誤りの字は公開の場に貼らない。
 - 上げるときは、こちらで計算した Content-MD5 を付け、置き場の ETag と照らす。記録には宛先の印 (口の種類・口・バケットの hash の頭 16 字) を残す。
 
 ## 作業のフォルダに足すもの
@@ -147,12 +148,13 @@ DEALLOCATE PREPARE n24_fail;
 |---|---|
 | `state/compare.json` | 作り直しの照らしの結果 (commit、数、記録の hash、台帳の hash) |
 | `batches/index.txt`・`batches/<回>.json` | 回の spot の id と番号 |
-| `batches/<回>.old-keys.txt`・`<回>.new-keys.txt` | 回の古い key・新しい key の並び (`keys` が書く。NAS の照らしと承認に使う) |
+| `batches/<回>.old-keys.txt`・`<回>.new-keys.txt` | 回の古い key・新しい key の並び (`keys` が書く。key の小さい順、1 行に 1 つ。承認の hash (`keysSha256`・`confirm`) はこの並びから取る) |
+| `batches/<回>.old-keys.detail.tsv`・`<回>.new-keys.detail.tsv` | key ごとの大きさと sha256 (`keys` が書く。1 行に `key<TAB>大きさ (バイト)<TAB>sha256 (16 進 64 桁)`、key の小さい順で上の並びと同じ順。古い object は取り込んだときのバイト (`state/fetch.jsonl`)、新しい object は出力 (`state/process.jsonl`) の値。NAS の照らしを 1 本ずつにする。`keys` は、このファイルの sha256 も `detailSha256` として出す。記録の欠けた枚があれば、どのファイルも書かずに止まる) |
 | `batches/<回>.diff.<new・old・other・missing>.txt` | `diff` が見分けた spot の id の並び (やり直しの回に使う) |
 | `state/upload.jsonl`・`delete.jsonl`・`restore-old.jsonl`・`delete-new.jsonl` (と `*-error`) | 上げた・消した記録 (宛先の印つき) |
 
 ## 手元の試し
 
-- `src/__tests__/infrastructure/dbImagesTool.test.ts`: SQL の値の照らしと形 (条件なしの COMMIT が無い、行を返さない、`@n24_run` の印)、回、作り直しの照らし、承認の hash、公開の一覧の見分け、誤りの字。`apply.mjs` を手元の偽物 (S3 の口・公開の GET・公開の一覧) に向けて走らせる流れ: 照らしの前は門で止まる、毎回置き場を読む (記録を消しても・宛先を替えても正しく扱う)、口が 2 つなら止まる、上書きしない・上げた後の読み直し、公開の URL の照らし、見分け、消す前の公開の一覧 (空の一覧でも止まる) と新しい object の中身の読み、消しても残るものの数え (消した直後に無くても、最後の読みで有れば終了 3)、`restore-old` (取り込んだときの型で戻す)・`delete-new` (回の spot が一覧に全部あるときだけ)、台帳の変わり・key の重なりで止まる、spot を選んだ回、誤りの字に口のホストを出さない。
+- `src/__tests__/infrastructure/dbImagesTool.test.ts`: SQL の値の照らしと形 (条件なしの COMMIT が無い、行を返さない、`@n24_run` の印)、回、作り直しの照らし、承認の hash、公開の一覧の見分け、誤りの字 (鍵の秘密・鍵の ID・アカウントの ID・bucket の値も外す。本物に似た形の作り物の値で)、本番の口の形の向き先の行と宛先の印。`apply.mjs` を手元の偽物 (S3 の口・公開の GET・公開の一覧) に向けて走らせる流れ: 照らしの前は門で止まる、毎回置き場を読む (記録を消しても・宛先を替えても正しく扱う)、口が 2 つなら止まる、上書きしない・上げた後の読み直し、公開の URL の照らし、見分け、消す前の公開の一覧 (空の一覧でも止まる) と新しい object の中身の読み、消しても残るものの数え (消した直後に無くても、最後の読みで有れば終了 3)、`restore-old` (取り込んだときの型で戻す)・`delete-new` (回の spot が一覧に全部あるときだけ)、台帳の変わり・key の重なりで止まる、spot を選んだ回、鍵が足りない・口が 2 つのときは名だけを出して止まる、置き場が誤りの文言に要求の頭・鍵の ID・秘密・bucket を返しても出力・記録・`status`・一番上の誤りに値を出さない、`keys` の detail (形・順・値の出どころ・hash、承認の hash は key だけの並びのまま、記録の欠けで止まる)、誤りの字に口のホストを出さない。
 - `src/__tests__/integration/mysql/imagesSql.test.ts` (TEST_DB_* があるとき): 前向き、止まる形 4 つ (投稿者の直し・2 度目・位置 10 以上・回の外の spot が古い URL を指す)、続きを流す形 (`--force`・`source`) と繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも変わらない、正しい前提ではどこで繋ぎ直しても「変わらない」か「全部替わる」のどちらか (時刻は UTC)、`PREPARE` が通らない形で続きを流しても確定しない (正しい前提でも合わない前提でも、前向き・逆向きとも)、出力に行が出ない、回の外の履歴は替えない、逆向き、照らしの数。
 - 2026-12-24 に、手元の使い捨ての MySQL 8.4.13 に本番の公開の一覧の 679 spot (画像 810) と作り物の履歴を入れ、作った SQL を `mysql` の CLI で、標準入力・`--force`・`-e "source …"`・対話の `mysql>` の `source` (pty) の形で流した。サーバーの `max_prepared_stmt_count` を 0 にした形でも流した (PR の本文)。
