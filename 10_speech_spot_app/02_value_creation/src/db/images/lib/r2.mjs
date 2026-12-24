@@ -7,11 +7,22 @@ import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } fr
 
 const NAMES = ['N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET'];
 
+// 値の形 (R2 の決まり): アカウントの ID と鍵の ID は小文字の 16 進 32 桁、秘密は小文字の 16 進 64 桁、bucket は小文字・数字・- の 3〜63 字で
+// 頭と末尾は小文字か数字。手元の口は http(s)://ホスト[:口]。前後の空白・改行・引用符や大文字があると、置き場が返す字と 1 字ずれて
+// 誤りの字から外れない (PR #137 のレビュー 1 回目の推奨 1) ので、形が違えば名だけを出して、何も送らずに止まる
+const SHAPES = {
+  N24_R2_ACCOUNT_ID: [/^[0-9a-f]{32}$/, '小文字の 16 進 32 桁'],
+  N24_R2_ACCESS_KEY_ID: [/^[0-9a-f]{32}$/, '小文字の 16 進 32 桁'],
+  N24_R2_SECRET_ACCESS_KEY: [/^[0-9a-f]{64}$/, '小文字の 16 進 64 桁'],
+  N24_R2_BUCKET: [/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, '小文字・数字・- の 3〜63 字、頭と末尾は小文字か数字'],
+  N24_R2_ENDPOINT: [/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/, 'http(s)://ホスト[:口]'],
+};
+
 export const md5Hex = (buf) => createHash('md5').update(buf).digest('hex');
 
 /**
- * 環境変数から口を作る。足りないか、口が 2 つあれば、名前だけを出して投げる (値は出さない)。
- * dest は宛先 (口の種類・口・バケット) の hash の頭 16 字 (記録に残し、別の宛先の記録を続きとみなさないため。値は出さない)
+ * 環境変数から口を作る。足りない・口が 2 つ・値の形が違う、のどれでも、名前だけを出して投げる (値は出さない)。
+ * dest は宛先 (口の種類・口・バケット) の sha256 の頭 8 字 (platform の線にそろえる。記録と status で宛先を見分けるため。値は出さない)
  * @param {Record<string, string | undefined>} [env]
  */
 export function clientFromEnv(env = process.env) {
@@ -19,6 +30,8 @@ export function clientFromEnv(env = process.env) {
   if (!env.N24_R2_ENDPOINT && !env.N24_R2_ACCOUNT_ID) missing.push('N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT');
   if (missing.length) throw new Error(`鍵の環境変数が無い: ${missing.join('、')}`);
   if (env.N24_R2_ENDPOINT && env.N24_R2_ACCOUNT_ID) throw new Error('N24_R2_ENDPOINT と N24_R2_ACCOUNT_ID の両方がある (どちらか 1 つにする)');
+  const bad = Object.keys(SHAPES).filter((n) => env[n] && !SHAPES[n][0].test(env[n]));
+  if (bad.length) throw new Error(`鍵の環境変数の形が違う (前後の空白・改行・引用符・大文字が無いかを見る): ${bad.map((n) => `${n} (${SHAPES[n][1]})`).join('、')}`);
   const local = Boolean(env.N24_R2_ENDPOINT);
   const endpoint = local ? env.N24_R2_ENDPOINT : `https://${env.N24_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
   const client = new S3Client({
@@ -31,19 +44,27 @@ export function clientFromEnv(env = process.env) {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
   });
-  const dest = createHash('sha256').update(`${local ? 'local' : 'r2'}\n${endpoint}\n${env.N24_R2_BUCKET}`).digest('hex').slice(0, 16);
+  const dest = createHash('sha256').update(`${local ? 'local' : 'r2'}\n${endpoint}\n${env.N24_R2_BUCKET}`).digest('hex').slice(0, 8);
   return { client, bucket: env.N24_R2_BUCKET, kind: local ? '手元の口 (N24_R2_ENDPOINT)' : '本番の R2 (N24_R2_ACCOUNT_ID の口)', dest };
 }
 
 /**
- * 出力に出す誤りの字から、置き場の口・バケット・アカウントと、ホストの名と URL を外す (公開の場に貼られても値が出ないように)
+ * 出力に出す誤りの字から、鍵の秘密・鍵の ID・置き場の口・アカウント・バケットの値と、ホストの名と URL を外す (公開の場に貼られても値が出ないように)
  * @param {unknown} message
  * @param {Record<string, string | undefined>} [env]
  */
 export function cleanMessage(message, env = process.env) {
   let s = String(message ?? '');
-  for (const v of [env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
-    if (v && v.length >= 3) s = s.split(v).join('<…>');
+  // 鍵の ID は要求の頭に載るので、S3 互換の置き場が誤りの文言にそのまま返しうる。秘密は送らないが、念のため同じく外す。
+  // 値そのものに加えて、前後の空白・改行・引用符を落とした形も、大文字・小文字を問わずに外す (長いものから)。
+  // 外せるのは値がまるごとの字で入っているときだけ (一部だけ・途中で割った形・base64 にした形・3 字より短い値は外れない)
+  const forms = new Set();
+  for (const v of [env.N24_R2_SECRET_ACCESS_KEY, env.N24_R2_ACCESS_KEY_ID, env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
+    if (!v) continue;
+    for (const f of [v, v.trim(), v.replace(/^[\s"'`]+|[\s"'`]+$/g, '')]) if (f.length >= 3) forms.add(f);
+  }
+  for (const f of [...forms].sort((a, b) => b.length - a.length)) {
+    s = s.replace(new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '<…>');
   }
   s = s.replace(/https?:\/\/[^\s'")]+/g, '<URL>');
   // ホストの名の形 (点で繋がった名で、最後の区切りが字で始まる)。末尾を決め打ちにしない。前が / か \ のもの (パスの中のファイルの名) は残す

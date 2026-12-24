@@ -109,6 +109,23 @@ export function keyListDigest(keys) {
 }
 
 /**
+ * key ごとの大きさと sha256 の並び (key の小さい順。1 行に `key<TAB>大きさ<TAB>sha256`) と、その sha256。
+ * NAS の照らしを 1 本ずつにするためのもの。承認の hash (keyListDigest・approvalDigest) とは別 (承認の意味を変えない)。
+ * 記録の無い枚・形の違う値があれば投げる (欠けた並びを書かない)
+ * @param {{key: string, size: number, sha256: string}[]} entries
+ */
+export function keyDetailDigest(entries) {
+  for (const e of entries) {
+    if (typeof e.key !== 'string' || !/^[^\t\r\n]+$/.test(e.key)) throw new Error('key の形が違う');
+    if (!Number.isInteger(e.size) || e.size < 0) throw new Error('大きさの記録が無いか、形が違う');
+    if (typeof e.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.sha256)) throw new Error('sha256 の記録が無いか、形が違う');
+  }
+  const sorted = [...entries].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const text = sorted.map((e) => `${e.key}\t${e.size}\t${e.sha256}`).join('\n') + '\n';
+  return { count: sorted.length, sha256: sha256(text), text };
+}
+
+/**
  * 承認の照合に使う hash: 並びの種類 (old・new)、key の並びの sha256、台帳の sha256 をまとめたもの。
  * 消す・上げ直すの命令は、承認されたこの値を --confirm で受けたときだけ動く (並びか台帳が変われば値が変わる)
  */
