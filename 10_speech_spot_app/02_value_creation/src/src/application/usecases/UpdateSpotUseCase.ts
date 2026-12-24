@@ -76,10 +76,22 @@ export class UpdateSpotUseCase {
     });
 
     // UC-US-E02: 行が無ければ (編集の途中で消されたなど)、リポジトリは何も変えずに null を返す (#121)
-    const result = await this.spotRepository.update(spot);
+    // UC-US-E05: 画面が送った今ある画像に、今の行に無いものがあれば (画面を開いた後に画像が変わった)、何も変えずに 'images-changed' を返す (#123)
+    const result = await this.spotRepository.update(spot, command.existingImages);
     if (!result) {
       throw new SpotNotFoundError('このスポットは削除されたため、保存できませんでした');
     }
+    if (result === 'images-changed') {
+      throw new SpotImagesChangedError('ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。');
+    }
     return result;
   }
+}
+
+/**
+ * 画面を開いた後に、スポットの画像が変わっていた (ほかの人が外した・替えたなど。UC-US-E05。#123)。
+ * 開いたままの古い画面が、外された画像 (後の掃除で置き場から消える) を指し直すのを止める。入力の誤りとして扱い、Sentry に送らない
+ */
+export class SpotImagesChangedError extends Error {
+  readonly name = 'SpotImagesChangedError';
 }

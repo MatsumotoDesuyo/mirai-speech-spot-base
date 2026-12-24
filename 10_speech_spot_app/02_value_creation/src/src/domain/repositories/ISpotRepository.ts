@@ -21,10 +21,19 @@ export interface SpotListItem {
   updated_at: string;
 }
 
+/**
+ * update の結果。変えたら id。行が無ければ (編集の途中で消されたなど) null (UC-US-E02。#121)。
+ * 画面が「今ある画像」として送った URL に、今の行の画像に無いものがあれば 'images-changed' (開いた後に画像が変わった。UC-US-E05。#123)
+ */
+export type SpotUpdateResult = { id: string } | null | 'images-changed';
+
 export interface ISpotRepository {
   insert(spot: Spot): Promise<{ id: string }>;
-  /** 変えたら id を返す。行が無ければ (編集の途中で消されたなど) 何も変えずに null (UC-US-E02。#121) */
-  update(spot: Spot): Promise<{ id: string } | null>;
+  /**
+   * 行を鍵の下で読み、keptImages (画面が「今ある画像」として送った URL) が今の行の画像に全部あるときだけ変える。
+   * 行が無いときと、無い画像があるときは、何も変えない (履歴も書かない)。照らしは字のまま (#123)
+   */
+  update(spot: Spot, keptImages: readonly string[]): Promise<SpotUpdateResult>;
   /** 消したら true。行が無ければ何も変えずに false (UC-DS-E02。#107) */
   delete(spotId: string): Promise<boolean>;
   /** 地図の頁と外部 API (#76) のための一覧。作った日時の新しい順 (UC-BM-05)。保存の検査は通さない */

@@ -88,6 +88,36 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     }
   });
 
+  it('ほかの人が画像を外した後に、開いたままの古い画面で保存すると拒む。DB は変わらず、想定外の誤りとして出さない (UC-US-E05。#123)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const a = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const b = 'https://r2.example.com/spots/1764400000001-b.jpg';
+      const created = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: [a, b] }));
+      const id = created.data!.id;
+
+      // 1 人目が b を外して保存する
+      expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '1 人目', existingImages: [a] }))).toEqual({
+        success: true,
+        data: { id },
+      });
+      // 2 人目は、b が外される前に開いた画面のまま保存する
+      const stale = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [a, b] }));
+
+      expect(stale).toEqual({
+        success: false,
+        error: 'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。',
+      });
+      const listed = await (await mapRoute.GET()).json();
+      expect(listed[0]).toMatchObject({ title: '1 人目', images: [a] });
+      const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
+      expect(history.map((r) => r.operation).sort()).toEqual(['INSERT', 'UPDATE']);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('画像の公開の URL の下に無い画像は、DB に届かずに拒まれる (R-SV-09)', async () => {
     const result = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://images.example.org/x.jpg'] }));
 

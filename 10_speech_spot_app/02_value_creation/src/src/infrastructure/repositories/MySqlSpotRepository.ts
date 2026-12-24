@@ -18,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { Spot } from '../../domain/models/spot/Spot';
-import type { ISpotRepository, SpotListItem } from '../../domain/repositories/ISpotRepository';
+import type { ISpotRepository, SpotListItem, SpotUpdateResult } from '../../domain/repositories/ISpotRepository';
 import { inTransaction } from '../db/transaction';
 import { toApiTimestamp } from '../db/timestamps';
 
@@ -111,7 +111,7 @@ export class MySqlSpotRepository implements ISpotRepository {
     return { id };
   }
 
-  async update(spot: Spot): Promise<{ id: string } | null> {
+  async update(spot: Spot, keptImages: readonly string[]): Promise<SpotUpdateResult> {
     const id = spot.id.toLowerCase();
     const record = spot.toUpdateRecord() as unknown as SpotRecord; // updated_at は送らず、DB の時計で進める
     try {
@@ -119,6 +119,8 @@ export class MySqlSpotRepository implements ISpotRepository {
       return await inTransaction(this.pool, async (connection) => {
         const before = await this.lockRow(connection, id);
         if (!before) return null; // 無い id (編集の途中で消されたなど) は、何も変えずに null (呼び手が SpotNotFoundError で拒む。#121)
+        // 画面が「今ある画像」として送った URL に、今の行に無いもの (画面を開いた後に外された・替わった画像など) があれば、何も変えずに拒む (#123)
+        if (!keptImages.every((url) => before.images.includes(url))) return 'images-changed';
         await this.writeHistory(connection, before, 'UPDATE');
         await connection.execute(
           `UPDATE spots

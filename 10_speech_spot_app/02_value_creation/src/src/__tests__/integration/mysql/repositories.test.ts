@@ -2,7 +2,7 @@
  * 結合テスト: MySQL のリポジトリ (#73)。TEST_DB_* があるときだけ走る (testDb.ts)。
  *
  * 留めるもの: migration が platform と同じ権限の利用者で、本番の当て方と同じ sql_mode で当たる、接続の照合順序と時刻帯、
- * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、編集の途中の削除、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
+ * 履歴の写し (前の trigger と同じ結果)、updated_at、ROLLBACK、同じ id の同時の削除、編集の途中の削除、開いた後に画像が変わった編集、時刻の形、JSON の行き来、UTC の 0 時の数え、FK。
  */
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -10,6 +10,7 @@ import { hasTestDb, resetSchema } from './testDb';
 import { getPool } from '@/infrastructure/db/pool';
 import { getSpotRepository, getApiKeyRepository, getApiAccessLogRepository } from '@/infrastructure/repositories';
 import { Spot } from '@/domain/models/spot/Spot';
+import type { SpotUpdateResult } from '@/domain/repositories/ISpotRepository';
 import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import { describeError } from '@/lib/describeError';
 import { toDbDateTime, startOfTodayUtc } from '@/infrastructure/db/timestamps';
@@ -129,7 +130,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
         title: before.title, description: null, rating: 7, lat: before.lat, lng: before.lng, carAccessibility: 'brief_stop',
         bestTime: before.best_time ?? [], audienceAttributes: before.audience_attributes ?? [], images: before.images,
       });
-      await repo.update(same);
+      await repo.update(same, before.images);
 
       const [after] = await repo.findAllForMap();
       expect(after.updated_at > before.updated_at).toBe(true);
@@ -144,11 +145,11 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       const input = { title: 't', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [] };
       const { id } = await repo.insert(newSpot());
 
-      await expect(repo.update(Spot.forUpdate(id.toUpperCase(), input))).resolves.toEqual({ id }); // 小文字にして照らし、小文字の id を返す
-      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input))).resolves.toBeNull();
+      await expect(repo.update(Spot.forUpdate(id.toUpperCase(), input), [])).resolves.toEqual({ id }); // 小文字にして照らし、小文字の id を返す
+      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input), [])).resolves.toBeNull();
       await repo.delete(id);
-      await expect(repo.update(Spot.forUpdate(id, input))).resolves.toBeNull(); // もう消した id
-      await expect(repo.update(Spot.forUpdate('not-a-uuid', input))).rejects.toThrow('データベースの更新に失敗しました');
+      await expect(repo.update(Spot.forUpdate(id, input), [])).resolves.toBeNull(); // もう消した id
+      await expect(repo.update(Spot.forUpdate('not-a-uuid', input), [])).rejects.toThrow('データベースの更新に失敗しました');
       const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
       expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
       expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
@@ -160,13 +161,13 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
 
       // 3 つ目の接続で行を押さえ、編集が鍵を待つのを見てから、その接続で行を消して COMMIT する
       const holder = await getPool().getConnection();
-      let update: Promise<{ id: string } | null>;
+      let update: Promise<SpotUpdateResult>;
       try {
         await holder.beginTransaction();
         await holder.query('SELECT id FROM spots WHERE id = ? FOR UPDATE', [id]);
         update = repo.update(Spot.forUpdate(id, {
           title: '編集', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
-        }));
+        }), []);
         await waitForStatementsOnSpots(1);
         await holder.query('DELETE FROM spots WHERE id = ?', [id]);
         await holder.commit();
@@ -182,6 +183,67 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect((await rows<RowDataPacket>('SELECT operation FROM spot_history')).map((r) => r.operation)).toEqual(['INSERT']);
     }, 30_000); // 鍵を待つ文がそろわないとき (waitForStatementsOnSpots は 250 回問い合わせて投げる。問い合わせが遅いと 5 秒より長くかかる)、test の時間切れより先に、その誤りで落ちるように。上限は #120 の後のほかの test (30 秒) とそろえる
 
+    it('変える: 画面が今ある画像として送った URL が今の行に全部あれば変え、無いものがあれば何も変えずに images-changed。UPDATE の履歴は変えた分だけ (#123)', async () => {
+      const repo = getSpotRepository();
+      const a = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const b = 'https://r2.example.com/spots/1712345678901-写真 テスト.jpg';
+      const n = 'https://r2.example.com/spots/1764400000002-n.jpg';
+      const { id } = await repo.insert(newSpot()); // 画像は [a, b]
+      const [before] = await repo.findAllForMap();
+      const edit = (images: string[]) => Spot.forUpdate(id, {
+        title: '編集', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images,
+      });
+
+      // 今の行に無い URL (外された・替わった・ほかの spot の。字の大小が違うものも別の URL) を含むと、何も変えない
+      for (const kept of [[a, n], [a.replace('-a.jpg', '-A.jpg')]]) {
+        await expect(repo.update(edit([...kept]), kept)).resolves.toBe('images-changed');
+      }
+      expect(await repo.findAllForMap()).toEqual([before]);
+      expect(await rows<RowDataPacket>("SELECT id FROM spot_history WHERE operation = 'UPDATE'")).toHaveLength(0);
+
+      // 今ある画像の一部を外し、並べ替え、新しい画像を足すのは変える
+      await expect(repo.update(edit([b, n]), [b])).resolves.toEqual({ id });
+      const [after] = await repo.findAllForMap();
+      expect(after.images).toEqual([b, n]);
+      expect((await rows<RowDataPacket>("SELECT snapshot FROM spot_history WHERE operation = 'UPDATE'")).map((r) => r.snapshot)).toEqual([before]);
+
+      // 変えた後は、外した a を今ある画像として送ると拒む (開いたままの古い画面)
+      await expect(repo.update(edit([a, b]), [a, b])).resolves.toBe('images-changed');
+      expect(await repo.findAllForMap()).toEqual([after]);
+    });
+
+    it('変える: 行の鍵を待つ間に画像が外されると、何も変えずに images-changed。UPDATE の履歴は無い (同時の編集。#123)', async () => {
+      const repo = getSpotRepository();
+      const a = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const b = 'https://r2.example.com/spots/1712345678901-写真 テスト.jpg';
+      const { id } = await repo.insert(newSpot()); // 画像は [a, b]
+
+      // 3 つ目の接続で行を押さえ、編集が鍵を待つのを見てから、その接続で b を外して COMMIT する
+      const holder = await getPool().getConnection();
+      let update: Promise<SpotUpdateResult>;
+      try {
+        await holder.beginTransaction();
+        await holder.query('SELECT id FROM spots WHERE id = ? FOR UPDATE', [id]);
+        update = repo.update(Spot.forUpdate(id, {
+          title: '編集', description: null, rating: 5, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [a, b],
+        }), [a, b]);
+        await waitForStatementsOnSpots(1);
+        await holder.query('UPDATE spots SET images = CAST(? AS JSON) WHERE id = ?', [JSON.stringify([a]), id]);
+        await holder.commit();
+      } catch (err) {
+        await holder.rollback(); // 鍵を放す (待ちがそろわずに落ちたとき)
+        throw err;
+      } finally {
+        holder.release();
+      }
+
+      await expect(update).resolves.toBe('images-changed');
+      const [after] = await repo.findAllForMap();
+      expect(after.images).toEqual([a]);
+      expect(after.title).not.toBe('編集');
+      expect((await rows<RowDataPacket>('SELECT operation FROM spot_history')).map((r) => r.operation)).toEqual(['INSERT']);
+    }, 30_000); // 上の「行の鍵を待つ間に行が消される」と同じ上限
+
     it('変える: 途中で落ちたら ROLLBACK し、行も履歴も前のまま', async () => {
       const repo = getSpotRepository();
       const { id } = await repo.insert(newSpot());
@@ -191,7 +253,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
         title: 'あ'.repeat(70000), // TEXT (65,535 バイト) に入らない
         description: null, rating: 7, lat: 0, lng: 0, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
       });
-      await expect(repo.update(tooLong)).rejects.toThrow('データベースの更新に失敗しました');
+      await expect(repo.update(tooLong, [])).rejects.toThrow('データベースの更新に失敗しました');
 
       const [after] = await repo.findAllForMap();
       expect(after).toEqual(before);
@@ -267,7 +329,7 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       expect([created.lat, created.lng]).toEqual([lat1, lng1]);
       await repo.update(Spot.forUpdate(id, {
         title: 't', description: null, rating: 7, lat: lat2, lng: lng2, carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
-      }));
+      }), []);
       const [updated] = await repo.findAllForMap();
       await repo.delete(id);
 
