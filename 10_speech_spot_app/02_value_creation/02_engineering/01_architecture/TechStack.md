@@ -22,6 +22,11 @@
 - **errors と traces:** Sentry（`@sentry/nextjs`。サーバーの側だけで、ブラウザに配るJSには入れない。`SENTRY_DSN` が無ければ無効。#88。[CICD.md](./CICD.md) の「Sentryの3つ」）
 - **ログ:** stdout。platformが集める（Sentryには送らない）
 
+## 開発の道具
+- **lint:** ESLint 9（`eslint-config-next`。設定は `eslint.config.mjs`）。CIの `pnpm lint`
+- **書式:** Prettier（版を固定。設定は `.prettierrc.json`・`.prettierignore`。規則は [docs/workflow.md](../../../../docs/workflow.md) の「4. コードの書式（Prettier）」。#10）
+- **テスト:** Vitest（[TestStrategy.md](./TestStrategy.md)）
+
 ## 主要なアーキテクチャ決定
 
 ### 認証戦略

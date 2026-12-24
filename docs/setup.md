@@ -63,3 +63,15 @@ cd 10_speech_spot_app/02_value_creation/src
 pnpm dev
 ```
 `http://localhost:3000` にアクセスしてマップが表示されれば成功です！
+
+## Step 6: 書式と lint（コードを書くとき）
+書き方は Prettier、正しさは ESLint で見ます（#10）。書き方の規則と、整える範囲・外すものは [workflow.md](./workflow.md) の「4. コードの書式（Prettier）」です。
+
+```bash
+cd 10_speech_spot_app/02_value_creation/src
+pnpm format:check   # 書き方を確かめるだけ（ファイルを書き換えない）
+pnpm format         # 書き方を整える（ファイルを書き換える）
+pnpm lint           # ESLint
+```
+* VS Code では、勧めの拡張（Prettier・ESLint・EditorConfig。repo の直下の `.vscode/extensions.json`）を入れてください。repo の直下の `.vscode/settings.json` が、既定の formatter を Prettier にします。設定の無い所（アプリのフォルダの外）は整えません。
+* **全部のファイルを整える PR（#10 の PR-2）が入るまでは、既にあるファイルを整えないでください**（`pnpm format` をアプリ全体に流さない。保存で整える設定も切ったまま。それまでは `pnpm format:check` も、既にあるファイルで落ちます）。ファイルの全体が変わり、ほかの作業と衝突します。新しく作るファイルは `pnpm prettier --write <ファイル>` で整えてかまいません。

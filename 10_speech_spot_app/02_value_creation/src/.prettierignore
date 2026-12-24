@@ -1,0 +1,17 @@
+# Prettier で整えないもの (#10)。書き方の規則は .prettierrc.json、形は docs/workflow.md の「コードの書式」。
+# Prettier 3 は、このフォルダの .gitignore (.next/・coverage/・node_modules/・next-env.d.ts など) も読んで外す。
+# 頭の / で、このフォルダの直下からに限る (付けないと、同じ名前の深いフォルダやファイルまで外れる)。
+#
+# MO の形のファイル (repo の .claude/irreversible-paths の行。db/**・MySqlSpotRepository.ts・transaction.ts など) は外さない (#10 の MO の決め M4)。
+# それらの書き方が変わる差も、その PR に対する MO の承認が要る。
+
+# 依存のマニフェストと lock (platform の許容範囲の一覧の、依存の区画)。整える道具が触れないようにする
+/package.json
+/pnpm-lock.yaml
+/pnpm-workspace.yaml
+
+# 文書 (md は整えない)
+*.md
+
+# 配布元のモデルと許諾 (手を入れない)
+/public/models/
