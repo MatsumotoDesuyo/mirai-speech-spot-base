@@ -8,9 +8,10 @@
  *   - 作り直しの照らし: merge した commit の道具で作り直した出力が、レビューした出力とバイトまで同じ。台帳も門に入れる
  *   - R2: 毎回置き場を読む (手元の記録に頼らない)、同じものは上げない・違うものは上書きしない、上げた後に読み直す。
  *     消す・上げ直すは、承認された hash (並びの種類・key の並び・台帳) を渡したときだけ。消す前に公開の一覧と新しい object の中身を読む
- *   - 誤りの字・記録・status に、置き場の口・ホストの名と、鍵の ID・秘密・アカウントの ID・bucket の名を出さない。鍵が足りなければ名だけを出す
- *     (my-server#1101 の 8026934210 の R11。本物に似た形の作り物の値で試す)
- *   - keys は、key の並びとは別に、key ごとの大きさと sha256 の並び (detail) も書く (同じく R5)。承認の hash は key だけの並びのまま
+ *   - 誤りの字・記録・status に、置き場の口・ホストの名と、鍵の ID・秘密・アカウントの ID・bucket の名を出さない。鍵が足りない・形が違えば
+ *     名だけを出して、何も送らずに止まる (my-server#1101 の 8026934210 の R11、PR #137 のレビュー 1 回目。本物に似た形の作り物の値で試す)
+ *   - keys は、key の並びとは別に、key ごとの大きさと sha256 の並び (detail) も書く (同じく R5)。承認の hash は key だけの並びのまま。
+ *     書く前に、元の画像と出力のファイルそのものを記録と照らす
  * DB に流す SQL そのものの振る舞いは、結合テスト (integration/mysql/imagesSql.test.ts) で留める。R2 と公開の口は手元の偽物
  * (このファイルの中の小さな http の server。道の形の S3 の HEAD・PUT・DELETE と Content-MD5、公開の GET、公開の一覧) で試す。
  */
@@ -22,7 +23,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, afterAll } from 'vitest';
 import { MAX_IMAGE_INDEX, batchSql, validateItems, verifySql } from '../../../db/images/lib/sql.mjs';
-import { approvalDigest, classifySpots, compareRuns, groupBySpot, itemsFor, keyListDigest, planBatch, publicBase } from '../../../db/images/lib/batch.mjs';
+import { approvalDigest, classifySpots, compareRuns, groupBySpot, itemsFor, keyDetailDigest, keyListDigest, planBatch, publicBase } from '../../../db/images/lib/batch.mjs';
 import { cleanMessage, clientFromEnv } from '../../../db/images/lib/r2.mjs';
 import { regionsSha } from '../../../tools/existing-images/lib/ledger.mjs';
 
@@ -192,6 +193,15 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       expect(keyListDigest(['spots/b', 'spots/a']).text).toBe('spots/a\nspots/b\n');
       expect(() => approvalDigest({ kind: 'x', keys: [], manifestSha256: 'm' })).toThrow();
     });
+    it('key ごとの並び (detail): key の小さい順で 3 列。大きさか sha256 の記録が無い・形が違う値と、形の違う key は止める', () => {
+      const good = { key: 'spots/b', size: 3, sha256: 'a'.repeat(64) };
+      const d = keyDetailDigest([good, { key: 'spots/a', size: 0, sha256: 'b'.repeat(64) }]);
+      expect(d.text).toBe(`spots/a\t0\t${'b'.repeat(64)}\nspots/b\t3\t${'a'.repeat(64)}\n`);
+      expect(d.sha256).toBe(sha256(d.text));
+      const bad = [{ ...good, sha256: undefined }, { ...good, sha256: 'A'.repeat(64) }, { ...good, sha256: 'a'.repeat(63) }, { ...good, sha256: 'g'.repeat(64) },
+        { ...good, size: undefined }, { ...good, size: -1 }, { ...good, size: 1.5 }, { ...good, key: 'spots/a\tb' }, { ...good, key: '' }];
+      for (const e of bad) expect(() => keyDetailDigest([e as never])).toThrow();
+    });
     it('公開の一覧の見分け: new・old・other・missing と、古い URL・新しい URL を指す数 (回の外の spot も数える)', () => {
       const items = [
         { spotId: A, oldImages: [old('a1')], newImages: [`${BASE}/${newKey(1)}`] },
@@ -222,12 +232,21 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       const m = cleanMessage(raw, env);
       for (const v of VALUES) expect(m).not.toContain(v);
       expect(m).toContain('Credential=<…>/'); // 外したことが分かる形で残る
+      // 環境変数の値に余計な字が付いていても (道具は形の照らしで止めるが、外す手そのものも)、前後を落とした形と大文字・小文字の違う形を外す
+      const odd = { N24_R2_ACCOUNT_ID: `${ACCT} `, N24_R2_ACCESS_KEY_ID: ` ${KEYID.toUpperCase()}\r\n`, N24_R2_SECRET_ACCESS_KEY: `"${SECRET}"`, N24_R2_BUCKET: `${BUCKET}\n`, N24_R2_ENDPOINT: '' };
+      const raw2 = `key=${KEYID};"${BUCKET}";'${SECRET.toUpperCase()}';acct ${ACCT.toUpperCase()};path=/${BUCKET}%0A/x;(${KEYID})`;
+      const m3 = cleanMessage(raw2, odd).toLowerCase();
+      for (const v of VALUES) expect(m3).not.toContain(v.toLowerCase());
     });
     it('本番の口の形 (アカウントの ID) でも、向き先の行と宛先の印に値を出さない。鍵が足りない・口が 2 つの誤りの字そのものも名だけ', () => {
       const full = { N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET, N24_R2_ENDPOINT: '' };
       const r2 = clientFromEnv(full);
       expect(r2.kind).toBe('本番の R2 (N24_R2_ACCOUNT_ID の口)');
-      expect(r2.dest).toMatch(/^[0-9a-f]{16}$/);
+      // 宛先の印: sha256 の頭 8 字 (platform の線)。口の種類・口・bucket から作り、どれかが違えば変わる
+      expect(r2.dest).toMatch(/^[0-9a-f]{8}$/);
+      expect(r2.dest).toBe(sha256(`r2\nhttps://${ACCT}.r2.cloudflarestorage.com\n${BUCKET}`).slice(0, 8));
+      expect(clientFromEnv({ ...full, N24_R2_BUCKET: `${BUCKET}x` }).dest).not.toBe(r2.dest);
+      expect(clientFromEnv({ ...full, N24_R2_ACCOUNT_ID: '', N24_R2_ENDPOINT: 'http://127.0.0.1:9' }).dest).toBe(sha256(`local\nhttp://127.0.0.1:9\n${BUCKET}`).slice(0, 8));
       for (const v of VALUES) expect(`${r2.kind} ${r2.dest}`).not.toContain(v);
       // 誤りの字は、一番上で cleanMessage を通る前から名だけ (外す手に頼らない)
       const thrown = (env: Record<string, string>) => {
@@ -240,20 +259,44 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       expect(both).toMatch(/両方/);
       for (const m of [missing, both]) for (const v of VALUES) expect(m).not.toContain(v);
     });
+    it('鍵の環境変数の形が違えば (前後の空白・改行・引用符・大文字・桁の違い)、その名だけを出して止まる', () => {
+      const full = { N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET, N24_R2_ENDPOINT: '' };
+      const names = ['N24_R2_ACCOUNT_ID', 'N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET', 'N24_R2_ENDPOINT'];
+      const cases: [string, string][] = [
+        ['N24_R2_BUCKET', `${BUCKET} `], ['N24_R2_BUCKET', `${BUCKET}\n`], ['N24_R2_BUCKET', ` ${BUCKET}`], ['N24_R2_BUCKET', `"${BUCKET}"`], ['N24_R2_BUCKET', BUCKET.toUpperCase()], ['N24_R2_BUCKET', `${BUCKET}-`],
+        ['N24_R2_ACCESS_KEY_ID', KEYID.toUpperCase()], ['N24_R2_ACCESS_KEY_ID', ` ${KEYID}`], ['N24_R2_ACCESS_KEY_ID', `${KEYID} `], ['N24_R2_ACCESS_KEY_ID', `${KEYID}\r\n`], ['N24_R2_ACCESS_KEY_ID', `'${KEYID}'`], ['N24_R2_ACCESS_KEY_ID', KEYID.slice(1)],
+        ['N24_R2_SECRET_ACCESS_KEY', `${SECRET}\n`], ['N24_R2_SECRET_ACCESS_KEY', `"${SECRET}"`], ['N24_R2_SECRET_ACCESS_KEY', SECRET.toUpperCase()], ['N24_R2_SECRET_ACCESS_KEY', `${SECRET}a`],
+        ['N24_R2_ACCOUNT_ID', `${ACCT} `], ['N24_R2_ACCOUNT_ID', ACCT.toUpperCase()],
+      ];
+      for (const [name, value] of cases) {
+        let msg = '';
+        try { clientFromEnv({ ...full, [name]: value }); } catch (e) { msg = String((e as Error).message); }
+        expect(msg, `${name} ${JSON.stringify(value).length}`).toMatch(/形が違う/);
+        expect(names.filter((n) => msg.includes(n))).toEqual([name]);
+        for (const v of VALUES) expect(msg.toLowerCase()).not.toContain(v.toLowerCase());
+      }
+      // 手元の口の形も見る
+      let local = '';
+      try { clientFromEnv({ ...full, N24_R2_ACCOUNT_ID: '', N24_R2_ENDPOINT: 'http://127.0.0.1:9 ' }); } catch (e) { local = String((e as Error).message); }
+      expect(names.filter((n) => local.includes(n))).toEqual(['N24_R2_ENDPOINT']);
+    });
   });
 
   describe('R2 と公開の口 (apply.mjs を、手元の偽物に向けて走らせる)', () => {
     type Obj = { body: Buffer; etag: string; type: string };
-    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string>; reappear: Set<string>; echoPut: string | null; forbidHead: boolean };
+    type Fake = { server: Server; url: string; store: Map<string, Obj>; log: string[]; publicSpots: { id: string; images: string[] }[]; corruptPut: Set<string>; undeletable: Set<string>; reappear: Set<string>; echoPut: string | null; echoDelete: string | null; publicRaw: string | null };
     // 1 つの server で、道の形の S3 (/<bucket>/<key>)、公開の GET (/spots/…)、公開の一覧 (/api/spots) を受ける
     function fake(): Promise<Fake> {
-      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>(), reappear: new Set<string>(), echoPut: null as string | null, forbidHead: false };
-      // echoPut: PUT を断り、誤りの文言に、この字と要求の頭 (Authorization)・host・道をそのまま返す (知りうる値を返す置き場の形)
-      // forbidHead: HEAD を断る (中身は返さない)
+      const f = { store: new Map<string, Obj>(), log: [] as string[], publicSpots: [] as { id: string; images: string[] }[], corruptPut: new Set<string>(), undeletable: new Set<string>(), reappear: new Set<string>(), echoPut: null as string | null, echoDelete: null as string | null, publicRaw: null as string | null };
+      // echoPut・echoDelete: PUT・DELETE を断り、誤りの文言に、この字と要求の頭 (Authorization)・host・道をそのまま返す (知りうる値を返す置き場の形)
+      // publicRaw: 公開の一覧が、この字を JSON でない本文として返す
+      const denied = (req: { headers: Record<string, string | string[] | undefined> }, p: string, echo: string) =>
+        `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>${echo}; authorization=${req.headers.authorization}; host=${req.headers.host}; path=${p}</Message></Error>`;
       // reappear: 消した直後の 1 回の HEAD だけ無いと答え、その後はまた有る (消した後に別の手が置き直した形)
       const ghosts = new Map<string, { obj: Obj; heads: number }>();
       const server = createServer((req, res) => {
         const p = decodeURIComponent((req.url ?? '').split('?')[0]);
+        if (p === '/api/spots' && f.publicRaw !== null) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(f.publicRaw); return; }
         if (p === '/api/spots') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(f.publicSpots)); return; }
         if (p.startsWith('/spots/') && req.method === 'GET') {
           const o = f.store.get(`bucket/${p.slice(1)}`);
@@ -265,7 +308,6 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
         const key = p.slice(1); // <bucket>/<key>
         f.log.push(`${req.method} ${key}`);
         if (req.method === 'HEAD') {
-          if (f.forbidHead) { res.writeHead(403); res.end(); return; }
           const g = ghosts.get(key);
           if (g && g.heads > 0) { g.heads--; res.writeHead(404); res.end(); return; }
           if (g) { f.store.set(key, g.obj); ghosts.delete(key); }
@@ -281,7 +323,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
           req.on('end', () => {
             if (f.echoPut !== null) {
               res.writeHead(403, { 'Content-Type': 'application/xml' });
-              res.end(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>${f.echoPut}; authorization=${req.headers.authorization}; host=${req.headers.host}; path=${p}</Message></Error>`);
+              res.end(denied(req, p, f.echoPut));
               return;
             }
             const body = Buffer.concat(chunks);
@@ -295,6 +337,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
           return;
         }
         if (req.method === 'DELETE') {
+          if (f.echoDelete !== null) { res.writeHead(403, { 'Content-Type': 'application/xml' }); res.end(denied(req, p, f.echoDelete)); return; }
           if (f.reappear.has(key) && f.store.has(key)) ghosts.set(key, { obj: f.store.get(key)!, heads: 1 });
           if (!f.undeletable.has(key)) f.store.delete(key);
           res.writeHead(204);
@@ -348,7 +391,7 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       };
       return { commit, rows, out, inp, typeOf, ou, nu: (n: number) => `${base}/${newKey(n)}`, reviewed: make(false), work: make(true), make };
     }
-    const envFor = (f: Fake, extra: Record<string, string> = {}) => ({ N24_R2_ENDPOINT: f.url, N24_R2_ACCESS_KEY_ID: 'test', N24_R2_SECRET_ACCESS_KEY: 'test', N24_R2_BUCKET: 'bucket', ...extra });
+    const envFor = (f: Fake, extra: Record<string, string> = {}) => ({ N24_R2_ENDPOINT: f.url, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: 'bucket', ...extra });
     const seedOld = (f: Fake, x: ReturnType<typeof folders>) => {
       for (const r of x.rows) f.store.set(`bucket/${r.oldKey}`, { body: x.inp(r.n), etag: md5(x.inp(r.n)), type: x.typeOf(r.n) });
       f.publicSpots = [{ id: A, images: [x.ou('a1'), x.ou('a2')] }, { id: B, images: [x.ou('b1')] }];
@@ -585,61 +628,138 @@ describe('#24・#26: 本番に替える道具 (db/images)', () => {
       }
     });
 
-    it('鍵が足りないとき・口が 2 つのときは、名だけを出して止まる (値は出さず、置き場に何も送らない)', async () => {
-      const x = folders('http://127.0.0.1:9');
-      expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
-      expect((await run(['plan', '--work', x.work, '--batch', 'k', '--rest'])).code).toBe(0);
-      const none = { N24_R2_ACCOUNT_ID: '', N24_R2_ENDPOINT: '', N24_R2_ACCESS_KEY_ID: '', N24_R2_SECRET_ACCESS_KEY: '', N24_R2_BUCKET: '' };
-      const up = (env: Record<string, string>) => run(['upload', '--work', x.work, '--batch', 'k'], env);
-      const noKey = await up(none);
-      expect(noKey.code).toBe(1);
-      for (const name of ['N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET', 'N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT']) expect(noKey.err).toContain(name);
-      // 一部だけある: 足りない名だけを出し、ある値は出さない
-      const some = await up({ ...none, N24_R2_ACCOUNT_ID: ACCT, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_BUCKET: BUCKET });
-      expect(some.code).toBe(1);
-      expect(some.err).toContain('N24_R2_SECRET_ACCESS_KEY');
-      expect(some.err).not.toMatch(/N24_R2_ACCESS_KEY_ID|N24_R2_BUCKET|N24_R2_ACCOUNT_ID か/);
-      // 口が 2 つ
-      const two = await up({ N24_R2_ACCOUNT_ID: ACCT, N24_R2_ENDPOINT: 'http://127.0.0.1:9', N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET });
-      expect(two.code).toBe(1);
-      expect(two.err).toMatch(/両方/);
-      for (const r of [noKey, some, two]) for (const v of VALUES) expect(r.out + r.err).not.toContain(v);
-      expect(existsSync(path.join(x.work, 'state', 'upload.jsonl'))).toBe(false);
-      expect(existsSync(path.join(x.work, 'state', 'upload-error.jsonl'))).toBe(false);
-    });
-
-    it('置き場が誤りの文言に要求の頭・鍵の ID・秘密・bucket をそのまま返しても、出力・記録・status・一番上の誤りに値を出さない', async () => {
+    it('鍵が足りないとき・口が 2 つのとき・形が違うときは、名だけを出して止まる (値は出さず、動いている置き場への要求も 0)', async () => {
       const f = await fake();
       try {
         const x = folders(f.url);
-        seedOld(f, x);
-        const env = envFor(f, { N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET });
         expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
-        expect((await run(['plan', '--work', x.work, '--batch', 'e', '--rest'])).code).toBe(0);
-        // 知りうる値を全部返す置き場 (秘密は要求に載らないが、最悪の形として返させる)
-        f.echoPut = `key=${KEYID}; secret=${SECRET}; bucket=${BUCKET}`;
-        const up = await run(['upload', '--work', x.work, '--batch', 'e'], env);
-        expect(up.code).toBe(3);
-        expect(up.out).toContain('"failed":3');
-        const recorded = readFileSync(path.join(x.work, 'state', 'upload-error.jsonl'), 'utf8');
-        // 置き場の文言が記録まで届き、値が外れている
-        expect(recorded).toContain('secret=<…>');
-        expect(recorded).toContain('Credential=<…>/');
-        const st = await run(['status', '--work', x.work]);
-        expect(st.code).toBe(0);
-        // 一番上で止まる誤り: 消す前の新しい object の読みを、置き場が断る
-        f.echoPut = null;
-        f.forbidHead = true;
-        f.publicSpots = [{ id: A, images: [x.nu(1), x.nu(2)] }, { id: B, images: [x.nu(3)] }];
-        const keys = json((await run(['keys', '--work', x.work, '--batch', 'e'])).out);
-        const d = await run(['delete', '--work', x.work, '--batch', 'e', '--origin', f.url, '--confirm', keys.old.confirm], env);
-        expect(d.code).toBe(1);
-        expect(d.err).toMatch(/止まった/);
-        for (const out of [up.out, up.err, recorded, st.out, st.err, d.out, d.err]) for (const v of [KEYID, SECRET, BUCKET]) expect(out).not.toContain(v);
+        expect((await run(['plan', '--work', x.work, '--batch', 'k', '--rest'])).code).toBe(0);
+        const none = { N24_R2_ACCOUNT_ID: '', N24_R2_ENDPOINT: '', N24_R2_ACCESS_KEY_ID: '', N24_R2_SECRET_ACCESS_KEY: '', N24_R2_BUCKET: '' };
+        const up = (env: Record<string, string>) => run(['upload', '--work', x.work, '--batch', 'k'], env);
+        const noKey = await up(none);
+        expect(noKey.code).toBe(1);
+        for (const name of ['N24_R2_ACCESS_KEY_ID', 'N24_R2_SECRET_ACCESS_KEY', 'N24_R2_BUCKET', 'N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT']) expect(noKey.err).toContain(name);
+        // 一部だけある: 足りない名だけを出し、ある値は出さない
+        const some = await up({ ...none, N24_R2_ENDPOINT: f.url, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_BUCKET: BUCKET });
+        expect(some.code).toBe(1);
+        expect(some.err).toContain('N24_R2_SECRET_ACCESS_KEY');
+        expect(some.err).not.toMatch(/N24_R2_ACCESS_KEY_ID|N24_R2_BUCKET|N24_R2_ACCOUNT_ID か/);
+        // 口が 2 つ
+        const two = await up({ N24_R2_ACCOUNT_ID: ACCT, N24_R2_ENDPOINT: f.url, N24_R2_ACCESS_KEY_ID: KEYID, N24_R2_SECRET_ACCESS_KEY: SECRET, N24_R2_BUCKET: BUCKET });
+        expect(two.code).toBe(1);
+        expect(two.err).toMatch(/両方/);
+        // 形が違う (bucket の末尾に空白・鍵の ID が大文字)
+        const odd = await up(envFor(f, { N24_R2_BUCKET: `${BUCKET} `, N24_R2_ACCESS_KEY_ID: KEYID.toUpperCase() }));
+        expect(odd.code).toBe(1);
+        expect(odd.err).toMatch(/形が違う.*N24_R2_ACCESS_KEY_ID.*N24_R2_BUCKET/);
+        for (const r of [noKey, some, two, odd]) for (const v of VALUES) expect((r.out + r.err).toLowerCase()).not.toContain(v.toLowerCase());
+        expect(f.log).toEqual([]); // 動いている置き場に、要求を 1 つも送っていない
+        expect(existsSync(path.join(x.work, 'state', 'upload.jsonl'))).toBe(false);
+        expect(existsSync(path.join(x.work, 'state', 'upload-error.jsonl'))).toBe(false);
       } finally {
         await new Promise((r) => f.server.close(r));
       }
     });
+
+    it('成功の道と失敗の道を作り物の値で流しても、出力・すべての記録・status・一番上の誤りに値を出さない (置き場が誤りの文言に要求の頭・鍵の ID・秘密・bucket を返す形を含む)', async () => {
+      const f = await fake();
+      try {
+        const x = folders(f.url);
+        for (const r of x.rows) f.store.set(`${BUCKET}/${r.oldKey}`, { body: x.inp(r.n), etag: md5(x.inp(r.n)), type: x.typeOf(r.n) });
+        const oldState = [{ id: A, images: [x.ou('a1'), x.ou('a2')] }, { id: B, images: [x.ou('b1')] }];
+        const newState = [{ id: A, images: [x.nu(1), x.nu(2)] }, { id: B, images: [x.nu(3)] }];
+        f.publicSpots = oldState;
+        const env = envFor(f, { N24_R2_BUCKET: BUCKET });
+        expect((await run(['compare', '--work', x.work, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
+        expect((await run(['plan', '--work', x.work, '--batch', 'v', '--rest'])).code).toBe(0);
+        const outs: string[] = [];
+        const go = async (args: string[], e: Record<string, string> = env) => {
+          const r = await run(args, e);
+          outs.push(r.out, r.err);
+          return r;
+        };
+        const w = ['--work', x.work, '--batch', 'v'];
+        // 知りうる値を全部返す置き場 (秘密は要求に載らないが、最悪の形として返させる)
+        const echo = `key=${KEYID}; secret=${SECRET}; bucket=${BUCKET}`;
+        // 上げる: 断られる → 通る
+        f.echoPut = echo;
+        expect((await go(['upload', ...w])).code).toBe(3);
+        f.echoPut = null;
+        expect((await go(['upload', ...w])).out).toContain('"uploaded":3');
+        const keys = json((await go(['keys', ...w])).out);
+        // 古い object を消す: 断られる → 通る
+        f.publicSpots = newState;
+        f.echoDelete = echo;
+        expect((await go(['delete', ...w, '--origin', f.url, '--confirm', keys.old.confirm])).code).toBe(3);
+        f.echoDelete = null;
+        expect((await go(['delete', ...w, '--origin', f.url, '--confirm', keys.old.confirm])).code).toBe(0);
+        // 古い object を上げ直す: 断られる → 通る
+        f.echoPut = echo;
+        expect((await go(['restore-old', ...w, '--confirm', keys.old.confirm])).code).toBe(3);
+        f.echoPut = null;
+        expect((await go(['restore-old', ...w, '--confirm', keys.old.confirm])).out).toContain('"uploaded":3');
+        // 新しい object を消す: 断られる → 通る
+        f.publicSpots = oldState;
+        f.echoDelete = echo;
+        expect((await go(['delete-new', ...w, '--origin', f.url, '--confirm', keys.new.confirm])).code).toBe(3);
+        f.echoDelete = null;
+        expect((await go(['delete-new', ...w, '--origin', f.url, '--confirm', keys.new.confirm])).code).toBe(0);
+        expect((await go(['status', '--work', x.work])).code).toBe(0);
+        // 一番上の誤り (応答の本文を含む形): 公開の一覧が JSON でない本文を返す。Node の文言は本文の頭 10 字ほどを含むので、そこに収まる短い bucket の名で見る (頭が n・t・f や数字だと、本文を含まない文言になる)
+        f.publicRaw = 'k24b; denied';
+        const top = await go(['delete', ...w, '--origin', f.url, '--confirm', keys.old.confirm], envFor(f, { N24_R2_BUCKET: 'k24b' }));
+        expect(top.code).toBe(1);
+        expect(top.err).toContain('<…>; deni'); // 本文が一番上の誤りまで届き、値が外れた
+        // 置き場の文言が 4 つの誤りの記録まで届き、値が外れている。成功の記録もある
+        for (const stage of ['upload-error', 'delete-error', 'restore-old-error', 'delete-new-error']) {
+          const t = readFileSync(path.join(x.work, 'state', `${stage}.jsonl`), 'utf8');
+          expect(t, stage).toContain('secret=<…>');
+          expect(t, stage).toContain('Credential=<…>/');
+        }
+        for (const stage of ['upload', 'delete', 'restore-old', 'delete-new']) expect(existsSync(path.join(x.work, 'state', `${stage}.jsonl`)), stage).toBe(true);
+        // state/ と batches/ の下の全部のファイルと、全部の出力を、値で探す (大文字・小文字を問わない)
+        const files = ['state', 'batches'].flatMap((d) => readdirSync(path.join(x.work, d)).map((n) => readFileSync(path.join(x.work, d, n), 'utf8')));
+        for (const t of [...outs, ...files]) for (const v of [KEYID, SECRET, BUCKET, 'k24b']) expect(t.toLowerCase()).not.toContain(v.toLowerCase());
+      } finally {
+        await new Promise((r) => f.server.close(r));
+      }
+    }, 120_000);
+
+    it('keys は、書く前に元の画像と出力のファイルそのものを記録と照らし、違えばどのファイルも書かずに止まる', async () => {
+      const x = folders('http://127.0.0.1:9');
+      const prep = async () => {
+        const wk = x.make(true);
+        expect((await run(['compare', '--work', wk, '--reviewed', x.reviewed, '--commit', x.commit])).code).toBe(0);
+        expect((await run(['plan', '--work', wk, '--batch', 'f', '--rest'])).code).toBe(0);
+        return wk;
+      };
+      const editJsonl = (file: string, n: number, change: (o: Record<string, unknown>) => Record<string, unknown>) =>
+        put(file, readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { const o = JSON.parse(l); return JSON.stringify(o.n === n ? change(o) : o); }).join('\n') + '\n');
+      const stopped = async (wk: string, counts: string) => {
+        const r = await run(['keys', '--work', wk, '--batch', 'f']);
+        expect(r.code).toBe(1);
+        expect(r.err).toContain(counts);
+        for (const name of ['f.old-keys.txt', 'f.old-keys.detail.tsv', 'f.new-keys.txt', 'f.new-keys.detail.tsv']) expect(existsSync(path.join(wk, 'batches', name))).toBe(false);
+      };
+      let wk = await prep();
+      put(path.join(wk, 'in', '2.jpg'), Buffer.from('original-X')); // 元の画像を書き換える (同じ大きさ)
+      await stopped(wk, '元の画像 1 枚・出力 0 枚');
+      wk = await prep();
+      unlinkSync(path.join(wk, 'in', '1.jpg')); // 元の画像が無い
+      await stopped(wk, '元の画像 1 枚・出力 0 枚');
+      wk = await prep();
+      editJsonl(path.join(wk, 'state', 'fetch.jsonl'), 3, (o) => ({ ...o, sha256: 'f'.repeat(64) })); // 取り込みの記録の sha256 がファイルと違う
+      await stopped(wk, '元の画像 1 枚・出力 0 枚');
+      wk = await prep();
+      editJsonl(path.join(wk, 'state', 'fetch.jsonl'), 1, (o) => ({ ...o, size: Number(o.size) + 1 })); // 取り込みの記録の大きさがファイルと違う
+      await stopped(wk, '元の画像 1 枚・出力 0 枚');
+      wk = await prep();
+      editJsonl(path.join(wk, 'state', 'process.jsonl'), 2, (o) => ({ ...o, size: Number(o.size) + 1 })); // 出力の記録の大きさだけを、照らしの後に変える (門は sha256 と key を見る)
+      await stopped(wk, '元の画像 0 枚・出力 1 枚');
+      wk = await prep();
+      expect((await run(['keys', '--work', wk, '--batch', 'f'])).code).toBe(0); // 揃っていれば書く
+      expect(existsSync(path.join(wk, 'batches', 'f.old-keys.detail.tsv'))).toBe(true);
+    }, 120_000);
 
     it('keys は、key の並びとは別に、key ごとの大きさと sha256 の並び (detail) も書く。承認の hash は key だけの並びのまま', async () => {
       const x = folders('http://127.0.0.1:9');
