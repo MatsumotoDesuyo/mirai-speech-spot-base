@@ -129,6 +129,12 @@ COMMIT;
 ```
 (この写しの時刻は、秒の小数を 6 桁のまま書く。アプリの写しは末尾の 0 を落とす。どちらも同じ時刻として読める)
 
+## 既にある画像の URL の替え (#24・#26)
+既にある画像を描き直した出力に替えるとき (2026-12 の 810 枚) は、`src/db/images/` の道具が SQL のファイルを作り、platform の PM が本番に流す。手順・SQL の形・照らしの SQL・戻す手は [src/db/images/README.md](../../src/db/images/README.md)。
+- 上の「手で変えるとき」と同じく、同じ transaction で変える前の行を `spot_history` に書く。`updated_at` を上げる (MO の決め H)。
+- 前からある履歴の写しの中の古い URL も新しい URL に替える (MO の決め L)。写しを字に戻して読み直さず (上の「JSON の中の小数」)、並びの位置ごとに `JSON_SET` で替える。
+- 「今の並びが台帳の古い並びと同じ」の行だけに当たり、最後に数を照らして、その結果で COMMIT か ROLLBACK かをサーバーの側で選ぶ (`PREPARE`)。合わなければ取り消した後に誤りを出して止まる。流し方 (`--force`・`source`) や、途中の繋ぎ直しによらず、合わなければ何も確定しない。流し方は README の命令の全文に固定する (標準入力で渡し、終了コードを見る)。
+
 ## 切り替え (Supabase → MySQL) のデータの移し
 切り替え (2026-12-05。my-server#1214) で使った道具は `src/db/convert/`。前の DB の最後の写し (dump) から変換し直す手として残す (#90 の計画の判断 7)。どれも bash で流す (Windows PowerShell 5.1 の `>` は、出力の頭に BOM を付け、改行を CRLF にする)。
 1. 書き込みを止めた後の Supabase の dump を、使い捨ての Postgres に戻し、`export-from-postgres.sql` で 1 行 1 JSON に書き出す (`psql -X -At -v ON_ERROR_STOP=1 -f …`)。浮動小数を変わらない桁まで書くため、`extra_float_digits = 3` を付けている。
