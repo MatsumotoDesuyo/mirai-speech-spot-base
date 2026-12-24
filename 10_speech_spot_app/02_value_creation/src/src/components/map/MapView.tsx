@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import Map, { Marker, NavigationControl } from 'react-map-gl/mapbox';
 import type { MapRef, ViewStateChangeEvent, MarkerEvent } from 'react-map-gl/mapbox';
 import type { Map as MapboxMap, MapMouseEvent } from 'mapbox-gl';
 import { MapPin, Locate, X, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MAP_DEFAULTS, getPinColor } from '@/lib/constants';
+import { createSpotHint, readMousePrimary, serverMousePrimary, subscribeMousePrimary } from '@/lib/createSpotHint';
 import { Spot } from '@/types/spot';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
@@ -58,6 +59,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const [positionAdjustOrigin, setPositionAdjustOrigin] = useState<{ lat: number; lng: number } | null>(null);
   const [adjustedLocationForForm, setAdjustedLocationForForm] = useState<{ lat: number; lng: number } | null>(null);
   const viewStateRef = useRef(viewState);
+
+  // 下の案内の帯の文を、端末の主の入力 (マウスか、touch か) で出し分ける。入力が替われば追う (#27。src/lib/createSpotHint.ts)
+  const isMousePrimary = useSyncExternalStore(subscribeMousePrimary, readMousePrimary, serverMousePrimary);
 
   // viewStateRefを最新に保つ
   useEffect(() => {
@@ -571,7 +575,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
           className="absolute left-4 right-20 rounded-lg bg-white/90 px-3 py-2 text-xs text-zinc-600 shadow backdrop-blur-sm"
           style={{ bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))' }}
         >
-          📍 右下のボタンで現在地へ移動 ／ 長押しで新規登録
+          {createSpotHint(isMousePrimary)}
         </div>
       )}
 
