@@ -138,7 +138,7 @@ src/
 | MV-FC | マーカーを押したとき・共有URLで開いたときに、地図を、詳しい表示で隠れない所の中央へ寄せる（ユースケースではない。UC-BM の一部。部品 `MapView` と `SpotDetailSheet` が使う純粋な関数と値 `src/lib/spotDetailLayout.ts`。#44）。下からのシートの高さ（画面の70%）、寄せの縮尺と時間（#44 の前の動きのまま。縮尺16・1.5秒）、覆う所（下の辺。画面の高さの70%）、padding（下の辺だけ。0から地図の箱の高さまでに頭打ち、数でない値は0）、flyTo の中身（center は [経度, 緯度] の順、padding はその回の動きだけ（`retainPadding: false`）、`offset` と `essential` は渡さない）。部品の配線（押した時・共有URLで開いた時に、ピンの先が見える所の中央に来ること、動きを減らす設定で跳ぶこと、押しても一覧を読み直さないこと、位置調整モードの中央のピンがずれないこと、「編集する」で読み直した今の値で編集が始まること）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（#44 の PR の本文と、レビュー 1 回目への対応）。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「操作」 | `behavior/spot/spotDetailLayout.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
-| IS | 画像の掃除（ユースケースではない。仕様は [ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-01〜IS-09。#123）。規則（純な関数 `planImageSweep`）: 今指されている object は消さない（ほかのスポットが指す画像、大小の字だけ違う key を含む）、レビュー 1 回目の必須 1 の10通りの形（`?`・`#`・末尾の `/`・空白・`%5F`・`%2E`・大小の字・`spots//`・`spots/./`・`spots/x/../`）で指される object は、上限が0・5・1000・照らさないのどれでも候補にならないか止まる、猶予（削除1時間・編集で外した24時間・指されたことの無い object 24時間。境の内と外）、変える・消すの写しごとの「時刻 + 猶予」の一番遅いもの（2つのスポットが同じ画像を持つ形・時刻が同じ写し）、作るの写ししか無い key は24時間、写しの URL をゆるく key に直す、置き場の最後の書き込みからも待つ、時刻の読めない object は消さない、止める照らし（公開の URL の下に無い URL・決まった形でない参照・画像が0・指されているのに無い数の上限（数えるだけでは照らさない）・1回100本）。引き直し（`recheckCandidate`）: key で照らし、今の画像・読んだ後の写しが持てば消さない、今の画像に決まった形でない URL があれば止める。流れ（`SweepImagesUseCase`。置き場と DB の参照は偽物）: 数えるだけでは消しも引き直しもしない、消すモードは key の順に引き直してから1本ずつ消し sha256 を返す、引き直しで指されていたら消さない・決まった形でない URL を見つけたら止める・引き直せなければ止める、消せなかった object を数えて続ける、止める照らしで1本も消さない、読めない・設定が無いときは投げる。口（`POST /api/internal/image-sweep`。SDK と Sentry の送る手を偽物にする）: 秘密が無い・短いと404、違うと401（置き場に触れない）、同時の2つ目は409、モードの読み、応答の status（数えるだけは200、消すときの止める照らしと引き直しの止まりは503、消せない・引き直せないは500、読めないは500）、同じ失敗が続いても Sentry には1日1件、stdout の要約と消した key の行、本文と記録に URL・ホスト・bucket・鍵・秘密を出さない。置き場の一覧の頁送りと途中で切れたとき、呼び出しの30秒の時間切れ、消すのは `spots/` の下の1本だけ | `behavior/images/imageSweepPlan.test.ts`、`behavior/images/sweepImages.test.ts`、`behavior/api/imageSweepRoute.test.ts` |
+| IS | 画像の掃除（ユースケースではない。仕様は [ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-01〜IS-09。#123）。規則（純な関数 `planImageSweep`）: 今指されている object は消さない（ほかのスポットが指す画像、大小の字だけ違う key を含む）、レビュー 1 回目の必須 1 の10通りの形（`?`・`#`・末尾の `/`・空白・`%5F`・`%2E`・大小の字・`spots//`・`spots/./`・`spots/x/../`）で指される object は、上限が0・5・1000・照らさないのどれでも候補にならないか止まる、猶予（削除1時間・編集で外した24時間・指されたことの無い object 24時間。境の内と外）、変える・消すの写しごとの「時刻 + 猶予」の一番遅いもの（2つのスポットが同じ画像を持つ形・時刻が同じ写し）、作るの写ししか無い key は24時間（作るの写しは外れた時刻に数えない）、写しの URL をゆるく key に直す、置き場の最後の書き込みからも待つ、時刻の読めない object は消さない、止める照らし（公開の URL の下に無い URL・決まった形でない参照・画像が0・指されているのに無い数の上限（数えるだけでは照らさない）・1回100本）。引き直し（`recheckCandidate`）: key で照らし、今の画像・読んだ後の写しが持てば消さない、今の画像に決まった形でない URL があれば止める。流れ（`SweepImagesUseCase`。置き場と DB の参照は偽物）: 数えるだけでは消しも引き直しもしない、消すモードは key の順に引き直してから1本ずつ消し sha256 を返す、引き直しで指されていたら消さない・決まった形でない URL を見つけたら止める・引き直せなければ止める、消せなかった object を数えて続ける、止める照らしで1本も消さない、読めない・設定が無いときは投げる。口（`POST /api/internal/image-sweep`。SDK と Sentry の送る手を偽物にする）: 秘密が無い・短いと404、違うと401（置き場に触れない）、同時の2つ目は409、モードの読み、応答の status（数えるだけは200、消すときの止める照らしと引き直しの止まりは503、消せない・引き直せないは500、読めないは500）、同じ失敗が続いても Sentry には1日1件、stdout の要約と消した key の行、本文と記録に URL・ホスト・bucket・鍵・秘密を出さない。置き場の一覧の頁送りと途中で切れたとき、呼び出しの30秒の時間切れ、消すのは `spots/` の下の1本だけ | `behavior/images/imageSweepPlan.test.ts`、`behavior/images/sweepImages.test.ts`、`behavior/api/imageSweepRoute.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
@@ -313,12 +313,12 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 27 | 464 |
+| 振る舞いテスト | 27 | 465 |
 | 構造テスト | 8 | 71 |
 | インフラのテスト | 7 | 94 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 6 | 56 |
-| **合計** | **54** | **736**（CIの `pnpm test` では 680 が通り、56 が skipped。結合テストのステップで 56 が 2 回通る） |
+| **合計** | **54** | **737**（CIの `pnpm test` では 681 が通り、56 が skipped。結合テストのステップで 56 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 
