@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Spot } from '@/types/spot';
 import { TIME_SLOTS, RATING_DESCRIPTIONS, CAR_ACCESSIBILITY_OPTIONS } from '@/lib/constants';
 import ImageLightbox from './ImageLightbox';
+import { DETAIL_SHEET_HEIGHT_VH } from '@/lib/spotDetailLayout';
 
 interface SpotDetailSheetProps {
   spot: Spot | null;
@@ -223,7 +224,9 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
-        className="h-[70vh] overflow-y-auto rounded-t-xl"
+        className="overflow-y-auto rounded-t-xl"
+        // 高さは、地図の寄せ (MapView の padding) と同じ値から (#44)
+        style={{ height: `${DETAIL_SHEET_HEIGHT_VH}vh` }}
         showCloseButton={false}
         onEscapeKeyDown={handleSheetEscapeKeyDown}
       >

@@ -11,6 +11,7 @@ import { createSpotHint, readMousePrimary, serverMousePrimary, subscribeMousePri
 import { Spot } from '@/types/spot';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
+import { detailCover, detailPadding, spotFocusOptions } from '@/lib/spotDetailLayout';
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
@@ -31,6 +32,17 @@ async function fetchSpotList(): Promise<{ data: Spot[] | null; error: unknown }>
   }
 }
 
+// スポットへ地図を寄せる (#44)。ピンの先を、詳しい表示 (下からのシート) に覆われていない所の中央に置く。
+// 縮尺・時間・padding の決めと、offset を使わない理由は src/lib/spotDetailLayout.ts
+function focusSpot(map: MapboxMap, spot: { lat: number; lng: number }) {
+  const container = map.getContainer();
+  const padding = detailPadding(
+    { width: container.clientWidth, height: container.clientHeight },
+    detailCover(window.innerHeight),
+  );
+  map.flyTo(spotFocusOptions(spot, padding));
+}
+
 interface MapViewProps {
   initialSpotId?: string | null;
 }
@@ -40,7 +52,10 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const hasInitializedLocationRef = useRef(false); // 位置情報初期化済みフラグ
-  const pendingFlyToRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null); // マップ読み込み後に移動する座標
+  const pendingFlyToRef = useRef<{ lat: number; lng: number } | null>(null); // マップ読み込み後に寄せるスポットの座標
+  // 共有 URL (?spot=) のスポットは、頁を開いた時だけ読む (#44)。マーカーを押すと URL の ?spot= を書き換え、
+  // Next はそれを useSearchParams に伝えて initialSpotId が替わるが、一覧の読み直しと寄せは走らせない
+  const initialSpotIdRef = useRef(initialSpotId);
   const [spots, setSpots] = useState<Spot[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<Spot | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
@@ -93,6 +108,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   useEffect(() => {
     let isMounted = true;
+    const spotIdFromUrl = initialSpotIdRef.current;
     
     const loadSpots = async () => {
       const { data, error } = await fetchSpotList();
@@ -105,24 +121,20 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       if (isMounted) {
         setSpots(data || []);
         
-        // initialSpotIdがある場合、該当スポットを自動選択
-        if (initialSpotId && data) {
-          const targetSpot = data.find((s) => s.id === initialSpotId);
+        // 共有 URL のスポットがある場合、該当スポットを自動選択
+        if (spotIdFromUrl && data) {
+          const targetSpot = data.find((s) => s.id === spotIdFromUrl);
           if (targetSpot) {
             setSelectedSpot(targetSpot);
             setIsDetailOpen(true);
-            // マップが読み込まれた後にアニメーションで移動するため、座標を保持
-            const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng, zoom: 16 };
+            // マップが読み込まれた後にアニメーションで寄せるため、座標を保持
+            const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng };
             pendingFlyToRef.current = flyToTarget;
             
-            // マップが既に読み込まれている場合は即座にflyTo
+            // マップが既に読み込まれている場合は即座に寄せる
             const map = mapRef.current?.getMap();
             if (map && map.isStyleLoaded()) {
-              map.flyTo({
-                center: [flyToTarget.lng, flyToTarget.lat],
-                zoom: flyToTarget.zoom,
-                duration: FLY_TO_DURATION,
-              });
+              focusSpot(map, flyToTarget);
               pendingFlyToRef.current = null;
             }
           }
@@ -135,7 +147,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     return () => {
       isMounted = false;
     };
-  }, [initialSpotId]);
+  }, []);
 
   // 初回起動時に位置情報が許可されていれば現在地に移動
   // ただし、initialSpotIdが指定されている場合はスキップ（スポット位置を優先）
@@ -216,6 +228,10 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     setSelectedSpot(spot);
     setIsDetailOpen(true);
     updateUrlSpotParam(spot.id);
+    // 押したスポットへ寄せる (#44)。前は、URL の書き換えで上の一覧の effect が走り直し、一覧を読み直してから
+    // 画面の中央 (詳しい表示の下) へ飛んでいた
+    const map = mapRef.current?.getMap();
+    if (map) focusSpot(map, spot);
   };
 
   // マップ長押し（デスクトップ右クリック対応）
@@ -400,14 +416,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
-      // 保留中のflyToがあれば実行
+      // 保留中の寄せがあれば実行
       if (pendingFlyToRef.current) {
-        const target = pendingFlyToRef.current;
-        map.flyTo({
-          center: [target.lng, target.lat],
-          zoom: target.zoom,
-          duration: FLY_TO_DURATION,
-        });
+        focusSpot(map, pendingFlyToRef.current);
         pendingFlyToRef.current = null;
       }
     };
@@ -425,14 +436,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
-      // 保留中のflyToがあれば実行
+      // 保留中の寄せがあれば実行
       if (pendingFlyToRef.current) {
-        const target = pendingFlyToRef.current;
-        map.flyTo({
-          center: [target.lng, target.lat],
-          zoom: target.zoom,
-          duration: FLY_TO_DURATION,
-        });
+        focusSpot(map, pendingFlyToRef.current);
         pendingFlyToRef.current = null;
       }
     }
