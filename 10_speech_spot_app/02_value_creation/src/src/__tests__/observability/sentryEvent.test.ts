@@ -248,9 +248,11 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
 
   it('外の者が何を続けても、本物の想定外の誤りは alert=p2 で届く (#88 のレビュー 1 回目の必須 2)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const realNow = Date.now.bind(Date);
+    // 基準の時刻は固定する。流す時刻に頼ると、23 時台 (UTC) に流したとき外の者の 1 時間が 0 時 (UTC) をまたぎ、
+    // 1 日の上限が数え直されて落ちた (#141)。10:30 にするのは、1 時間の間に時の境 (11:00) を含め、日の境を含まないため
+    const T0 = Date.UTC(2026, 11, 19, 10, 30, 0);
     let offset = 0;
-    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    vi.spyOn(Date, 'now').mockImplementation(() => T0 + offset);
     const request = { path: '/', method: 'POST', headers: {} };
     const context = { routerKind: 'App Router', routePath: '/', routeType: 'action', revalidateReason: undefined } as const;
 
