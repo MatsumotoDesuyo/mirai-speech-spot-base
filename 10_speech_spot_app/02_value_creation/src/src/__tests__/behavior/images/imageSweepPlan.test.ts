@@ -128,6 +128,16 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(after.counts).toMatchObject({ candidatesDeleted: 1, candidatesRemoved: 0, candidatesNeverReferenced: 0 });
     });
 
+    it('IS-02: 作って 2 時間のスポットを削除しても、削除から 1 時間で候補になる (作るの写しは、外れた時刻ではない)', () => {
+      const key = 'spots/1766500000000-young.jpg';
+      const result = plan([obj(LIVE, 99 * HOUR), obj(key, 2 * HOUR)], {
+        currentUrls: [url(LIVE)],
+        historyRefs: [hist(key, 2 * HOUR, 'INSERT'), hist(key, IMAGE_SWEEP_GRACE_MS.deleted, 'DELETE')],
+      });
+
+      expect(result.candidates).toEqual([{ key, reason: 'deleted' }]);
+    });
+
     it('IS-03: 編集で外した画像は、写し (UPDATE) から 24 時間で候補になる (場面 2)', () => {
       const key = 'spots/1766500000000-removed.jpg';
       const objects = [obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)];
