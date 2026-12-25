@@ -149,6 +149,10 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', input), [])).resolves.toBeNull();
       await repo.delete(id);
       await expect(repo.update(Spot.forUpdate(id, input), [])).resolves.toBeNull(); // もう消した id
+      // 今ある画像を送っても null (消されたスポットを開いたままの画面は、たいてい画像を持つ。行が無いことを、画像の照らしより先に見る。#121・#123 のレビュー 1 回目の推奨 2)
+      const [image] = newSpot().toInsertRecord().images as string[];
+      await expect(repo.update(Spot.forUpdate(id, { ...input, images: [image] }), [image])).resolves.toBeNull();
+      await expect(repo.update(Spot.forUpdate('00000000-0000-4000-8000-000000000000', { ...input, images: [image] }), [image])).resolves.toBeNull();
       await expect(repo.update(Spot.forUpdate('not-a-uuid', input), [])).rejects.toThrow('データベースの更新に失敗しました');
       const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
       expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
@@ -210,6 +214,25 @@ describe.skipIf(!hasTestDb)('MySQL のリポジトリ (結合)', () => {
       // 変えた後は、外した a を今ある画像として送ると拒む (開いたままの古い画面)
       await expect(repo.update(edit([a, b]), [a, b])).resolves.toBe('images-changed');
       expect(await repo.findAllForMap()).toEqual([after]);
+    });
+
+    it('変える: 今ある画像を並べ替えるだけの保存も変える (今ある画像は今の行の一部であればよく、順は問わない。#123 のレビュー 1 回目の推奨 1)', async () => {
+      const repo = getSpotRepository();
+      const a = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const b = 'https://r2.example.com/spots/1712345678901-写真 テスト.jpg';
+      const { id } = await repo.insert(newSpot()); // 画像は [a, b]
+      const [before] = await repo.findAllForMap();
+      expect(before.images).toEqual([a, b]);
+
+      const reordered = Spot.forUpdate(id, {
+        title: before.title, description: null, rating: 7, lat: before.lat, lng: before.lng, carAccessibility: 'brief_stop',
+        bestTime: before.best_time ?? [], audienceAttributes: before.audience_attributes ?? [], images: [b, a],
+      });
+      await expect(repo.update(reordered, [b, a])).resolves.toEqual({ id });
+
+      const [after] = await repo.findAllForMap();
+      expect(after.images).toEqual([b, a]);
+      expect((await rows<RowDataPacket>("SELECT snapshot FROM spot_history WHERE operation = 'UPDATE'")).map((r) => r.snapshot)).toEqual([before]);
     });
 
     it('変える: 行の鍵を待つ間に画像が外されると、何も変えずに images-changed。UPDATE の履歴は無い (同時の編集。#123)', async () => {

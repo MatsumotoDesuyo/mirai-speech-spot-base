@@ -596,6 +596,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
             setNewSpotLocation(null);
             setEditingSpot(null);
             setAdjustedLocationForForm(null);
+            // 保存せずに閉じたときも一覧を読み直す (#123)。画像が変わっていたと拒まれた (UC-US-E05) 後に閉じて開き直すと、
+            // 詳しい表示と編集の画面が、今の画像で開く (編集の画面の今ある画像は、この一覧の行から来る)
+            fetchSpots();
           }
         }}
         initialLocation={newSpotLocation}
