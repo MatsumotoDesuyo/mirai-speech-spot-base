@@ -21,9 +21,11 @@ interface SpotDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit?: (spot: Spot) => void;
+  /** 「編集する」の後、今の値を読み直している間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1) */
+  editPending?: boolean;
 }
 
-export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: SpotDetailSheetProps) {
+export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, editPending = false }: SpotDetailSheetProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -408,6 +410,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
               <Button
                 variant="outline"
                 className="w-full"
+                disabled={editPending}
                 onClick={() => onEdit(spot)}
               >
                 <Edit size={16} className="mr-2" />

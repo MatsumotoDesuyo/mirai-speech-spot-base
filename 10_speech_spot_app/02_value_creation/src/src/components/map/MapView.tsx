@@ -61,6 +61,11 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSpot, setEditingSpot] = useState<Spot | null>(null);
+  // 「編集する」の読み直しを待っている間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1)
+  const [isEditLoading, setIsEditLoading] = useState(false);
+  const editLoadingRef = useRef(false);
+  // 詳しい表示に今出ているスポットの id (閉じていれば null)。読み直しを待つ間に、閉じたか別のスポットに替えたかを見る
+  const shownSpotIdRef = useRef<string | null>(null);
   const [newSpotLocation, setNewSpotLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [viewState, setViewState] = useState({
@@ -77,6 +82,10 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 下の案内の帯の文を、端末の主の入力 (マウスか、touch か) で出し分ける。入力が替われば追う (#27。src/lib/createSpotHint.ts)
   const isMousePrimary = useSyncExternalStore(subscribeMousePrimary, readMousePrimary, serverMousePrimary);
+
+  useEffect(() => {
+    shownSpotIdRef.current = isDetailOpen && selectedSpot ? selectedSpot.id : null;
+  }, [isDetailOpen, selectedSpot]);
 
   // viewStateRefを最新に保つ
   useEffect(() => {
@@ -298,13 +307,33 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   }, []);
 
   // 編集ボタンクリック
-  const handleEditSpot = (spot: Spot) => {
+  // 編集の初めの値は、「編集する」を押した時に一覧を読み直した、そのスポットの今の値にする (#44 のレビュー 1 回目の推奨 1)。
+  // ピンを押しても一覧を読み直さないので、詳しい表示の値は、頁を開いた時か前に閉じた時のものでありうる。保存は全部の項目を
+  // 上書きするので、古い値で編集を始めると、その間のほかの人の変更を黙って戻しうる。読み直しでは地図を寄せない。
+  // 読み直しに失敗したとき・一覧に無いとき (消された) は、詳しい表示の値で開く (前の、押した時の読み直しに失敗したときと同じ)
+  const openEditorWithLatest = async (spot: Spot) => {
+    if (editLoadingRef.current) return;
+    editLoadingRef.current = true;
+    setIsEditLoading(true);
+    const { data, error } = await fetchSpotList();
+    editLoadingRef.current = false;
+    setIsEditLoading(false);
+    if (error || !data) {
+      console.error('Error fetching spots:', JSON.stringify(error, null, 2));
+    } else {
+      setSpots(data);
+    }
+    // 待つ間に詳しい表示を閉じたか、別のスポットに替えたときは、編集の画面を開かない
+    if (shownSpotIdRef.current !== spot.id) return;
     setIsDetailOpen(false);
     setSelectedSpot(null);
-    setEditingSpot(spot);
+    setEditingSpot(data?.find((s) => s.id === spot.id) ?? spot);
     setNewSpotLocation(null);
     setAdjustedLocationForForm(null);
     setIsFormOpen(true);
+  };
+  const handleEditSpot = (spot: Spot) => {
+    void openEditorWithLatest(spot);
   };
 
   // 位置調整モード開始（SpotFormSheetからのコールバック）
@@ -591,6 +620,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
         open={isDetailOpen}
         onOpenChange={handleDetailClose}
         onEdit={handleEditSpot}
+        editPending={isEditLoading}
       />
 
       {/* スポット投稿フォーム */}
