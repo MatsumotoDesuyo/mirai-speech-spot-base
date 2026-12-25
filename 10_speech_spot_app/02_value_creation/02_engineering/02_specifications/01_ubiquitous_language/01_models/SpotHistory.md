@@ -19,3 +19,4 @@
 ## 不変条件
 - SpotHistory は書き込み専用（Append Only）。更新・削除はされない。
 - snapshot には変更時点での Spot の完全なデータが含まれる。
+- snapshot の画像の URL は字のまま残す。画像の掃除が置き場から消した後は、消えた object を指しうる (MO の決め M3。#123。[ImageManagement](../../../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」)。

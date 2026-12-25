@@ -3,7 +3,7 @@
  *
  * 振る舞いのテストは、この取り出し口を偽物に差し替えて動くので、取り出し口の本物はここで留める:
  * - import の時には DB の pool を作らない (build と health は DB に触れない)
- * - 3 つの口が、それぞれ正しいリポジトリを返す
+ * - 4 つの口が、それぞれ正しいリポジトリを返す (画像の参照の読みは #123)
  * - pool は、DB の接続の 5 つの環境変数の値で、最初の 1 回だけ作る (本数 5)
  * - pool.ts のモジュールが 2 つあっても、pool はプロセスに 1 つ (Next の build は Route Handler と Server Action の組で、
  *   モジュールを別々に持つ。組ごとに pool ができると、接続が 10 本まで開く。#77 のレビュー 1 回目の必須 1)
@@ -13,6 +13,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { MySqlSpotRepository } from '@/infrastructure/repositories/MySqlSpotRepository';
 import { MySqlApiKeyRepository } from '@/infrastructure/repositories/MySqlApiKeyRepository';
 import { MySqlApiAccessLogRepository } from '@/infrastructure/repositories/MySqlApiAccessLogRepository';
+import { MySqlImageReferenceRepository } from '@/infrastructure/repositories/MySqlImageReferenceRepository';
 
 const { createPool, fakePool, connectionHandlers } = vi.hoisted(() => {
   const connectionHandlers: Array<(c: unknown) => void> = [];
@@ -39,16 +40,18 @@ describe('リポジトリの取り出し口', () => {
     expect(createPool).not.toHaveBeenCalled();
   });
 
-  it('3 つの口が、それぞれのリポジトリを返す', () => {
+  it('4 つの口が、それぞれのリポジトリを返す', () => {
     expect(entry.getSpotRepository()).toBeInstanceOf(MySqlSpotRepository);
     expect(entry.getApiKeyRepository()).toBeInstanceOf(MySqlApiKeyRepository);
     expect(entry.getApiAccessLogRepository()).toBeInstanceOf(MySqlApiAccessLogRepository);
+    expect(entry.getImageReferenceRepository()).toBeInstanceOf(MySqlImageReferenceRepository);
   });
 
   it('pool は DB の接続の 5 つの値で、最初の 1 回だけ作る (本数 5)', () => {
     entry.getSpotRepository();
     entry.getApiKeyRepository();
     entry.getApiAccessLogRepository();
+    entry.getImageReferenceRepository();
 
     expect(createPool).toHaveBeenCalledTimes(1);
     expect(createPool).toHaveBeenCalledWith(expect.objectContaining({

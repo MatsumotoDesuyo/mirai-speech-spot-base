@@ -31,6 +31,7 @@ Campaign Staff (Supporter)
 - **When:** スポットが更新される（既存画像URLリスト + 新規画像URLリストを含む）
 - **Then:**
   - `images` 配列が新しい構成・順序で保存される
+  - 外した画像は、ほかのスポットが指していなければ、外してから24時間後の掃除で置き場から消える（[ImageManagement](../../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-03。#123）。消すモードに切り替わるまでは、掃除は数えるだけで消さない
 
 ---
 

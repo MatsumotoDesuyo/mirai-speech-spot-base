@@ -40,6 +40,9 @@ DB は platform (my-server) の MySQL 8.4 の database `speech_spots` (既定の
 
 索引: `idx_spot_history_spot_id (spot_id)`。
 
+- 写しの中の画像の URL は、字のまま残す (MO の決め M3。#123)。画像の掃除 ([ImageManagement](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」) は、どのスポットからも指されなくなった画像の object を消すので、写しの URL は、消えた object を指しうる。掃除は、外れた時刻と操作を、この表の写しから読む (`MySqlImageReferenceRepository`。読むだけ)。
+- 下の「手で変えるとき」のとおり、手で `spots` の画像を変えるときも写しを書く。写しを書かずに画像を外すと、掃除は外した時刻を知らず、そのスポットでその画像を持つ一番新しい写しの時刻 (作った時か、前の編集の時) から 24 時間で消す (その画像を持つ写しが 1 つも無ければ、上がってから 24 時間)。外してから 24 時間より早く消しうる。
+
 ## Table: `api_keys`（APIキー管理）
 外部APIアクセス用のAPIキーを管理する。
 
@@ -167,5 +170,6 @@ COMMIT;
 - 履歴の写しの中の画像の URL は、書き換えると MO が決めた (my-server#1214。このアプリの #48 の issuecomment-7362527602 の 2)。2 と 4 の道具は、旗が無くても履歴の中も替える (替えた見込みで比べる)。
 
 ## 戻すとき
+- **DB を dump から戻すときは、その前に画像の掃除を止める** (環境変数 `IMAGE_SWEEP_MODE` を外すか、platform のタイマーを止める。#123)。古い dump に戻すと、その後に作られたスポットの画像が「どこからも指されたことの無い object」に見え、次の回で消える。
 - 定義のファイルは revert。当てた DB は、表を落とす (データを失う。platform の dump を取ってから、MO の承認で行う)。
 - 切り替えの後に MySQL に書かれた行は、Supabase には無い。アプリを Supabase の版に戻すときは、その行を手で移す。前の DB (Supabase) は止まっている (Free の自動の止まり。platform が段 1 (2026-12-19) で確かめた)。戻すには platform が起こし直す必要があり、段 2 (2027-01-02 以降) で消した後は、この道は無い (my-server#1297)。

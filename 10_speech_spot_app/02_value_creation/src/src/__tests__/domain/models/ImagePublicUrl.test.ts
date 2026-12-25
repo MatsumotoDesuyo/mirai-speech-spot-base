@@ -123,4 +123,17 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       }
     });
   });
+
+  describe('keyOf: 置き場の key (#123 の掃除)', () => {
+    it('下にある URL は、公開の URL + / の後ろの字を、直さずに返す。下に無ければ null', () => {
+      const base = ImagePublicUrl.parse('https://r2.example.com/')!;
+      expect(base.keyOf('https://r2.example.com/spots/1766400000000-a.jpg')).toBe('spots/1766400000000-a.jpg');
+      expect(base.keyOf('https://r2.example.com/spots/写真 テスト%20.jpg')).toBe('spots/写真 テスト%20.jpg');
+      expect(base.keyOf('https://r2.example.com//spots/a.jpg')).toBe('/spots/a.jpg');
+      expect(ImagePublicUrl.parse('https://cdn.example.com/images')!.keyOf('https://cdn.example.com/images/spots/a.jpg')).toBe('spots/a.jpg');
+      for (const value of ['https://images.example.org/spots/a.jpg', 'https://r2.example.com', 'https://r2.example.com/', 1, null]) {
+        expect(base.keyOf(value)).toBeNull();
+      }
+    });
+  });
 });

@@ -9,10 +9,12 @@
 import type { ISpotRepository } from '../../domain/repositories/ISpotRepository';
 import type { IApiKeyRepository } from '../../domain/repositories/IApiKeyRepository';
 import type { IApiAccessLogRepository } from '../../domain/repositories/IApiAccessLogRepository';
+import type { IImageReferenceRepository } from '../../domain/repositories/IImageReferenceRepository';
 import { getPool } from '../db/pool';
 import { MySqlSpotRepository } from './MySqlSpotRepository';
 import { MySqlApiKeyRepository } from './MySqlApiKeyRepository';
 import { MySqlApiAccessLogRepository } from './MySqlApiAccessLogRepository';
+import { MySqlImageReferenceRepository } from './MySqlImageReferenceRepository';
 
 export function getSpotRepository(): ISpotRepository {
   return new MySqlSpotRepository(getPool());
@@ -24,4 +26,9 @@ export function getApiKeyRepository(): IApiKeyRepository {
 
 export function getApiAccessLogRepository(): IApiAccessLogRepository {
   return new MySqlApiAccessLogRepository(getPool());
+}
+
+/** 画像の参照の読み (#123 の掃除。読むだけ) */
+export function getImageReferenceRepository(): IImageReferenceRepository {
+  return new MySqlImageReferenceRepository(getPool());
 }

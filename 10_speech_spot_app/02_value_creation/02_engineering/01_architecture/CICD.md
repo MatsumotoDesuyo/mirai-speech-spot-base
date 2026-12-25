@@ -145,7 +145,7 @@ platform（my-server）の上で動かすためのイメージ（#60）。PRで�
 
 ### 起動の時の環境変数（秘密）
 
-[Deployment.md](./Deployment.md) の環境変数一覧のうち、スコープが Server の7つ（`R2_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`R2_BUCKET_NAME`・`PASSCODE`・`ADMIN_PASSWORD`・`API_ADMIN_PASSCODE`）を、起動の時に環境変数で渡す。buildには要らないので、buildの引数にしない（イメージに入れない）。
+[Deployment.md](./Deployment.md) の環境変数一覧のうち、スコープが Server の7つ（`R2_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`R2_BUCKET_NAME`・`PASSCODE`・`ADMIN_PASSWORD`・`API_ADMIN_PASSCODE`）を、起動の時に環境変数で渡す。buildには要らないので、buildの引数にしない（イメージに入れない）。画像の掃除の2つ（`IMAGE_SWEEP_TOKEN`・`IMAGE_SWEEP_MODE`。#123）も同じく起動の時に渡す（下の「画像の掃除の口」）。
 
 #### DBの接続の5つ（platformのMySQL。#72）
 
@@ -212,6 +212,33 @@ platformが、コンテナの起動の後と常時に、HTTPのstatusで確か�
 - **見ないもの:** DB・R2・Mapboxに届くか。外のサービスの不調は、直前のタグに戻しても直らず、戻しと通知を無駄に起こすため
 - **platformへの宣言:** 道は `/api/health`（末尾の `/` 無し）で書く。`/api/health/` は308（転送）を返し、platformは200だけを成功とするので、失敗になる
 - Next.js 16.4は、route handlerの応答を `Accept-Encoding` に合わせて圧縮する。statusは変わらない
+
+### 画像の掃除の口（#123）
+
+platformのタイマーが毎時叩く、定期処理の口（platformとの契約の「可視性」の、定期処理の「HTTP エンドポイント」の形。2xxが成功、400以上が失敗）。何を消すかの規則は [ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」。
+
+| 項目 | 内容 |
+|:---|:---|
+| 道 | `POST /api/internal/image-sweep`（`src/app/api/internal/image-sweep/route.ts`） |
+| 秘密 | `Authorization: Bearer <IMAGE_SWEEP_TOKEN>`。秘密が設定されていない（32字より短いを含む）ときは404（口は無いのと同じ）。無い・違う頼みは401で、置き場にもDBにも触れない（比べは時間を一定にする） |
+| 同時 | 同じプロセスで同時に2つは走らない（2つ目は409） |
+| モード | `IMAGE_SWEEP_MODE` が `delete` のときだけ消す。無い・ほかの値は数えるだけ（置き場にもDBにも書かない） |
+
+- **失敗の定義:**
+  - 数えるだけ: 流せたら200。止める照らしに当たっても200で、本文と記録に当たった照らしを出す（数えるだけの間に、毎時の失敗で知らせが鳴り続けないように。PMの決め P3 の案）
+  - 消す: 止める照らしに当たったか、消す直前の引き直しで決まった形でない参照を見つけて止めたら503（その回はそれ以上消さない）。消せなかったobjectがあるか、消す直前の引き直しでDBを読めなかったか、消しが時間切れになってその回を止めたら500。ほかは200
+  - どちらのモードでも、置き場（R2）の一覧かDBを読めない、画像の公開のURLが無いときは500。stdoutに `[POST /api/internal/image-sweep] 想定外の誤り (image-sweep): <名前> (code: <code>)` の1行（毎回）と、Sentryへの送り（UTCの1日に1件まで。同じ失敗が毎時続いても、本物の想定外の誤りの1日の枠を食わないように。`alert=p2` は付けない。知らせはplatformのタイマーの見張りが出すので、2つにしない）
+- **出すもの:** stdoutに要約の1行（`[POST /api/internal/image-sweep] mode=… listed=… referencedObjects=… missingReferenced=… … candidates=… aborts=… deleted=… failed=… uncertain=… deletedKeysSha256=… ms=…`）と、消したときは消したkeyの1行（`… 消した key: spots/… spots/…`。PMの決め P4）。消しが時間切れになったときは、そのkeyを消したkeyの行とsha256に入れず、`… 消えたか分からない key (消しが時間切れ。この回はここで止めた): spots/…` の1行に出す。どの行もホストとbucketを含まない。#25の後に上がったkeyは乱数の名で、#25の前のobjectの元のファイルの名を持ちうるkeyは、消すモードに切り替える前に無くなる前提（[ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「消すモードに切り替える前に確かめること」）。応答の本文は数と、消したkeyの並びのsha256だけ。画像のURL・ホスト・bucket・鍵・秘密は、どこにも出さない
+- **置き場の操作:** `spots/` の頭の一覧（`ListObjectsV2`。続きの印で頁送り）と、1本ずつの消し（`DeleteObject`）だけ。どちらも1回30秒で時間切れにする（答えが返らないまま、同時の守りが立ち続けないように）。消しが時間切れになったら、その回はそこで止める（1本ごとに30秒を待ち続けない。#123 の PR-B のレビュー 2 回目）。まとめて消す命令とbucketの設定には触れない。アプリのR2の鍵が一覧と消しをできるかはplatformが確かめる（頼みは my-server#1101 の 8048334020 の1）
+- **起動の時の環境変数（platformが入れる）:**
+
+| 変数名 | 中身 | 秘密 |
+|:---|:---|:---|
+| `IMAGE_SWEEP_TOKEN` | 口の秘密（32字以上） | **はい** |
+| `IMAGE_SWEEP_MODE` | `delete` で消す。無ければ数えるだけ（初めは入れない） | いいえ |
+
+- DBを dump から戻すときは、その前に掃除を止める（`IMAGE_SWEEP_MODE` を外すかタイマーを止める。[DatabaseSchema.md](./DatabaseSchema.md) の「戻すとき」）
+- 値は、このrepo（public）に書かない。名前を変えるときは、platformに `to-platform` のIssueで知らせる
 
 ### 手元で試す
 
