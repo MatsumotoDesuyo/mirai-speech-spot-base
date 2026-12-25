@@ -115,6 +115,12 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* 詳しい表示の左の帯を開いている間は、地図の左下の Mapbox の印を帯の右へ寄せる (#43)。帯の幅は MapView が --detail-sidebar-width で渡す。
+   mapbox-gl.css (層の外) の .mapboxgl-ctrl-bottom-left { left: 0 } に勝つよう、@layer の外に置く */
+[data-detail-sidebar-open] .mapboxgl-ctrl-bottom-left {
+  left: var(--detail-sidebar-width);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
