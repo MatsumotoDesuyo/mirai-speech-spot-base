@@ -20,9 +20,9 @@ const FLY_TO_DURATION = 1500; // flyToアニメーションの時間（ミリ秒
 
 // スポット一覧を、サーバーの API (GET /api/spots) から読む (#73。ブラウザは DB を直に読まない)。
 // 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)
-async function fetchSpotList(): Promise<{ data: Spot[] | null; error: unknown }> {
+async function fetchSpotList(signal?: AbortSignal): Promise<{ data: Spot[] | null; error: unknown }> {
   try {
-    const res = await fetch('/api/spots', { cache: 'no-store' });
+    const res = await fetch('/api/spots', { cache: 'no-store', signal });
     if (!res.ok) {
       return { data: null, error: { status: res.status } };
     }
@@ -63,9 +63,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const [editingSpot, setEditingSpot] = useState<Spot | null>(null);
   // 「編集する」の読み直しを待っている間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1)
   const [isEditLoading, setIsEditLoading] = useState(false);
-  const editLoadingRef = useRef(false);
-  // 詳しい表示に今出ているスポットの id (閉じていれば null)。読み直しを待つ間に、閉じたか別のスポットに替えたかを見る
-  const shownSpotIdRef = useRef<string | null>(null);
+  // 待っている読み直しの取り消しの手。詳しい表示を閉じた時とマーカーを押した時に取り消す (#44 のレビュー 2 回目の推奨 1・任意 1)。
+  // 取り消した読み直しの答えでは、編集の画面を開かない (閉じてから同じスポットを開き直しても開かない)
+  const editRequestRef = useRef<AbortController | null>(null);
   const [newSpotLocation, setNewSpotLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [viewState, setViewState] = useState({
@@ -82,10 +82,6 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 下の案内の帯の文を、端末の主の入力 (マウスか、touch か) で出し分ける。入力が替われば追う (#27。src/lib/createSpotHint.ts)
   const isMousePrimary = useSyncExternalStore(subscribeMousePrimary, readMousePrimary, serverMousePrimary);
-
-  useEffect(() => {
-    shownSpotIdRef.current = isDetailOpen && selectedSpot ? selectedSpot.id : null;
-  }, [isDetailOpen, selectedSpot]);
 
   // viewStateRefを最新に保つ
   useEffect(() => {
@@ -232,8 +228,16 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     );
   }, []);
 
+  // 「編集する」の読み直しを待っていれば取り消し、ボタンを押せる形に戻す (#44 のレビュー 2 回目の推奨 1・任意 1)
+  const cancelEditRequest = () => {
+    editRequestRef.current?.abort();
+    editRequestRef.current = null;
+    setIsEditLoading(false);
+  };
+
   // ピンクリック
   const handleMarkerClick = (spot: Spot) => {
+    cancelEditRequest();
     setSelectedSpot(spot);
     setIsDetailOpen(true);
     updateUrlSpotParam(spot.id);
@@ -312,19 +316,20 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   // 上書きするので、古い値で編集を始めると、その間のほかの人の変更を黙って戻しうる。読み直しでは地図を寄せない。
   // 読み直しに失敗したとき・一覧に無いとき (消された) は、詳しい表示の値で開く (前の、押した時の読み直しに失敗したときと同じ)
   const openEditorWithLatest = async (spot: Spot) => {
-    if (editLoadingRef.current) return;
-    editLoadingRef.current = true;
+    if (editRequestRef.current) return;
+    const request = new AbortController();
+    editRequestRef.current = request;
     setIsEditLoading(true);
-    const { data, error } = await fetchSpotList();
-    editLoadingRef.current = false;
+    const { data, error } = await fetchSpotList(request.signal);
+    // 待つ間に詳しい表示を閉じたか、マーカーを押したとき (取り消した) は、編集の画面を開かない
+    if (editRequestRef.current !== request) return;
+    editRequestRef.current = null;
     setIsEditLoading(false);
     if (error || !data) {
       console.error('Error fetching spots:', JSON.stringify(error, null, 2));
     } else {
       setSpots(data);
     }
-    // 待つ間に詳しい表示を閉じたか、別のスポットに替えたときは、編集の画面を開かない
-    if (shownSpotIdRef.current !== spot.id) return;
     setIsDetailOpen(false);
     setSelectedSpot(null);
     setEditingSpot(data?.find((s) => s.id === spot.id) ?? spot);
@@ -399,6 +404,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 詳細シート閉じた後のリフレッシュ
   const handleDetailClose = () => {
+    cancelEditRequest();
     setIsDetailOpen(false);
     setSelectedSpot(null);
     updateUrlSpotParam(null);
