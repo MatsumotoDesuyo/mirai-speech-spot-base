@@ -4,7 +4,8 @@
  *
  * 留めるもの: 履歴は本物のリポジトリ (MySqlSpotRepository) の作る・変える・消すで書く。
  * - spots の今の画像と、履歴の写しの画像 (時刻と操作) を、1 つの読みの取引で読む。日本語・空白の URL も字のまま
- * - 引き直し (isReferencedSince): 今の行が指すか、読んだ後に書いた写しが持つか (字のまま。大小の違う字は別)
+ * - 引き直しの読み (readReferencesSince): 今の画像と、読んだ時刻以後の写しの URL。決まった形でない URL が読んだ後に入ると、
+ *   掃除は引き直しで止まって消さない (#123 のレビュー 1 回目の必須 1)
  * - 掃除の流れ: 場面 1 (削除) は 1 時間、場面 2 (編集で外す) は 24 時間、場面 3・4 (指されたことが無い) は 24 時間の後に候補になり、
  *   ほかのスポットが指す画像は消さない。置き場は偽物 (消した key を記録する)
  */
@@ -101,7 +102,7 @@ describe.skipIf(!hasTestDb)('画像の参照の読みと掃除 (結合、MySQL)'
     expect(updateRef.createdAtMs).toBe(Date.parse(`${String(h.created_at).replace(' ', 'T')}Z`));
   });
 
-  it('isReferencedSince: 今の行が指せば真。読んだ後に書いた写しが持てば真。前の写しだけなら偽 (字のまま)', async () => {
+  it('readReferencesSince: 今の画像の URL と、読んだ時刻以後の写しの URL を、字のまま読む', async () => {
     const spots = getSpotRepository();
     const refs = getImageReferenceRepository();
     const a = url('spots/1766400000000-a.jpg');
@@ -110,16 +111,42 @@ describe.skipIf(!hasTestDb)('画像の参照の読みと掃除 (結合、MySQL)'
     await spots.update(edit(id, [a]), [a, b]); // b を外した写し (読む前)
     const { readAt } = await refs.readSnapshot();
 
-    expect(await refs.isReferencedSince([a], readAt)).toBe(true); // 今の行が指す
-    expect(await refs.isReferencedSince([b], readAt)).toBe(false); // 読む前の写しだけ
-    expect(await refs.isReferencedSince([a.replace('-a.jpg', '-A.jpg')], readAt)).toBe(false); // 大小の違う字は別
-    expect(await refs.isReferencedSince([], readAt)).toBe(false);
+    expect(await refs.readReferencesSince(readAt)).toEqual({ currentUrls: [a], historyUrls: [] }); // 読む前の写しは入らない
 
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await spots.update(edit(id, [a, b]), [a]); // 読んだ後に b を戻して、また外す (写しが 2 つ書かれる)
-    await spots.update(edit(id, [a]), [a, b]);
-    expect(await refs.isReferencedSince([b], readAt)).toBe(true); // 読んだ後の写しが持つ
-    expect(await refs.isReferencedSince(['https://r2.example.com/spots/none.jpg', b], readAt)).toBe(true); // どれか 1 つ
+    await spots.update(edit(id, [a, `${b}?v=1`]), [a]); // 読んだ後に、b を決まった形でない形で足して、また外す
+    await spots.update(edit(id, [a]), [a, `${b}?v=1`]);
+    const since = await refs.readReferencesSince(readAt);
+    expect(since.currentUrls).toEqual([a]);
+    expect(since.historyUrls.sort()).toEqual([a, a, `${b}?v=1`].sort()); // 読んだ後の写し 2 つ (変える前の行)
+  });
+
+  it('掃除: 読んだ後に、外して 25 時間たった画像を決まった形でない形 (?v=1) で足すと、引き直しが止めて消さない (必須 1。消すモード)', async () => {
+    const spots = getSpotRepository();
+    const real = getImageReferenceRepository();
+    const keep = 'spots/1766400000000-keep.jpg';
+    const target = 'spots/1766400000001-target.jpg';
+    const { id } = await spots.insert(newSpot([url(keep), url(target)]));
+    await spots.update(edit(id, [url(keep)]), [url(keep), url(target)]); // target を外す
+    // 読みの直後に、ほかの人が target を ?v=1 の形で足す (消す直前の引き直しの前)
+    const refs = {
+      readSnapshot: async () => {
+        const snapshot = await real.readSnapshot();
+        await spots.update(edit(id, [url(keep), `${url(target)}?v=1`]), [url(keep)]);
+        return snapshot;
+      },
+      readReferencesSince: (since: string) => real.readReferencesSince(since),
+    };
+    const store = new FakeStore([keep, target].map((key) => ({ key, lastModifiedMs: Date.now() - 48 * HOUR })));
+    const result = await new SweepImagesUseCase(refs, store, BASE, 'delete', () => Date.now() + 25 * HOUR).execute();
+
+    expect(result.aborts).toEqual([]); // 読んだ時点では決まった形の参照だけ
+    expect(result.recheckStopped).toBe(true);
+    expect(store.deleted).toEqual([]);
+    // 次の回は、決まった形でない参照で止まる
+    const next = await new SweepImagesUseCase(real, store, BASE, 'delete', () => Date.now() + 25 * HOUR).execute();
+    expect(next.aborts).toEqual(['noncanonical-reference']);
+    expect(store.deleted).toEqual([]);
   });
 
   it('掃除: 場面 1〜4 の猶予のとおりに候補になり、ほかのスポットが指す画像は消さない (消すモード、置き場は偽物)', async () => {

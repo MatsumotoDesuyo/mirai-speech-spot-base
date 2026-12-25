@@ -74,7 +74,13 @@ describe('画像の掃除の流れ (SweepImagesUseCase)', () => {
 
     expect(store.calls).toEqual(['list']);
     expect(refs.rechecks).toEqual([]);
-    expect(result).toMatchObject({ mode: 'count', aborts: [], recheckFailed: false, deletedKeys: [] });
+    expect(result).toMatchObject({
+      mode: 'count',
+      aborts: [],
+      recheckFailed: false,
+      recheckStopped: false,
+      deletedKeys: [],
+    });
     expect(result.counts).toMatchObject({
       listed: 3,
       referencedObjects: 1,
@@ -89,32 +95,39 @@ describe('画像の掃除の流れ (SweepImagesUseCase)', () => {
     const result = await run('delete');
 
     expect(store.calls).toEqual(['list', `delete ${ORPHAN_A}`, `delete ${ORPHAN_B}`]);
-    expect(refs.rechecks).toEqual([
-      { urls: [url(ORPHAN_A)], since: '2026-12-25 12:00:00.000000' },
-      { urls: [url(ORPHAN_B)], since: '2026-12-25 12:00:00.000000' },
-    ]);
+    expect(refs.rechecks).toEqual(['2026-12-25 12:00:00.000000', '2026-12-25 12:00:00.000000']); // 候補ごとに、読んだ時刻以後を読み直す
     expect(result.deletedKeys).toEqual([ORPHAN_A, ORPHAN_B]);
     expect(result.deletedKeysSha256).toBe(sha256OfKeys([ORPHAN_A, ORPHAN_B]));
     expect(result.deletedKeysSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(result.counts).toMatchObject({ deleted: 2, skippedRecheck: 0, failed: 0 });
   });
 
-  it('IS-06: 引き直しで、読んだ後に指された (か、その URL を持つ写しが書かれた) object は消さない', async () => {
-    refs.referencedSince.add(url(ORPHAN_A));
+  it('IS-06: 引き直しで、読んだ後に指された (か、その key を持つ写しが書かれた) object は消さない (key で照らす)', async () => {
+    refs.addedCurrentUrls.push(url(ORPHAN_A.toUpperCase().replace('SPOTS/', 'spots/'))); // 大小の字だけ違う形で指された
+    refs.addedHistoryUrls.push(`${url(ORPHAN_B)}?v=1`); // 決まった形でない形で指して外した
     const result = await run('delete');
 
-    expect(store.deleted).toEqual([ORPHAN_B]);
-    expect(result.counts).toMatchObject({ deleted: 1, skippedRecheck: 1 });
+    expect(store.deleted).toEqual([]);
+    expect(result.counts).toMatchObject({ deleted: 0, skippedRecheck: 2 });
+  });
+
+  it('IS-06: 引き直しで、今の画像に決まった形でない URL (読んだ後に入った) を見つけたら、そこで止める (必須 1)', async () => {
+    refs.addedCurrentUrls.push(`${url(ORPHAN_A)}?v=1`);
+    const result = await run('delete');
+
+    expect(store.deleted).toEqual([]);
+    expect(result.recheckStopped).toBe(true);
+    expect(result.counts).toMatchObject({ deleted: 0, skippedRecheck: 0 });
   });
 
   it('IS-06: 引き直しで DB を読めなければ、そこで止める (それまでに消した分は返す)', async () => {
     store.objects.push({ key: 'spots/1766400000002-c.jpg', lastModifiedMs: NOW - 30 * HOUR });
     let calls = 0;
-    const original = refs.isReferencedSince.bind(refs);
-    refs.isReferencedSince = async (urls, since) => {
+    const original = refs.readReferencesSince.bind(refs);
+    refs.readReferencesSince = async (since) => {
       calls++;
       if (calls === 2) throw new ImageReferenceReadError('画像の参照を引き直せなかった');
-      return original(urls, since);
+      return original(since);
     };
     const result = await run('delete');
 

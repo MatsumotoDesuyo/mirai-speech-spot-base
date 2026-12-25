@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 
 // --- Mocks ---
-type Sent = { command: string; input: Record<string, unknown> };
+type Sent = { command: string; input: Record<string, unknown>; signal: boolean };
 const s3 = vi.hoisted(() => ({
   sent: [] as Sent[],
   /** 一覧の頁 (順に返す) */
@@ -25,6 +25,12 @@ const s3 = vi.hoisted(() => ({
   failing: [] as Array<{ command: string; key: string | null }>,
   /** 一覧を返す前に待たせる */
   gate: null as Promise<void> | null,
+  /** true なら、一覧は答えずに、渡された時間切れの合図で止まる (AbortError) */
+  hang: false,
+}));
+const sentry = vi.hoisted(() => ({ reportToSentry: vi.fn<(...args: unknown[]) => string>(() => 'send') }));
+vi.mock('@/lib/observability/sentry', () => ({
+  reportToSentry: (...args: unknown[]) => sentry.reportToSentry(...args),
 }));
 
 vi.mock('@aws-sdk/client-s3', () => {
@@ -35,9 +41,15 @@ vi.mock('@aws-sdk/client-s3', () => {
   class ListObjectsV2Command extends Command {}
   class DeleteObjectCommand extends Command {}
   class S3Client {
-    async send(command: Command) {
+    async send(command: Command, options?: { abortSignal?: AbortSignal }) {
       const name = command.constructor.name;
-      s3.sent.push({ command: name, input: command.input });
+      s3.sent.push({ command: name, input: command.input, signal: options?.abortSignal instanceof AbortSignal });
+      if (s3.hang && options?.abortSignal) {
+        const signal = options.abortSignal;
+        await new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))),
+        );
+      }
       // 本物の SDK の誤りの文言は、口 (bucket と口のホスト) を含みうる。出さないことを見るため、文言に入れておく
       const fail = s3.failing.find((f) => f.command === name && (f.key === null || f.key === command.input.Key));
       if (fail)
@@ -69,6 +81,7 @@ vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', BASE);
 
 const { POST } = await import('@/app/api/internal/image-sweep/route');
 const { deleteSpotObject, listSpotObjects } = await import('@/lib/r2/client');
+const { IMAGE_SWEEP_SENT_DAY_KEY } = await import('@/lib/observability/unexpectedError');
 
 const HOUR = 60 * 60 * 1000;
 const LIVE = 'spots/1766600000000-live.jpg';
@@ -92,6 +105,9 @@ beforeEach(() => {
   s3.sent.length = 0;
   s3.failing.length = 0;
   s3.gate = null;
+  s3.hang = false;
+  sentry.reportToSentry.mockClear();
+  delete (globalThis as Record<string, unknown>)[IMAGE_SWEEP_SENT_DAY_KEY];
   s3.pages = [
     {
       Contents: [
@@ -193,8 +209,8 @@ describe('画像の掃除の口 (POST /api/internal/image-sweep)', () => {
 
       expect(res.status).toBe(200);
       expect(s3.sent.slice(1)).toEqual([
-        { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: ORPHAN_A } },
-        { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: ORPHAN_B } },
+        { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: ORPHAN_A }, signal: true },
+        { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: ORPHAN_B }, signal: true },
       ]);
       expect(body).toMatchObject({
         mode: 'delete',
@@ -271,6 +287,53 @@ describe('画像の掃除の口 (POST /api/internal/image-sweep)', () => {
     });
   });
 
+  describe('必須 1・推奨 3 (レビュー 1 回目)', () => {
+    it('決まった形でない参照があれば、消すモードでも 503 で 1 本も消さない (数えるだけは 200 と数)', async () => {
+      repos.imageReference.snapshot.currentUrls.push(`${BASE}/${ORPHAN_A}?v=1`);
+      const counted = await POST(request());
+      vi.stubEnv('IMAGE_SWEEP_MODE', 'delete');
+      s3.pages = [
+        {
+          Contents: [
+            { Key: LIVE, LastModified: old },
+            { Key: ORPHAN_A, LastModified: old },
+          ],
+          IsTruncated: false,
+        },
+      ];
+      const deleting = await POST(request());
+
+      expect(counted.status).toBe(200);
+      expect((await counted.json()).counts.noncanonicalReferences).toBe(1);
+      expect(deleting.status).toBe(503);
+      expect((await deleting.json()).aborts).toEqual(['noncanonical-reference']);
+      expect(s3.sent.filter((s) => s.command === 'DeleteObjectCommand')).toEqual([]);
+    });
+
+    it('引き直しで決まった形でない URL (読んだ後に入った) を見つけたら 503 で止める', async () => {
+      vi.stubEnv('IMAGE_SWEEP_MODE', 'delete');
+      repos.imageReference.addedCurrentUrls.push(`${BASE}/${ORPHAN_A}?v=1`);
+      const res = await POST(request());
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).recheckStopped).toBe(true);
+      expect(s3.sent.filter((s) => s.command === 'DeleteObjectCommand')).toEqual([]);
+    });
+
+    it('同じ失敗が続いても、Sentry には UTC の 1 日に 1 件だけ送る (stdout には毎回 1 行)', async () => {
+      repos.imageReference.failing = true;
+      for (let i = 0; i < 3; i++) expect((await POST(request())).status).toBe(500);
+
+      expect(sentry.reportToSentry).toHaveBeenCalledTimes(1);
+      expect(sentry.reportToSentry).toHaveBeenCalledWith('image-sweep', expect.any(Error), { alertP2: false });
+      const lines = (error.mock.calls as unknown[][])
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('想定外の誤り (image-sweep)'));
+      expect(lines).toHaveLength(3);
+      expect(lines.slice(1).every((l: string) => l.endsWith('(Sentry へは送らない: この種類は 1 日 1 件)'))).toBe(true);
+    });
+  });
+
   describe('IS-09: 出すもの', () => {
     it('stdout に要約の 1 行と、消した key の 1 行。応答の本文は数と sha256 だけ。URL・ホスト・bucket・鍵・秘密は、どこにも出さない', async () => {
       vi.stubEnv('IMAGE_SWEEP_MODE', 'delete');
@@ -280,7 +343,7 @@ describe('画像の掃除の口 (POST /api/internal/image-sweep)', () => {
 
       expect(log.mock.calls).toHaveLength(2);
       expect(String(log.mock.calls[0][0])).toMatch(
-        /^\[POST \/api\/internal\/image-sweep\] mode=delete listed=3 referencedUrls=1 referencedObjects=1 missingReferenced=0 .* candidates=2 .* deleted=2 skippedRecheck=0 failed=0 recheckFailed=false deletedKeysSha256=[0-9a-f]{64} ms=\d+$/,
+        /^\[POST \/api\/internal\/image-sweep\] mode=delete listed=3 referencedUrls=1 referencedObjects=1 missingReferenced=0 unmappableReferences=0 noncanonicalReferences=0 .* candidates=2 .* deleted=2 skippedRecheck=0 failed=0 recheckFailed=false recheckStopped=false deletedKeysSha256=[0-9a-f]{64} ms=\d+$/,
       );
       expect(String(log.mock.calls[1][0])).toBe(`[POST /api/internal/image-sweep] 消した key: ${ORPHAN_A} ${ORPHAN_B}`);
       for (const secret of [
@@ -332,6 +395,22 @@ describe('置き場の一覧と消し (src/lib/r2/client.ts)', () => {
     await expect(listSpotObjects()).rejects.toThrow('key か時刻の欠けた行');
   });
 
+  it('置き場の呼び出しには、1 回 30 秒の時間切れの合図を付ける。答えが返らなければ、合図で止まり投げる (任意 3)', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => controller.signal);
+    try {
+      s3.hang = true;
+      const listing = listSpotObjects();
+      await vi.waitFor(() => expect(s3.sent).toHaveLength(1));
+      controller.abort();
+      await expect(listing).rejects.toThrow('置き場の一覧を読めなかった');
+      expect(timeout).toHaveBeenCalledWith(30_000);
+      expect(s3.sent[0].signal).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('消すのは spots/ の下の 1 本だけ。ほかの key は置き場に送らずに投げる', async () => {
     for (const key of [
       'other/x.jpg',
@@ -347,7 +426,7 @@ describe('置き場の一覧と消し (src/lib/r2/client.ts)', () => {
     expect(s3.sent).toEqual([]);
     await deleteSpotObject('spots/1766400000000-a.jpg');
     expect(s3.sent).toEqual([
-      { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: 'spots/1766400000000-a.jpg' } },
+      { command: 'DeleteObjectCommand', input: { Bucket: BUCKET, Key: 'spots/1766400000000-a.jpg' }, signal: true },
     ]);
   });
 });

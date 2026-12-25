@@ -226,10 +226,10 @@ platformのタイマーが毎時叩く、定期処理の口（platformとの契�
 
 - **失敗の定義:**
   - 数えるだけ: 流せたら200。止める照らしに当たっても200で、本文と記録に当たった照らしを出す（数えるだけの間に、毎時の失敗で知らせが鳴り続けないように。PMの決め P3 の案）
-  - 消す: 止める照らしに当たったら503（1本も消さない）。消せなかったobjectがあるか、消す直前の引き直しでDBを読めなかったら500。ほかは200
-  - どちらのモードでも、置き場（R2）の一覧かDBを読めない、画像の公開のURLが無いときは500。stdoutに `[POST /api/internal/image-sweep] 想定外の誤り (image-sweep): <名前> (code: <code>)` の1行と、Sentryへの送り（`alert=p2` は付けない。知らせはplatformのタイマーの見張りが出すので、2つにしない）
-- **出すもの:** stdoutに要約の1行（`[POST /api/internal/image-sweep] mode=… listed=… referencedObjects=… missingReferenced=… … candidates=… aborts=… deleted=… failed=… deletedKeysSha256=… ms=…`）と、消したときは消したkeyの1行（`… 消した key: spots/… spots/…`。PMの決め P4。keyは乱数の名で、ホストとbucketを含まない）。応答の本文は数と、消したkeyの並びのsha256だけ。画像のURL・ホスト・bucket・鍵・秘密は、どこにも出さない
-- **置き場の操作:** `spots/` の頭の一覧（`ListObjectsV2`。続きの印で頁送り）と、1本ずつの消し（`DeleteObject`）だけ。まとめて消す命令とbucketの設定には触れない。アプリのR2の鍵が一覧と消しをできるかはplatformが確かめる（頼みは my-server#1101 の 8048334020 の1）
+  - 消す: 止める照らしに当たったか、消す直前の引き直しで決まった形でない参照を見つけて止めたら503（その回はそれ以上消さない）。消せなかったobjectがあるか、消す直前の引き直しでDBを読めなかったら500。ほかは200
+  - どちらのモードでも、置き場（R2）の一覧かDBを読めない、画像の公開のURLが無いときは500。stdoutに `[POST /api/internal/image-sweep] 想定外の誤り (image-sweep): <名前> (code: <code>)` の1行（毎回）と、Sentryへの送り（UTCの1日に1件まで。同じ失敗が毎時続いても、本物の想定外の誤りの1日の枠を食わないように。`alert=p2` は付けない。知らせはplatformのタイマーの見張りが出すので、2つにしない）
+- **出すもの:** stdoutに要約の1行（`[POST /api/internal/image-sweep] mode=… listed=… referencedObjects=… missingReferenced=… … candidates=… aborts=… deleted=… failed=… deletedKeysSha256=… ms=…`）と、消したときは消したkeyの1行（`… 消した key: spots/… spots/…`。PMの決め P4。ホストとbucketを含まない。#25の後に上がったkeyは乱数の名で、#25の前のobjectの元のファイルの名を持ちうるkeyは、消すモードに切り替える前に無くなる前提（[ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「消すモードに切り替える前に確かめること」）。応答の本文は数と、消したkeyの並びのsha256だけ。画像のURL・ホスト・bucket・鍵・秘密は、どこにも出さない
+- **置き場の操作:** `spots/` の頭の一覧（`ListObjectsV2`。続きの印で頁送り）と、1本ずつの消し（`DeleteObject`）だけ。どちらも1回30秒で時間切れにする（答えが返らないまま、同時の守りが立ち続けないように）。まとめて消す命令とbucketの設定には触れない。アプリのR2の鍵が一覧と消しをできるかはplatformが確かめる（頼みは my-server#1101 の 8048334020 の1）
 - **起動の時の環境変数（platformが入れる）:**
 
 | 変数名 | 中身 | 秘密 |

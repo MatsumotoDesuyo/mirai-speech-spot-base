@@ -19,7 +19,11 @@ import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/I
 import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
 import { ImageReferenceReadError } from '@/domain/repositories/IImageReferenceRepository';
-import type { IImageReferenceRepository, ImageReferenceSnapshot } from '@/domain/repositories/IImageReferenceRepository';
+import type {
+  IImageReferenceRepository,
+  ImageReferenceSnapshot,
+  ImageReferencesSince,
+} from '@/domain/repositories/IImageReferenceRepository';
 
 export class InMemorySpotRepository implements ISpotRepository {
   /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
@@ -150,13 +154,17 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
 export class InMemoryImageReferenceRepository implements IImageReferenceRepository {
   /** readSnapshot が返すもの */
   snapshot: ImageReferenceSnapshot = { readAt: '2026-12-25 00:00:00.000000', currentUrls: [], historyRefs: [] };
-  /** isReferencedSince が「指されている」とする URL (消す直前の引き直しの間に、ほかの人が指した形) */
-  readonly referencedSince = new Set<string>();
-  /** isReferencedSince に渡された URL と since */
-  readonly rechecks: { urls: string[]; since: string }[] = [];
+  /**
+   * readReferencesSince が今の画像と写しに足す URL (消す直前の引き直しの間に、ほかの人が指した・指して外した形)。
+   * 今の画像は、readSnapshot の今の画像 (snapshot.currentUrls) にこれを足したもの
+   */
+  readonly addedCurrentUrls: string[] = [];
+  readonly addedHistoryUrls: string[] = [];
+  /** readReferencesSince に渡された since */
+  readonly rechecks: string[] = [];
   /** true なら、readSnapshot が本物と同じく ImageReferenceReadError を投げる */
   failing = false;
-  /** true なら、isReferencedSince が ImageReferenceReadError を投げる */
+  /** true なら、readReferencesSince が ImageReferenceReadError を投げる */
   failingRecheck = false;
 
   async readSnapshot(): Promise<ImageReferenceSnapshot> {
@@ -164,10 +172,13 @@ export class InMemoryImageReferenceRepository implements IImageReferenceReposito
     return this.snapshot;
   }
 
-  async isReferencedSince(urls: readonly string[], since: string): Promise<boolean> {
-    this.rechecks.push({ urls: [...urls], since });
+  async readReferencesSince(since: string): Promise<ImageReferencesSince> {
+    this.rechecks.push(since);
     if (this.failingRecheck) throw new ImageReferenceReadError('画像の参照を引き直せなかった');
-    return urls.some((url) => this.referencedSince.has(url));
+    return {
+      currentUrls: [...this.snapshot.currentUrls, ...this.addedCurrentUrls],
+      historyUrls: [...this.addedHistoryUrls],
+    };
   }
 }
 

@@ -31,8 +31,6 @@ export const UNEXPECTED_ERROR_KINDS = {
   'apikey-create': { where: 'action createApiKey', alertP2: false },
   'apikey-list': { where: 'action listApiKeys', alertP2: false },
   'apikey-toggle': { where: 'action toggleApiKey', alertP2: false },
-  // 画像の掃除 (#123)。失敗は口の応答 (500) で platform のタイマーの見張りが知らせるので、alert=p2 は付けない (知らせを 2 つにしない)
-  'image-sweep': { where: 'POST /api/internal/image-sweep', alertP2: false },
 } as const satisfies Record<string, { where: string; alertP2: boolean }>;
 
 export type UnexpectedErrorKind = keyof typeof UNEXPECTED_ERROR_KINDS;
@@ -172,4 +170,34 @@ export function messageForUnexpectedError(err: unknown): string {
   if (err instanceof DbConfigError || err instanceof BrokenInputError) return UNEXPECTED_ERROR_MESSAGE;
   if (ENGINE_ERRORS.some((engineError) => err instanceof engineError)) return UNEXPECTED_ERROR_MESSAGE;
   return err.message;
+}
+
+/** 画像の掃除の口 (#123) の想定外の誤りの種類 */
+export const IMAGE_SWEEP_ERROR_KIND = 'image-sweep';
+
+/** 画像の掃除の誤りを Sentry に送った UTC の日の置き場の globalThis の名前 (INVALID_STORED_SPOTS_SENT_DAY_KEY と同じ形) */
+export const IMAGE_SWEEP_SENT_DAY_KEY = '__miraiSpeechSpotImageSweepSentDay';
+
+const imageSweepSentDayHolder = globalThis as typeof globalThis & { [IMAGE_SWEEP_SENT_DAY_KEY]?: string };
+
+/**
+ * 画像の掃除の口 (POST /api/internal/image-sweep) の想定外の誤り (置き場や DB を読めない・設定が無い) を、stdout に毎回 1 行、
+ * Sentry には UTC の 1 日に 1 件まで送る (#123 のレビュー 1 回目の推奨 3)。
+ * 掃除は毎時なので、同じ失敗が続くと 1 日 24 件になり、本物の想定外の誤りの枠 (main。1 日 50 件) の半ばを使う。
+ * 知らせは platform のタイマーの見張り (口の 500) が出すので、Sentry は 1 日 1 件で足りる。alert=p2 は付けない (知らせを 2 つにしない)。
+ * 送れた日だけを覚え、送る数の抑えで送れなかった日は、同じ日にまた送る (reportInvalidStoredSpots と同じ形)
+ */
+export function reportImageSweepError(err: unknown): void {
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  let decision: ReturnType<typeof reportToSentry> | 'sent-today';
+  if (imageSweepSentDayHolder[IMAGE_SWEEP_SENT_DAY_KEY] === today) {
+    decision = 'sent-today';
+  } else {
+    decision = reportToSentry(IMAGE_SWEEP_ERROR_KIND, err, { alertP2: false });
+    if (decision === 'send') imageSweepSentDayHolder[IMAGE_SWEEP_SENT_DAY_KEY] = today;
+  }
+  console.error(
+    `[POST /api/internal/image-sweep] 想定外の誤り (${IMAGE_SWEEP_ERROR_KIND}): ${describeError(err)}` +
+      (decision === 'sent-today' ? ' (Sentry へは送らない: この種類は 1 日 1 件)' : sentryNote(decision)),
+  );
 }

@@ -138,7 +138,7 @@ src/
 | MV-FC | マーカーを押したとき・共有URLで開いたときに、地図を、詳しい表示で隠れない所の中央へ寄せる（ユースケースではない。UC-BM の一部。部品 `MapView` と `SpotDetailSheet` が使う純粋な関数と値 `src/lib/spotDetailLayout.ts`。#44）。下からのシートの高さ（画面の70%）、寄せの縮尺と時間（#44 の前の動きのまま。縮尺16・1.5秒）、覆う所（下の辺。画面の高さの70%）、padding（下の辺だけ。0から地図の箱の高さまでに頭打ち、数でない値は0）、flyTo の中身（center は [経度, 緯度] の順、padding はその回の動きだけ（`retainPadding: false`）、`offset` と `essential` は渡さない）。部品の配線（押した時・共有URLで開いた時に、ピンの先が見える所の中央に来ること、動きを減らす設定で跳ぶこと、押しても一覧を読み直さないこと、位置調整モードの中央のピンがずれないこと、「編集する」で読み直した今の値で編集が始まること）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（#44 の PR の本文と、レビュー 1 回目への対応）。仕様は [MapView.md](../../01_design/01_behaviors/MapView.md) の「操作」 | `behavior/spot/spotDetailLayout.test.ts` |
 | UC-US | UpdateSpot | `behavior/spot/updateSpot.test.ts` |
 | UC-DS | DeleteSpot | `behavior/spot/deleteSpot.test.ts` |
-| IS | 画像の掃除（ユースケースではない。仕様は [ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-01〜IS-09。#123）。規則（純な関数 `planImageSweep`）: 今指されている object は消さない（ほかのスポットが指す画像を含む）、猶予（削除1時間・編集で外した24時間・指されたことの無い object 24時間。境の内と外）、最後の写しの時刻と操作で決める、置き場の最後の書き込みと新しいほうから数える、時刻の読めない object は消さない、止める照らし（公開の URL の下に無い URL・`spots/` の外の key・画像が0・指されているのに無い数の上限（数えるだけでは照らさない）・1回100本）。流れ（`SweepImagesUseCase`。置き場と DB の参照は偽物）: 数えるだけでは消しも引き直しもしない、消すモードは key の順に引き直してから1本ずつ消し sha256 を返す、引き直しで指されていたら消さない・引き直せなければそこで止める、消せなかった object を数えて続ける、止める照らしで1本も消さない、読めない・設定が無いときは投げる。口（`POST /api/internal/image-sweep`。SDK を偽物にする）: 秘密が無い・短いと404、違うと401（置き場に触れない）、同時の2つ目は409、モードの読み、応答の status（数えるだけは200、消すときの止める照らしは503、消せない・引き直せないは500、読めないは500）、stdout の要約と消した key の行、本文と記録に URL・ホスト・bucket・鍵・秘密を出さない。置き場の一覧の頁送りと途中で切れたとき、消すのは `spots/` の下の1本だけ | `behavior/images/imageSweepPlan.test.ts`、`behavior/images/sweepImages.test.ts`、`behavior/api/imageSweepRoute.test.ts` |
+| IS | 画像の掃除（ユースケースではない。仕様は [ImageManagement.md](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-01〜IS-09。#123）。規則（純な関数 `planImageSweep`）: 今指されている object は消さない（ほかのスポットが指す画像、大小の字だけ違う key を含む）、レビュー 1 回目の必須 1 の10通りの形（`?`・`#`・末尾の `/`・空白・`%5F`・`%2E`・大小の字・`spots//`・`spots/./`・`spots/x/../`）で指される object は、上限が0・5・1000・照らさないのどれでも候補にならないか止まる、猶予（削除1時間・編集で外した24時間・指されたことの無い object 24時間。境の内と外）、変える・消すの写しごとの「時刻 + 猶予」の一番遅いもの（2つのスポットが同じ画像を持つ形・時刻が同じ写し）、作るの写ししか無い key は24時間、写しの URL をゆるく key に直す、置き場の最後の書き込みからも待つ、時刻の読めない object は消さない、止める照らし（公開の URL の下に無い URL・決まった形でない参照・画像が0・指されているのに無い数の上限（数えるだけでは照らさない）・1回100本）。引き直し（`recheckCandidate`）: key で照らし、今の画像・読んだ後の写しが持てば消さない、今の画像に決まった形でない URL があれば止める。流れ（`SweepImagesUseCase`。置き場と DB の参照は偽物）: 数えるだけでは消しも引き直しもしない、消すモードは key の順に引き直してから1本ずつ消し sha256 を返す、引き直しで指されていたら消さない・決まった形でない URL を見つけたら止める・引き直せなければ止める、消せなかった object を数えて続ける、止める照らしで1本も消さない、読めない・設定が無いときは投げる。口（`POST /api/internal/image-sweep`。SDK と Sentry の送る手を偽物にする）: 秘密が無い・短いと404、違うと401（置き場に触れない）、同時の2つ目は409、モードの読み、応答の status（数えるだけは200、消すときの止める照らしと引き直しの止まりは503、消せない・引き直せないは500、読めないは500）、同じ失敗が続いても Sentry には1日1件、stdout の要約と消した key の行、本文と記録に URL・ホスト・bucket・鍵・秘密を出さない。置き場の一覧の頁送りと途中で切れたとき、呼び出しの30秒の時間切れ、消すのは `spots/` の下の1本だけ | `behavior/images/imageSweepPlan.test.ts`、`behavior/images/sweepImages.test.ts`、`behavior/api/imageSweepRoute.test.ts` |
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
@@ -248,7 +248,7 @@ MySQL のリポジトリ（SQL）と、Server Action・route を、本物の MyS
 - **留めるもの** (`integration/mysql/sentrySpans.test.ts`。#88): 問い合わせの誤り (重なった鍵の値を含む MySQL の文言) の DB の span に、誤りの文言・値・接続先・DB の名・SQL の字が無く、欄が許す一覧の名だけであること (本物の SDK と、記録するだけの transport)。
 - **留めるもの** (`integration/mysql/actions.test.ts`): 投稿 → 地図の一覧 → 編集 → 削除と履歴、削除したスポットの編集は拒み DB を変えない（今ある画像を送っても。UC-US-E02。#121）、ほかの人が画像を外した後の開いたままの古い画面からの保存は拒み DB を変えず、一覧を読み直した行の画像（編集の画面の初めの値の関数 `initialFormValues` に通したもの）で開き直すと保存できる（UC-US-E05。#123）、R-SV-09 で拒んだときに DB に届かない、APIキーの作成・一覧・切り替えと外部API（利用の記録と IP）、1日の上限。
 - **留めるもの** (`integration/mysql/imagesSql.test.ts`。#24・#26): 既にある画像の URL を替える SQL (`db/images/lib/sql.mjs`) を 1 つの接続で頭から流し、spots の並びが新しい URL になり `updated_at` が上がること、変える前の行が履歴に足されること、前からの履歴の中の古い URL が並びの位置のまま替わり、台帳に無い URL と緯度・経度の小数 (17 桁) が変わらないこと。今の並びが台帳と違う spot がある・同じ回を 2 度流す・上限の外の位置に古い URL がある・回の外の spot が古い URL を指す、のどれでも何も変えずに止まること。誤りで止まらずに続きを流す形 (mysql の `--force` と `source` の形) と、途中で繋ぎ直した形 (照らしが合わないとき、前向き・逆向きとも、どの文の所で繋ぎ直しても) でも何も変わらないこと。正しい前提では、どの文の所で繋ぎ直しても「何も変わらない」か「全部替わる」のどちらかで、接続の既定の時刻帯が UTC でなくても `updated_at` が UTC であること (印の文が、transaction と字の読み・時刻の設定を持つ)。`PREPARE` が通らない形で続きを流しても確定しないこと (正しい前提でも合わない前提でも、前向き・逆向きとも)。流した出力に行が出ないこと。回の外の spot の履歴は替えないこと (照らしの SQL の `old_in_history_all` に出る)。逆向きで戻ること、照らしの SQL の数、`schema_migrations` に何も残らないこと。
-- **留めるもの** (`integration/mysql/imageReferences.test.ts`。#123): 画像の参照の読み（`MySqlImageReferenceRepository`）が、spots の今の画像と履歴の写しの画像（時刻と操作）を1つの読みの取引で、URL を字のまま読むこと。引き直し（今の行が指すか、読んだ後の写しが持つか。大小の違う字は別）。掃除の流れ（置き場は偽物）が、本物のリポジトリで書いた履歴で、削除は1時間・編集で外した画像と指されたことの無い object は24時間の後に候補になり、ほかのスポットが指す画像を消さないこと。数えるだけでは消さず、DB に書かないこと。
+- **留めるもの** (`integration/mysql/imageReferences.test.ts`。#123): 画像の参照の読み（`MySqlImageReferenceRepository`）が、spots の今の画像と履歴の写しの画像（時刻と操作）を、REPEATABLE READ の一致した写しで、URL を字のまま読むこと。引き直しの読み（今の画像と、読んだ時刻以後の写し）。掃除の流れ（置き場は偽物）が、本物のリポジトリで書いた履歴で、削除は1時間・編集で外した画像と指されたことの無い object は24時間の後に候補になり、ほかのスポットが指す画像を消さないこと。読んだ後に、外して25時間たった画像を `?v=1` の形で足すと、引き直しが止めて消さず、次の回は決まった形でない参照で止まること（レビュー 1 回目の必須 1）。数えるだけでは消さず、DB に書かないこと。
 - **留めるもの** (`integration/mysql/rateLimit.test.ts`。#78): 同じキーに同時に届いた要求でも 1日の成功（200）はちょうど 10 で、残りは 429（記録も同じ数）。前の日の 200 を数えない、キーをまたいで混ざらない、管理の切り替え（同じキーの行の錠）と重なっても 500 にならない、別の pool 2 つ（deploy の入れ替えで並ぶ 2 つのコンテナの形）からでも 10、記録の INSERT だけが落ちたときは取引を取り消して `AccessLogWriteError` を投げ（200 の記録でも 429 の記録でも。錠は外れ、次の呼び出しは通る）、route を通すと記録を書けない要求は 200 にならず、記録は残らない（#119）。同時の回は 3 回繰り返す。隔離の水準は REPEATABLE READ（MySQL 8.4 の既定）と READ COMMITTED の両方の mysqld で走らせ、変異（錠を外す・数えを錠の前に置く・錠の前に錠を取らない読みを置く）で落ちることを確かめた（3つ目は REPEATABLE READ でだけ落ちる。#78 の PR）。
 - **走らせ方**: `TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=<口> TEST_DB_USER=app TEST_DB_PASSWORD=<合言葉> TEST_DB_NAME=speech_spots pnpm test`
 - `mysql2` を上げる PR では、CI の結合テストが、作り直したばかりの mysqld に入る（run ごとに新しい mysqld なので、`testDb.ts` の接続が RSA の公開鍵の受け渡しの道を通る。アプリの pool の設定（`allowPublicKeyRetrieval` の足し忘れ）は `infrastructure/dbPool.test.ts` が留める）。CI のログで結合テストが全件通ったことを見て、PR に書く（#120 の前は、手元で走らせる約束だった）。
@@ -309,16 +309,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-25時点（#123 の PR-B・#123 の PR-A (#44 の PR の後の main を取り込んだ後)・#44 の PR・#24・#26 の PR-C（鍵の値を出さないことと key ごとの並び。レビュー 1 回目への対応の後）・#27 の PR・#24・#26 の PR-B（レビュー 2 回目への対応の後）・#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2026-12-26時点（#123 の PR-B（レビュー 1 回目への対応の後）・#123 の PR-A (#44 の PR の後の main を取り込んだ後)・#44 の PR・#24・#26 の PR-C（鍵の値を出さないことと key ごとの並び。レビュー 1 回目への対応の後）・#27 の PR・#24・#26 の PR-B（レビュー 2 回目への対応の後）・#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 27 | 452 |
+| 振る舞いテスト | 27 | 464 |
 | 構造テスト | 8 | 71 |
 | インフラのテスト | 7 | 94 |
 | Sentry のテスト | 6 | 51 |
-| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 6 | 55 |
-| **合計** | **54** | **723**（CIの `pnpm test` では 668 が通り、55 が skipped。結合テストのステップで 55 が 2 回通る） |
+| MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 6 | 56 |
+| **合計** | **54** | **736**（CIの `pnpm test` では 680 が通り、56 が skipped。結合テストのステップで 56 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

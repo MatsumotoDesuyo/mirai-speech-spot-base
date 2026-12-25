@@ -21,14 +21,24 @@ export interface ImageReferenceSnapshot {
   historyRefs: HistoryImageReference[];
 }
 
+/** 消す直前の引き直しで読む参照 (#123 のレビュー 1 回目の必須 1。key で照らすため、URL を全部読む) */
+export interface ImageReferencesSince {
+  /** spots の今の画像の URL (全部の行) */
+  currentUrls: string[];
+  /** since (readAt) 以後に書いた履歴の写しの中の画像の URL */
+  historyUrls: string[];
+}
+
 export interface IImageReferenceRepository {
-  /** spots の今の画像と、履歴の写しの画像を、1 つの読みの取引で読む。読めなければ投げる */
+  /**
+   * spots の今の画像と、履歴の写しの画像を、1 つの読みの取引 (REPEATABLE READ の一致した写し) で読む。
+   * readAt は取引の前に読む (readAt と写しの始めの間に書かれた写しも、引き直しが拾う)。読めなければ投げる
+   */
   readSnapshot(): Promise<ImageReferenceSnapshot>;
   /**
-   * どれかの URL を、今どれかのスポットが指しているか、since (readAt) より後に書いた履歴の写しが持つか (消す直前の引き直し)。
-   * 読めなければ投げる
+   * spots の今の画像と、since 以後に書いた履歴の写しの画像を、1 つの読みの取引で読む (消す直前の引き直し)。読めなければ投げる
    */
-  isReferencedSince(urls: readonly string[], since: string): Promise<boolean>;
+  readReferencesSince(since: string): Promise<ImageReferencesSince>;
 }
 
 /** 画像の参照を DB から読めなかった (#123) */

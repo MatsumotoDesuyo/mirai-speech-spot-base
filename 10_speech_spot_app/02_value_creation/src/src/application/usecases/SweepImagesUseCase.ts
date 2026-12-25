@@ -5,20 +5,22 @@
  * 消すモード (`delete`) で、止める照らしに当たっていなければ、候補ごとに DB を引き直してから 1 本ずつ消す。
  * 数えるだけのモード (`count`。既定) では、置き場にも DB にも書かない。
  * - DB が先、object が後: 消すのは、DB の読みで指されていない object だけ。消した後に DB を書き換えることは無い。
- * - 消す直前の引き直し: 読んだ後に、どれかのスポットが指したか、その URL を持つ履歴の写しが書かれたら (指されて外れた)、消さない。
+ * - 消す直前の引き直し: 候補ごとに、今の画像と読んだ後の写しを読み直し、key で照らす (recheckCandidate)。どれかのスポットが
+ *   指したか、その key を持つ写しが書かれたら (指されて外れた)、消さない。決まった形でない URL が入っていたら、そこで止める。
  * - 消せなかった object は残り、次の回でやり直す (失敗の数を返す)。
  */
 import { createHash } from 'node:crypto';
 import { ImagePublicUrl } from '@/domain/models/spot/ImagePublicUrl';
 import type { IImageObjectStore } from '@/domain/repositories/IImageObjectStore';
 import type { IImageReferenceRepository } from '@/domain/repositories/IImageReferenceRepository';
-import { planImageSweep, type ImageSweepCounts, type SweepAbortReason } from './imageSweepPlan';
+import { planImageSweep, recheckCandidate, type ImageSweepCounts, type SweepAbortReason } from './imageSweepPlan';
 
 export type ImageSweepMode = 'count' | 'delete';
 
 /**
  * 消すモードで照らす、指されているのに置き場に無い画像の上限 (PM の決め P3)。
  * 値は、数えるだけの間の数を読んでから、消すモードに切り替える PR (#123 の PR-C) で決める。それまでは 0 (1 つでもあれば消さない)。
+ * 指されている object を消さない守り (IS-01) は、この値によらない (決まった形でない参照は、別の照らしで止める。#123 のレビュー 1 回目の必須 1)。
  * 数えるだけのモードでは照らさない (数を出すだけ。毎時の失敗で知らせが鳴り続けないように)
  */
 export const MISSING_REFERENCE_LIMIT = 0;
@@ -37,6 +39,8 @@ export interface ImageSweepResult {
   };
   /** 消す直前の引き直しが DB を読めず、そこで止めた */
   recheckFailed: boolean;
+  /** 消す直前の引き直しで、決まった形でない URL (読んだ後に入った) を見つけ、そこで止めた */
+  recheckStopped: boolean;
   /** 消した key (key の小さい順) */
   deletedKeys: string[];
   /** 消した key の並び (`\n` で結んだ字) の sha256。NAS の照らしに渡す (platform への頼み 4) */
@@ -74,7 +78,6 @@ export class SweepImagesUseCase {
       objects,
       snapshot,
       imagePublicUrl: base,
-      imagePublicUrlText: this.imagePublicUrl,
       nowMs: this.now(),
       missingLimit: this.mode === 'delete' ? MISSING_REFERENCE_LIMIT : null,
     });
@@ -83,17 +86,22 @@ export class SweepImagesUseCase {
     let skippedRecheck = 0;
     let failed = 0;
     let recheckFailed = false;
+    let recheckStopped = false;
     if (this.mode === 'delete' && plan.aborts.length === 0) {
       for (const candidate of plan.candidates) {
-        let referenced: boolean;
+        let verdict;
         try {
-          referenced = await this.references.isReferencedSince(candidate.urls, snapshot.readAt);
+          verdict = recheckCandidate(candidate.key, await this.references.readReferencesSince(snapshot.readAt), base);
         } catch {
           // 引き直せないときは、そこで止める (消した分は返して、記録に残す)
           recheckFailed = true;
           break;
         }
-        if (referenced) {
+        if (verdict === 'stop') {
+          recheckStopped = true;
+          break;
+        }
+        if (verdict === 'referenced') {
           skippedRecheck++;
           continue;
         }
@@ -117,6 +125,7 @@ export class SweepImagesUseCase {
         failed,
       },
       recheckFailed,
+      recheckStopped,
       deletedKeys,
       deletedKeysSha256: sha256OfKeys(deletedKeys),
     };

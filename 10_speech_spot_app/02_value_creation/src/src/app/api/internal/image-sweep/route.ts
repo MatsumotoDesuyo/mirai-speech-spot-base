@@ -8,9 +8,11 @@
  * - IMAGE_SWEEP_MODE が `delete` のときだけ消す。無い・ほかの値は数えるだけ (置き場にも DB にも書かない)。
  * - 応答 (失敗の定義。CICD.md の「画像の掃除の口」):
  *   - 数えるだけ: 流せたら 200 (止める照らしに当たっても、数を出すだけ。毎時の失敗で知らせが鳴り続けないように)。
- *   - 消す: 止める照らしに当たったら 503 (1 本も消さない)、消せなかった object があるか引き直せなかったら 500、ほかは 200。
- *   - 置き場や DB を読めない・設定が無いときは、どちらのモードでも 500 (stdout に 1 行と Sentry。alert=p2 は付けない)。
- * - 出すもの: stdout に要約の 1 行と、消したときは消した key の 1 行 (PM の決め P4。key は乱数の名で、ホストと bucket を含まない)。
+ *   - 消す: 止める照らしに当たったか、引き直しで決まった形でない URL を見つけて止めたら 503、消せなかった object があるか
+ *     引き直せなかったら 500、ほかは 200。
+ *   - 置き場や DB を読めない・設定が無いときは、どちらのモードでも 500 (stdout に毎回 1 行、Sentry には 1 日 1 件。alert=p2 は付けない)。
+ * - 出すもの: stdout に要約の 1 行と、消したときは消した key の 1 行 (PM の決め P4。#25 の後に上がった key は乱数の名。
+ *   ホストと bucket は含まない)。
  *   応答の本文は数だけ。URL・ホスト・bucket・鍵は、どこにも出さない。
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -22,7 +24,7 @@ import {
 } from '@/application/usecases/SweepImagesUseCase';
 import { getImageReferenceRepository } from '@/infrastructure/repositories';
 import { r2ImageObjectStore } from '@/lib/r2/client';
-import { reportUnexpectedError } from '@/lib/observability/unexpectedError';
+import { reportImageSweepError } from '@/lib/observability/unexpectedError';
 
 // build の時に静的に固めず、頼まれるたびにサーバーが答える
 export const dynamic = 'force-dynamic';
@@ -48,16 +50,16 @@ function summaryLine(result: ImageSweepResult, ms: number): string {
   const c = result.counts;
   return (
     `${WHERE} mode=${result.mode} listed=${c.listed} referencedUrls=${c.referencedUrls} referencedObjects=${c.referencedObjects}` +
-    ` missingReferenced=${c.missingReferenced} unmappableReferences=${c.unmappableReferences} outsidePrefixReferences=${c.outsidePrefixReferences}` +
+    ` missingReferenced=${c.missingReferenced} unmappableReferences=${c.unmappableReferences} noncanonicalReferences=${c.noncanonicalReferences}` +
     ` withinGrace=${c.withinGrace} candidates=${c.candidates} (neverReferenced=${c.candidatesNeverReferenced} removed=${c.candidatesRemoved}` +
     ` deleted=${c.candidatesDeleted}) aborts=${result.aborts.join(',') || '-'} deleted=${c.deleted} skippedRecheck=${c.skippedRecheck}` +
-    ` failed=${c.failed} recheckFailed=${result.recheckFailed} deletedKeysSha256=${result.deletedKeysSha256} ms=${ms}`
+    ` failed=${c.failed} recheckFailed=${result.recheckFailed} recheckStopped=${result.recheckStopped} deletedKeysSha256=${result.deletedKeysSha256} ms=${ms}`
   );
 }
 
 function statusOf(result: ImageSweepResult): number {
   if (result.mode === 'count') return 200;
-  if (result.aborts.length > 0) return 503;
+  if (result.aborts.length > 0 || result.recheckStopped) return 503;
   if (result.counts.failed > 0 || result.recheckFailed) return 500;
   return 200;
 }
@@ -91,11 +93,12 @@ export async function POST(request: Request) {
       aborts: result.aborts,
       counts: result.counts,
       recheckFailed: result.recheckFailed,
+      recheckStopped: result.recheckStopped,
       deletedKeysSha256: result.deletedKeysSha256,
     };
     return NextResponse.json(body, { status: statusOf(result), headers: NO_STORE });
   } catch (err) {
-    reportUnexpectedError('image-sweep', err);
+    reportImageSweepError(err);
     return NextResponse.json({ error: 'internal error' }, { status: 500, headers: NO_STORE });
   } finally {
     running = false;

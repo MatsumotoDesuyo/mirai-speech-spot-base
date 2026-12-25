@@ -1,10 +1,11 @@
 /**
- * 振る舞いテスト: 画像の掃除の規則 (planImageSweep。#123)
+ * 振る舞いテスト: 画像の掃除の規則 (planImageSweep・recheckCandidate。#123)
  *
  * 仕様根拠:
- *   - ImageManagement.md の「置き場から消す」(IS-01〜IS-05)
+ *   - ImageManagement.md の「置き場から消す」(IS-01〜IS-06)
  *   - MO の決め M1〜M3 (#123 の 8048295067): 1〜4 の場面とも後でまとめて消す。猶予は削除 1 時間・編集で外した画像 24 時間・
  *     指されたことの無い object 24 時間。履歴の URL は字のまま残し、画像は消す
+ *   - #123 の PR-B のレビュー 1 回目の必須 1 (8069944501): 決まった形でない URL で指される object を、上限によらず消さない
  *
  * 純な関数 (置き場にも DB にも触れない)。置き場の一覧・DB の参照・今の時刻を作って渡す。
  */
@@ -16,6 +17,7 @@ import {
   IMAGE_SWEEP_GRACE_MS,
   IMAGE_SWEEP_MAX_DELETES,
   planImageSweep,
+  recheckCandidate,
   type ImageSweepPlanInput,
 } from '@/application/usecases/imageSweepPlan';
 
@@ -29,6 +31,7 @@ const hist = (key: string, agoMs: number, operation: HistoryImageReference['oper
   createdAtMs: NOW - agoMs,
   operation,
 });
+const base = ImagePublicUrl.parse(BASE)!;
 
 function plan(
   objects: StoredImageObject[],
@@ -38,8 +41,7 @@ function plan(
   return planImageSweep({
     objects,
     snapshot: { readAt: '2026-12-25 12:00:00.000000', currentUrls: [], historyRefs: [], ...snapshot },
-    imagePublicUrl: ImagePublicUrl.parse(BASE)!,
-    imagePublicUrlText: BASE,
+    imagePublicUrl: base,
     nowMs: NOW,
     missingLimit: null,
     ...extra,
@@ -48,6 +50,23 @@ function plan(
 
 /** どの場面でも、今指されている画像を 1 つ置く (DB の画像が 0 の照らしに当たらないように) */
 const LIVE = 'spots/1766600000000-live.jpg';
+/** 古い名の形の key (#25 の前の上げ方。名前の英数字と . - のほかの字は _ になっている) */
+const K = 'spots/1712345678901-PXL_20241005_093012345.NIGHT.jpg';
+const CASE_VARIANT = url(K.replace('PXL', 'pxl'));
+
+/** レビュー 1 回目の必須 1 の 10 通りの形 (どれも保存の検査 R-SV-09 を通る)。K を、字のままでない URL で指す */
+const VARIANTS = [
+  `${url(K)}?v=1`,
+  `${url(K)}#x`,
+  `${url(K)}/`,
+  `${url(K)} `,
+  url(K.replace('PXL_', 'PXL%5F')),
+  url(K.replace('.NIGHT', '%2ENIGHT')),
+  CASE_VARIANT,
+  url(K.replace('spots/', 'spots//')),
+  url(K.replace('spots/', 'spots/./')),
+  url(K.replace('spots/', 'spots/x/../')),
+];
 
 describe('画像の掃除の規則 (planImageSweep)', () => {
   describe('IS-01: 今どれかのスポットが指す object は消さない', () => {
@@ -62,28 +81,54 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.aborts).toEqual([]);
       expect(result.counts).toMatchObject({ listed: 2, referencedUrls: 2, referencedObjects: 2, withinGrace: 0 });
     });
+
+    it('字のままでない 10 通りの形で指される object は、上限が 0・5・1000・照らさないのどれでも、候補にならないか止まる (必須 1)', () => {
+      for (const variant of VARIANTS) {
+        for (const missingLimit of [0, 5, 1000, null]) {
+          const result = plan(
+            [obj(LIVE, 100 * HOUR), obj(K, 100 * HOUR)],
+            { currentUrls: [url(LIVE), variant] },
+            { missingLimit },
+          );
+          const kIsCandidate = result.candidates.some((c) => c.key === K);
+          const stopped = result.aborts.includes('noncanonical-reference');
+
+          // 大小の字だけ違う形は、決まった形の key なので止めず、K を指されているとみなす。ほかの 9 通りは決まった形でないので止める
+          const expected =
+            variant === CASE_VARIANT ? { kIsCandidate: false, stopped: false } : { kIsCandidate, stopped: true };
+          expect({ variant, missingLimit, kIsCandidate, stopped }).toEqual({ variant, missingLimit, ...expected });
+        }
+      }
+    });
+
+    it('大小の字だけ違う key は、どちらも指されているとみなす (安全な側)', () => {
+      const result = plan([obj(LIVE, 100 * HOUR), obj('spots/a.jpg', 100 * HOUR), obj('spots/A.jpg', 100 * HOUR)], {
+        currentUrls: [url(LIVE), url('spots/a.jpg')],
+      });
+
+      expect(result.candidates).toEqual([]);
+      expect(result.counts.referencedObjects).toBe(3);
+    });
   });
 
   describe('IS-02〜IS-04: 指されていない object の猶予', () => {
-    it('IS-02: 削除で外れた画像は、最後の写し (DELETE) から 1 時間で候補になる (場面 1)', () => {
+    it('IS-02: 削除で外れた画像は、写し (DELETE) から 1 時間で候補になる (場面 1)', () => {
       const key = 'spots/1766500000000-deleted.jpg';
-      const just = plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
-        currentUrls: [url(LIVE)],
-        historyRefs: [hist(key, 90 * HOUR, 'INSERT'), hist(key, IMAGE_SWEEP_GRACE_MS.deleted - 1, 'DELETE')],
-      });
-      const after = plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
-        currentUrls: [url(LIVE)],
-        historyRefs: [hist(key, 90 * HOUR, 'INSERT'), hist(key, IMAGE_SWEEP_GRACE_MS.deleted, 'DELETE')],
-      });
+      const at = (ago: number) =>
+        plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
+          currentUrls: [url(LIVE)],
+          historyRefs: [hist(key, 90 * HOUR, 'INSERT'), hist(key, ago, 'DELETE')],
+        });
 
       expect(IMAGE_SWEEP_GRACE_MS.deleted).toBe(1 * HOUR);
-      expect(just.candidates).toEqual([]);
-      expect(just.counts.withinGrace).toBe(1);
-      expect(after.candidates).toEqual([{ key, reason: 'deleted', urls: [url(key)] }]);
+      expect(at(IMAGE_SWEEP_GRACE_MS.deleted - 1).candidates).toEqual([]);
+      expect(at(IMAGE_SWEEP_GRACE_MS.deleted - 1).counts.withinGrace).toBe(1);
+      const after = at(IMAGE_SWEEP_GRACE_MS.deleted);
+      expect(after.candidates).toEqual([{ key, reason: 'deleted' }]);
       expect(after.counts).toMatchObject({ candidatesDeleted: 1, candidatesRemoved: 0, candidatesNeverReferenced: 0 });
     });
 
-    it('IS-03: 編集で外した画像は、最後の写し (UPDATE) から 24 時間で候補になる (場面 2)', () => {
+    it('IS-03: 編集で外した画像は、写し (UPDATE) から 24 時間で候補になる (場面 2)', () => {
       const key = 'spots/1766500000000-removed.jpg';
       const objects = [obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)];
       const at = (ago: number) =>
@@ -95,10 +140,10 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(IMAGE_SWEEP_GRACE_MS.removed).toBe(24 * HOUR);
       expect(at(24 * HOUR - 1).candidates).toEqual([]);
       expect(at(2 * HOUR).candidates).toEqual([]); // 削除の猶予 (1 時間) では消さない
-      expect(at(24 * HOUR).candidates).toEqual([{ key, reason: 'removed', urls: [url(key)] }]);
+      expect(at(24 * HOUR).candidates).toEqual([{ key, reason: 'removed' }]);
     });
 
-    it('IS-03: 最後の写しが INSERT (履歴を書かずに手で外した形) も、編集で外したものと同じ 24 時間', () => {
+    it('IS-03: 写しが INSERT だけ (履歴を書かずに手で外した形) も、編集で外したものと同じ 24 時間', () => {
       const key = 'spots/1766500000000-manual.jpg';
       const objects = [obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)];
       const at = (ago: number) => plan(objects, { currentUrls: [url(LIVE)], historyRefs: [hist(key, ago, 'INSERT')] });
@@ -119,10 +164,10 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(IMAGE_SWEEP_GRACE_MS.neverReferenced).toBe(24 * HOUR);
       expect(young.candidates).toEqual([]);
       expect(young.counts.withinGrace).toBe(1);
-      expect(old.candidates).toEqual([{ key, reason: 'never-referenced', urls: [url(key)] }]);
+      expect(old.candidates).toEqual([{ key, reason: 'never-referenced' }]);
     });
 
-    it('時刻は、置き場の最後の書き込みと最後の写しの新しいほうから数える (外れた後に書き直された object は、書き直しから数える)', () => {
+    it('置き場の最後の書き込みからも猶予を待つ (外れた後に書き直された object は、書き直しから数える)', () => {
       const key = 'spots/1766500000000-rewritten.jpg';
       const result = plan([obj(LIVE, 99 * HOUR), obj(key, 30 * 60 * 1000)], {
         currentUrls: [url(LIVE)],
@@ -133,15 +178,36 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.counts.withinGrace).toBe(1);
     });
 
-    it('同じ key の写しが複数あれば、いちばん新しい写しの時刻と操作で決める (削除の後に編集で戻して外したなど)', () => {
-      const key = 'spots/1766500000000-multi.jpg';
-      const result = plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
+    it('写しごとの「時刻 + その操作の猶予」の一番遅いものまで待つ: 編集で外した 2 時間後に、ほかのスポットの削除から 61 分でも消さない (任意 1)', () => {
+      const shared = 'spots/1766500000000-shared.jpg';
+      const result = plan([obj(LIVE, 99 * HOUR), obj(shared, 99 * HOUR)], {
         currentUrls: [url(LIVE)],
-        historyRefs: [hist(key, 3 * HOUR, 'UPDATE'), hist(key, 90 * HOUR, 'DELETE'), hist(key, 20 * HOUR, 'INSERT')],
+        historyRefs: [hist(shared, 3 * HOUR + 1000, 'UPDATE'), hist(shared, 61 * 60 * 1000, 'DELETE')],
       });
 
-      expect(result.candidates).toEqual([]); // 最後は 3 時間前の UPDATE (猶予 24 時間の内)
+      expect(result.candidates).toEqual([]); // 編集の写しから 24 時間まで待つ
       expect(result.counts.withinGrace).toBe(1);
+    });
+
+    it('時刻が同じ写しが 2 つあれば、長い猶予 (編集) で決める。読む順によらない (任意 1)', () => {
+      const key = 'spots/1766500000000-tie.jpg';
+      for (const historyRefs of [
+        [hist(key, 2 * HOUR, 'DELETE'), hist(key, 2 * HOUR, 'UPDATE')],
+        [hist(key, 2 * HOUR, 'UPDATE'), hist(key, 2 * HOUR, 'DELETE')],
+      ]) {
+        const result = plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], { currentUrls: [url(LIVE)], historyRefs });
+        expect(result.candidates).toEqual([]);
+      }
+    });
+
+    it('履歴の写しの URL は、ゆるく key に直して猶予に数える (決まった形でない形で指していた object も、外れた時刻から待つ)', () => {
+      for (const variant of VARIANTS) {
+        const result = plan([obj(LIVE, 99 * HOUR), obj(K, 99 * HOUR)], {
+          currentUrls: [url(LIVE)],
+          historyRefs: [{ url: variant, createdAtMs: NOW - 2 * HOUR, operation: 'UPDATE' }],
+        });
+        expect({ variant, candidates: result.candidates }).toEqual({ variant, candidates: [] });
+      }
     });
 
     it('時刻が読めない object (数でない) は、猶予の内として扱い、候補にしない', () => {
@@ -151,27 +217,12 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.candidates).toEqual([]);
     });
 
-    it('候補は key の小さい順。引き直しで照らす URL は、履歴の字と key から作った字の両方', () => {
+    it('候補は key の小さい順', () => {
       const result = plan([obj(LIVE, 99 * HOUR), obj('spots/b.jpg', 99 * HOUR), obj('spots/a.jpg', 99 * HOUR)], {
         currentUrls: [url(LIVE)],
-        historyRefs: [{ url: `${BASE}/spots/b.jpg`, createdAtMs: NOW - 50 * HOUR, operation: 'UPDATE' }],
       });
 
       expect(result.candidates.map((c) => c.key)).toEqual(['spots/a.jpg', 'spots/b.jpg']);
-      expect(result.candidates[1].urls).toEqual([url('spots/b.jpg')]);
-    });
-
-    it('画像の公開の URL の字に末尾の / があっても、key から作る URL は getPublicUrl と同じ字 (`${字}/${key}`)', () => {
-      const result = plan(
-        [obj(LIVE, 99 * HOUR), obj('spots/x.jpg', 99 * HOUR)],
-        { currentUrls: [url(LIVE)] },
-        {
-          imagePublicUrl: ImagePublicUrl.parse(`${BASE}/`)!,
-          imagePublicUrlText: `${BASE}/`,
-        },
-      );
-
-      expect(result.candidates[0].urls).toEqual([`${BASE}//spots/x.jpg`]);
     });
   });
 
@@ -185,12 +236,18 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.counts.unmappableReferences).toBe(1);
     });
 
-    it('公開の URL の下でも、spots/ の外の key を指していれば止める (違う頭・二重の / など)', () => {
-      for (const other of [`${BASE}/other/x.jpg`, `${BASE}//spots/x.jpg`]) {
+    it('公開の URL の下でも、後ろが決まった形の key でなければ止める (違う頭・二重の /・名前の外の字・段の重なり)', () => {
+      for (const other of [
+        `${BASE}/other/x.jpg`,
+        `${BASE}//spots/x.jpg`,
+        `${BASE}/spots/a b.jpg`,
+        `${BASE}/spots/sub/x.jpg`,
+        `${BASE}/spots/a%20b.jpg`,
+      ]) {
         const result = plan([obj(LIVE, 99 * HOUR)], { currentUrls: [url(LIVE), other] });
 
-        expect(result.aborts).toEqual(['outside-prefix-reference']);
-        expect(result.counts.outsidePrefixReferences).toBe(1);
+        expect({ other, aborts: result.aborts }).toEqual({ other, aborts: ['noncanonical-reference'] });
+        expect(result.counts.noncanonicalReferences).toBe(1);
       }
     });
 
@@ -237,5 +294,33 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.aborts).toEqual([]);
       expect(result.candidates.map((c) => c.reason)).toEqual(['never-referenced']);
     });
+  });
+});
+
+describe('IS-06: 消す直前の引き直し (recheckCandidate)', () => {
+  it('今の画像も、読んだ後の写しも、その key を持たなければ free', () => {
+    expect(recheckCandidate(K, { currentUrls: [url(LIVE)], historyUrls: [url('spots/other.jpg')] }, base)).toBe('free');
+  });
+
+  it('今の画像が、大小の字を除いて同じ key を指せば referenced', () => {
+    expect(recheckCandidate(K, { currentUrls: [url(LIVE), url(K)], historyUrls: [] }, base)).toBe('referenced');
+    expect(recheckCandidate(K, { currentUrls: [CASE_VARIANT], historyUrls: [] }, base)).toBe('referenced');
+  });
+
+  it('読んだ後の写しが、ゆるく直して同じ key を持てば referenced (指されて外れた。10 通りの形でも)', () => {
+    for (const variant of VARIANTS) {
+      const verdict = recheckCandidate(K, { currentUrls: [url(LIVE)], historyUrls: [variant] }, base);
+      expect({ variant, verdict }).toEqual({ variant, verdict: 'referenced' });
+    }
+  });
+
+  it('今の画像に、決まった形でない URL か公開の URL の下に無い URL があれば stop (読んだ後に入った形。そこで消すのをやめる)', () => {
+    for (const variant of VARIANTS.filter((v) => v !== CASE_VARIANT)) {
+      const verdict = recheckCandidate(K, { currentUrls: [url(LIVE), variant], historyUrls: [] }, base);
+      expect({ variant, verdict }).toEqual({ variant, verdict: 'stop' });
+    }
+    expect(
+      recheckCandidate(K, { currentUrls: ['https://images.example.org/spots/x.jpg'], historyUrls: [] }, base),
+    ).toBe('stop');
   });
 });

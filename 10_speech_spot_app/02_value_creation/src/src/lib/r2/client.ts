@@ -52,6 +52,12 @@ export async function generatePresignedUploadUrl(
   return { uploadUrl, publicUrl, key };
 }
 
+/**
+ * 掃除の置き場の呼び出し 1 回の時間切れ (#123 のレビュー 1 回目の任意 3)。答えが返らないまま口の同時の守りが立ち続けないように。
+ * 上げる署名 (generatePresignedUploadUrl) は置き場に呼び出しを送らないので当たらない
+ */
+const R2_CALL_TIMEOUT_MS = 30_000;
+
 /** 一覧の頁の数の上限 (1 頁は最大 1,000 本。止まらない頁送りを止めるため。100 万本を超える置き場は、この作りの外) */
 const MAX_LIST_PAGES = 1000;
 
@@ -68,6 +74,7 @@ export async function listSpotObjects(): Promise<StoredImageObject[]> {
     try {
       response = await r2Client.send(
         new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: SPOT_OBJECT_PREFIX, ContinuationToken: continuationToken }),
+        { abortSignal: AbortSignal.timeout(R2_CALL_TIMEOUT_MS) },
       );
     } catch (err) {
       throw new ImageObjectStoreError('置き場の一覧を読めなかった', { cause: err });
@@ -90,7 +97,9 @@ export async function listSpotObjects(): Promise<StoredImageObject[]> {
 export async function deleteSpotObject(key: string): Promise<void> {
   if (!isSpotObjectKey(key)) throw new ImageObjectStoreError('spots/ の下の key ではない');
   try {
-    await r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+    await r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }), {
+      abortSignal: AbortSignal.timeout(R2_CALL_TIMEOUT_MS),
+    });
   } catch (err) {
     throw new ImageObjectStoreError('置き場の object を消せなかった', { cause: err });
   }

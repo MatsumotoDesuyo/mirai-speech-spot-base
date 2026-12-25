@@ -30,6 +30,17 @@ export function isSpotObjectKey(key: unknown): key is string {
   return !key.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
+/**
+ * 決まった形の key か: `spots/` の後ろが 1 つの段で、英数字・`.`・`_`・`-` だけ (`.`・`..` の段を除く)。
+ * 上げる道 (generatePresignedUploadUrl) は、名前の英数字と `.`・`-` のほかの字を `_` に替えて `spots/<時刻>-<名前>` を作るので、
+ * どの上げ方の key も、この形になる (#123 のレビュー 1 回目の必須 1)
+ */
+export function isCanonicalSpotKey(key: unknown): key is string {
+  if (typeof key !== 'string' || !/^spots\/[A-Za-z0-9._-]+$/.test(key)) return false;
+  const name = key.slice(SPOT_OBJECT_PREFIX.length);
+  return name !== '.' && name !== '..';
+}
+
 /** 置き場を読めなかった・消せなかった (#123)。置き場の SDK の誤りは cause にだけ置く (文言は bucket や口を含みうる) */
 export class ImageObjectStoreError extends Error {
   readonly name = 'ImageObjectStoreError';
