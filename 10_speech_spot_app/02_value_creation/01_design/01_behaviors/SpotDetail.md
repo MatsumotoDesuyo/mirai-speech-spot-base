@@ -12,7 +12,7 @@
 ## ふるまい
 
 ### 表示形式
-BottomSheet形式で画面の70%の高さで表示。
+BottomSheet形式で画面の70%の高さで表示。この高さは、ピンを押したときの地図の寄せ（[MapView](MapView.md) の「操作」）と同じ値を使う（`src/lib/spotDetailLayout.ts`。#44）。
 
 ### 表示内容（上から順に）
 1. タイトル + 推奨Lvバッジ
