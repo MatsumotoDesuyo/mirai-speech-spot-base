@@ -6,6 +6,7 @@ import { Clock, Users, ChevronLeft, ChevronRight, Car, Edit, MapPin, ExternalLin
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
@@ -14,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Spot } from '@/types/spot';
 import { TIME_SLOTS, RATING_DESCRIPTIONS, CAR_ACCESSIBILITY_OPTIONS } from '@/lib/constants';
 import ImageLightbox from './ImageLightbox';
-import { DETAIL_SHEET_HEIGHT_VH } from '@/lib/spotDetailLayout';
+import { DETAIL_SHEET_HEIGHT_VH, DETAIL_SIDEBAR_WIDTH_PX } from '@/lib/spotDetailLayout';
+import { cn } from '@/lib/utils';
 
 interface SpotDetailSheetProps {
   spot: Spot | null;
@@ -23,9 +25,12 @@ interface SpotDetailSheetProps {
   onEdit?: (spot: Spot) => void;
   /** 「編集する」の後、今の値を読み直している間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1) */
   editPending?: boolean;
+  /** 形: 'sidebar' は左の横の帯 (画面の幅 768px 以上)、'sheet' は下からのシート (#43。src/lib/spotDetailLayout.ts) */
+  layout?: 'sidebar' | 'sheet';
 }
 
-export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, editPending = false }: SpotDetailSheetProps) {
+export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, editPending = false, layout = 'sheet' }: SpotDetailSheetProps) {
+  const isSidebar = layout === 'sidebar';
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -223,26 +228,30 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    // 左の帯は modal にしない (#43): 地図を暗くせず、開いたまま地図を動かせ、ほかのマーカーを押せる。
+    // 地図の空いた所を押しても閉じない (外の押しを受けない。MO の選び)。閉じるのは右上の ✕ と Esc
+    <Sheet open={open} onOpenChange={onOpenChange} modal={!isSidebar}>
       <SheetContent
-        side="bottom"
-        className="overflow-y-auto rounded-t-xl"
-        // 高さは、地図の寄せ (MapView の padding) と同じ値から (#44)
-        style={{ height: `${DETAIL_SHEET_HEIGHT_VH}vh` }}
-        showCloseButton={false}
+        side={isSidebar ? 'left' : 'bottom'}
+        // 動きを減らす設定 (prefers-reduced-motion) では、滑り込みを止める (#43 の計画の P4)
+        className={cn('overflow-y-auto motion-reduce:animate-none!', isSidebar ? 'sm:max-w-none' : 'rounded-t-xl')}
+        // 帯の幅とシートの高さは、地図の寄せ (MapView の padding) と同じ値から (#44・#43)
+        style={isSidebar ? { width: DETAIL_SIDEBAR_WIDTH_PX } : { height: `${DETAIL_SHEET_HEIGHT_VH}vh` }}
+        showCloseButton={isSidebar}
+        onInteractOutside={isSidebar ? (event) => event.preventDefault() : undefined}
         onEscapeKeyDown={handleSheetEscapeKeyDown}
       >
-        <SheetHeader className="text-left">
+        <SheetHeader className={cn('text-left', isSidebar && 'pr-12')}>
           <div className="flex items-center justify-between">
             <SheetTitle className="text-xl">{spot.title}</SheetTitle>
             <Badge className={`${getRatingBadgeColor(spot.rating)} text-white`}>
               Lv {spot.rating}
             </Badge>
           </div>
-          <p className="text-sm text-zinc-500">{getRatingLabel(spot.rating)}</p>
+          <SheetDescription className="text-sm text-zinc-500">{getRatingLabel(spot.rating)}</SheetDescription>
         </SheetHeader>
 
-        <div className="mt-4 space-y-4">
+        <div className="mt-4 space-y-4 px-4 pb-6">
           {/* 選挙カー */}
           <div className="flex items-center gap-2">
             <Car size={16} className="text-zinc-500" />

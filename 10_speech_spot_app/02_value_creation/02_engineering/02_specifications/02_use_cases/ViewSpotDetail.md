@@ -13,7 +13,7 @@
 ### UC-VD-01: ピンタップで詳細を表示できる
 - **Given:** 地図上にスポットピンが表示されている
 - **When:** ピンをタップする
-- **Then:** BottomSheet形式でスポットの詳細情報が表示される
+- **Then:** スポットの詳細情報が表示される（画面の幅が768px以上なら左の横の帯、それより狭ければ BottomSheet 形式。#43。[SpotDetail](../../../01_design/01_behaviors/SpotDetail.md) の「表示形式」）
 
 ### UC-VD-02: 共有URLでスポットを直接表示できる
 - **Given:** `?spot=<id>` パラメータ付きURLでアクセスしている
