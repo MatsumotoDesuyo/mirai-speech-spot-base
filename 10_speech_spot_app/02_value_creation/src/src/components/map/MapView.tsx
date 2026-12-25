@@ -11,7 +11,16 @@ import { createSpotHint, readMousePrimary, serverMousePrimary, subscribeMousePri
 import { Spot } from '@/types/spot';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
-import { detailCover, detailPadding, spotFocusOptions } from '@/lib/spotDetailLayout';
+import {
+  DETAIL_SIDEBAR_WIDTH_PX,
+  detailCover,
+  detailPadding,
+  readSidebarLayout,
+  serverSidebarLayout,
+  spotFocusOptions,
+  spotRecenterOptions,
+  subscribeSidebarLayout,
+} from '@/lib/spotDetailLayout';
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
@@ -32,15 +41,19 @@ async function fetchSpotList(signal?: AbortSignal): Promise<{ data: Spot[] | nul
   }
 }
 
-// スポットへ地図を寄せる (#44)。ピンの先を、詳しい表示 (下からのシート) に覆われていない所の中央に置く。
+// 詳しい表示が、今の形 (幅 768px 以上は左の帯、それより狭ければ下からのシート。#43) で覆う所を、地図の padding にする
+function detailPaddingFor(map: MapboxMap) {
+  const container = map.getContainer();
+  return detailPadding(
+    { width: container.clientWidth, height: container.clientHeight },
+    detailCover(readSidebarLayout(), window.innerHeight),
+  );
+}
+
+// スポットへ地図を寄せる (#44)。ピンの先を、詳しい表示に覆われていない所の中央に置く。
 // 縮尺・時間・padding の決めと、offset を使わない理由は src/lib/spotDetailLayout.ts
 function focusSpot(map: MapboxMap, spot: { lat: number; lng: number }) {
-  const container = map.getContainer();
-  const padding = detailPadding(
-    { width: container.clientWidth, height: container.clientHeight },
-    detailCover(window.innerHeight),
-  );
-  map.flyTo(spotFocusOptions(spot, padding));
+  map.flyTo(spotFocusOptions(spot, detailPaddingFor(map)));
 }
 
 interface MapViewProps {
@@ -53,6 +66,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const hasInitializedLocationRef = useRef(false); // 位置情報初期化済みフラグ
   const pendingFlyToRef = useRef<{ lat: number; lng: number } | null>(null); // マップ読み込み後に寄せるスポットの座標
+  // 地図の load が来たか。load は 1 回しか来ないので、来た後に届いた共有 URL の一覧は、絵の読み込み中 (isStyleLoaded が偽) でも
+  // その場で寄せる (保留にすると使う所が無く、寄らなかった。#44 の PR のレビュー 1 回目の範囲の外)
+  const mapLoadedRef = useRef(false);
   // 共有 URL (?spot=) のスポットは、頁を開いた時だけ読む (#44)。マーカーを押すと URL の ?spot= を書き換え、
   // Next はそれを useSearchParams に伝えて initialSpotId が替わるが、一覧の読み直しと寄せは走らせない
   const initialSpotIdRef = useRef(initialSpotId);
@@ -82,6 +98,24 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 下の案内の帯の文を、端末の主の入力 (マウスか、touch か) で出し分ける。入力が替われば追う (#27。src/lib/createSpotHint.ts)
   const isMousePrimary = useSyncExternalStore(subscribeMousePrimary, readMousePrimary, serverMousePrimary);
+  // 詳しい表示の形。画面の幅が 768px 以上なら左の帯、それより狭ければ下からのシート。幅が替われば追う (#43。src/lib/spotDetailLayout.ts)
+  const isSidebar = useSyncExternalStore(subscribeSidebarLayout, readSidebarLayout, serverSidebarLayout);
+  // 詳しい表示に出ているスポット (閉じていれば null)。幅の境を越えた時の寄せ直しで読む
+  const openSpotRef = useRef<Spot | null>(null);
+
+  useEffect(() => {
+    openSpotRef.current = isDetailOpen ? selectedSpot : null;
+  }, [isDetailOpen, selectedSpot]);
+
+  // 幅の境を越えて形 (左の帯 ⇄ 下からのシート) が替わったら、開いているスポットを、新しい形の見える所の中央へ寄せ直す (#43)。
+  // 地図の大きさを読み直してから jumpTo (easeTo の duration: 0 は controlled の形で効かない。src/lib/spotDetailLayout.ts)
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    const spot = openSpotRef.current;
+    if (!map || !spot) return;
+    map.resize();
+    map.jumpTo(spotRecenterOptions(spot, detailPaddingFor(map)));
+  }, [isSidebar]);
 
   // viewStateRefを最新に保つ
   useEffect(() => {
@@ -138,7 +172,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
             
             // マップが既に読み込まれている場合は即座に寄せる
             const map = mapRef.current?.getMap();
-            if (map && map.isStyleLoaded()) {
+            if (map && (mapLoadedRef.current || map.isStyleLoaded())) {
               focusSpot(map, flyToTarget);
               pendingFlyToRef.current = null;
             }
@@ -229,11 +263,20 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   }, []);
 
   // 「編集する」の読み直しを待っていれば取り消し、ボタンを押せる形に戻す (#44 のレビュー 2 回目の推奨 1・任意 1)
-  const cancelEditRequest = () => {
+  const cancelEditRequest = useCallback(() => {
     editRequestRef.current?.abort();
     editRequestRef.current = null;
     setIsEditLoading(false);
-  };
+  }, []);
+
+  // 右クリック・長押しで新規登録を開くときは、詳しい表示を閉じる (#43)。左の帯は地図を覆わないので、開いたまま地図の右クリック・長押しが
+  // 届く (下からのシートでは覆いが止めていた)。詳しい表示と投稿の画面を重ねない
+  const closeDetailForForm = useCallback(() => {
+    cancelEditRequest();
+    setIsDetailOpen(false);
+    setSelectedSpot(null);
+    updateUrlSpotParam(null);
+  }, [cancelEditRequest, updateUrlSpotParam]);
 
   // ピンクリック
   const handleMarkerClick = (spot: Spot) => {
@@ -250,11 +293,12 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   // マップ長押し（デスクトップ右クリック対応）
   const handleMapLongPress = useCallback((e: MapMouseEvent) => {
     if (isAdjustingPosition) return;
+    closeDetailForForm();
     setNewSpotLocation({ lat: e.lngLat.lat, lng: e.lngLat.lng });
     setEditingSpot(null); // 新規モード
     setAdjustedLocationForForm(null);
     setIsFormOpen(true);
-  }, [isAdjustingPosition]);
+  }, [isAdjustingPosition, closeDetailForForm]);
 
   // タッチ開始（モバイル長押し対応）
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
@@ -272,6 +316,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       const map = mapRef.current?.getMap();
       if (map && touchStartPosRef.current) {
         const point = map.unproject([touchStartPosRef.current.x, touchStartPosRef.current.y]);
+        closeDetailForForm();
         setNewSpotLocation({ lat: point.lat, lng: point.lng });
         setEditingSpot(null);
         setAdjustedLocationForForm(null);
@@ -283,7 +328,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       }
       longPressTimerRef.current = null;
     }, LONG_PRESS_DURATION);
-  }, [isAdjustingPosition]);
+  }, [isAdjustingPosition, closeDetailForForm]);
 
   // タッチ移動（移動したら長押しキャンセル）
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
@@ -448,6 +493,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
     // マップ読み込み完了時のハンドラ  
     const handleLoad = () => {
+      mapLoadedRef.current = true;
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
@@ -468,6 +514,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
     // 既にスタイルが読み込まれている場合は即座に日本語化
     if (map.isStyleLoaded()) {
+      mapLoadedRef.current = true;
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
@@ -500,6 +547,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   return (
     <div 
       className="relative h-full w-full"
+      // 左の帯を開いている間は、地図の左下の Mapbox の印を帯の右へ寄せる (globals.css。#43)
+      data-detail-sidebar-open={isSidebar && isDetailOpen ? '' : undefined}
+      style={{ ['--detail-sidebar-width' as string]: `${DETAIL_SIDEBAR_WIDTH_PX}px` }}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -614,7 +664,11 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       {!isAdjustingPosition && (
         <div 
           className="absolute left-4 right-20 rounded-lg bg-white/90 px-3 py-2 text-xs text-zinc-600 shadow backdrop-blur-sm"
-          style={{ bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))' }}
+          // 左の帯を開いている間は、帯の右から出す (帯の下に隠れないように。#43 の MO の選び)
+          style={{
+            bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+            ...(isSidebar && isDetailOpen ? { left: DETAIL_SIDEBAR_WIDTH_PX + 16 } : {}),
+          }}
         >
           {createSpotHint(isMousePrimary)}
         </div>
@@ -627,6 +681,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
         onOpenChange={handleDetailClose}
         onEdit={handleEditSpot}
         editPending={isEditLoading}
+        layout={isSidebar ? 'sidebar' : 'sheet'}
       />
 
       {/* スポット投稿フォーム */}
