@@ -41,7 +41,7 @@ DB は platform (my-server) の MySQL 8.4 の database `speech_spots` (既定の
 索引: `idx_spot_history_spot_id (spot_id)`。
 
 - 写しの中の画像の URL は、字のまま残す (MO の決め M3。#123)。画像の掃除 ([ImageManagement](../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」) は、どのスポットからも指されなくなった画像の object を消すので、写しの URL は、消えた object を指しうる。掃除は、外れた時刻と操作を、この表の写しから読む (`MySqlImageReferenceRepository`。読むだけ)。
-- 下の「手で変えるとき」のとおり、手で `spots` の画像を変えるときも写しを書く。写しを書かずに画像を外すと、掃除はその画像を「指されたことの無い object」とみなし、上がってから 24 時間で消す。
+- 下の「手で変えるとき」のとおり、手で `spots` の画像を変えるときも写しを書く。写しを書かずに画像を外すと、掃除は外した時刻を知らず、そのスポットでその画像を持つ一番新しい写しの時刻 (作った時か、前の編集の時) から 24 時間で消す (その画像を持つ写しが 1 つも無ければ、上がってから 24 時間)。外してから 24 時間より早く消しうる。
 
 ## Table: `api_keys`（APIキー管理）
 外部APIアクセス用のAPIキーを管理する。
