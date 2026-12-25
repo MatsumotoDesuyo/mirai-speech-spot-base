@@ -76,7 +76,7 @@ export class UpdateSpotUseCase {
     });
 
     // UC-US-E02: 行が無ければ (編集の途中で消されたなど)、リポジトリは何も変えずに null を返す (#121)
-    // UC-US-E05: 画面が送った今ある画像に、今の行に無いものがあれば (画面を開いた後に画像が変わった)、何も変えずに 'images-changed' を返す (#123)
+    // UC-US-E05: 画面が送った今ある画像に、今の行に無いものがあれば (地図の頁が一覧を読んだ後に画像が変わった)、何も変えずに 'images-changed' を返す (#123)
     const result = await this.spotRepository.update(spot, command.existingImages);
     if (!result) {
       throw new SpotNotFoundError('このスポットは削除されたため、保存できませんでした');
@@ -89,7 +89,7 @@ export class UpdateSpotUseCase {
 }
 
 /**
- * 画面を開いた後に、スポットの画像が変わっていた (ほかの人が外した・替えたなど。UC-US-E05。#123)。
+ * 地図の頁が一覧を読んだ後に (編集の画面の今ある画像は、その一覧の行から来る)、スポットの画像が変わっていた (ほかの人が外した・替えたなど。UC-US-E05。#123)。
  * 開いたままの古い画面が、外された画像 (後の掃除で置き場から消える) を指し直すのを止める。入力の誤りとして扱い、Sentry に送らない
  */
 export class SpotImagesChangedError extends Error {

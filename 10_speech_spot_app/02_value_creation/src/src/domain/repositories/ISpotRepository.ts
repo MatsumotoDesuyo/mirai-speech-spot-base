@@ -23,7 +23,7 @@ export interface SpotListItem {
 
 /**
  * update の結果。変えたら id。行が無ければ (編集の途中で消されたなど) null (UC-US-E02。#121)。
- * 画面が「今ある画像」として送った URL に、今の行の画像に無いものがあれば 'images-changed' (開いた後に画像が変わった。UC-US-E05。#123)
+ * 画面が「今ある画像」として送った URL に、今の行の画像に無いものがあれば 'images-changed' (画面の元の一覧を読んだ後に画像が変わった。UC-US-E05。#123)
  */
 export type SpotUpdateResult = { id: string } | null | 'images-changed';
 
