@@ -59,10 +59,10 @@
 | 末尾のカンマ | 複数行に折ったときは付ける（関数の引数を含む） | `"trailingComma": "all"` |
 | 字下げ | 空白 2 つ | `"tabWidth": 2` |
 | arrow 関数の引数の括弧 | いつも付ける | `"arrowParens": "always"` |
-| 改行 | LF（アプリのフォルダの `.gitattributes` が、Windows でも LF で取り出させる） | `"endOfLine": "lf"` |
+| 改行 | LF（アプリのフォルダの `.gitattributes` が、Windows の clone でも、これから取り出すファイル（新しい clone と、中身が変わったファイル）を LF で取り出させる。既にある clone で取り出し直す手は #10 の PR-2 で書く） | `"endOfLine": "lf"` |
 
 * **整える範囲:** アプリの ts・tsx・mts・mjs・cjs・js と、json・css・html。外すもの（アプリの `.prettierignore`）は、`package.json`・`pnpm-lock.yaml`・`pnpm-workspace.yaml`、md、`public/models/`、作られるもの（アプリの `.gitignore` が外すもの）です。アプリの外（文書、直下の `tools/`、`.github/`）は整えません。
-* **MO の形のファイル**（repo の `.claude/irreversible-paths` の行。`src/db/**` など）も整える範囲に入ります。整えただけの差でも、その PR に Mission Owner の承認が要ります。
+* **MO の形のファイル**（repo の `.claude/irreversible-paths` の行。アプリのフォルダの `db/**`・`src/infrastructure/repositories/MySqlSpotRepository.ts`・`src/infrastructure/db/transaction.ts` など）も整える範囲に入ります。整えただけの差でも、その PR に Mission Owner の承認が要ります。
 * **Prettier の版は固定します**（アプリの `package.json` に `^` を付けない）。patch の版でも整え方が変わりうるためです。版を上げて整え方が変わったら、同じ PR で整え直します。
 * **使い方**は [setup.md](./setup.md) の「Step 6」です。
 * 全部のファイルを整える PR（#10 の PR-2）が入るまでは、既にあるファイルを整えないでください（PR-2 にまとめます）。整えただけの commit の type は `style` です。

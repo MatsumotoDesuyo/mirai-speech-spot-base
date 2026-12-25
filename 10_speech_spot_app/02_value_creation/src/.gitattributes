@@ -1,4 +1,5 @@
 # このフォルダの改行は LF にそろえる (#10)。Prettier の endOfLine: lf と同じ。
-# Windows の core.autocrlf=true の clone でも、作業ツリーに LF で取り出す (無いと CRLF で取り出され、pnpm format:check が落ちる)。
+# Windows の core.autocrlf=true の clone でも、これから取り出すファイル (新しい clone と、中身が変わって取り出し直すファイル) は、作業ツリーに LF で取り出す (無いと CRLF で取り出され、pnpm format:check が落ちる)。
+# 既にある clone の、中身の変わらないファイルは取り出し直されないので、CRLF のまま残る (取り出し直す手は #10 の PR-2 で docs/setup.md に書く)。
 # text=auto は、CRLF のまま commit 済みのファイルを書き換えず、status にも出さない。それらのコードは、全部を整える PR (#10 の PR-2) で LF になる。
 * text=auto eol=lf

@@ -1,5 +1,6 @@
 # Prettier で整えないもの (#10)。書き方の規則は .prettierrc.json、形は docs/workflow.md の「コードの書式」。
-# Prettier 3 は、このフォルダの .gitignore (.next/・coverage/・node_modules/・next-env.d.ts など) も読んで外す。
+# Prettier 3 は、このファイルと .gitignore (.next/・coverage/・node_modules/・next-env.d.ts など) を、走らせたフォルダから読んで外す。
+# だから Prettier はこのフォルダ (アプリ) で走らせる (pnpm format・pnpm format:check はそうなる)。
 # 頭の / で、このフォルダの直下からに限る (付けないと、同じ名前の深いフォルダやファイルまで外れる)。
 #
 # MO の形のファイル (repo の .claude/irreversible-paths の行。db/**・MySqlSpotRepository.ts・transaction.ts など) は外さない (#10 の MO の決め M4)。
