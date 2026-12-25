@@ -9,6 +9,8 @@ import { NextRequest } from 'next/server';
 import type { RowDataPacket } from 'mysql2/promise';
 import { hasTestDb, resetSchema } from './testDb';
 import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
+import { initialFormValues } from '@/lib/spotFormClose';
+import type { Spot } from '@/types/spot';
 
 vi.stubEnv('PASSCODE', 'test-passcode');
 vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
@@ -72,17 +74,59 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
   it('編集の途中で削除されたスポットの編集は、保存できなかったことを返して拒む。DB は変わらず、想定外の誤りとして出さない (UC-US-E02。#121)', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const created = await createSpot(buildSpotFormData(VALID_SPOT_DATA));
+      // 開いたままの画面は、消されたスポットの画像を今ある画像として送る (行が無いことを、画像の照らしより先に見る。#123 のレビュー 1 回目の推奨 2)
+      const image = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const created = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: [image] }));
       const id = created.data!.id;
       expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
 
-      const updated = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '更新後', existingImages: [] }));
+      const updated = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '更新後', existingImages: [image] }));
 
       expect(updated).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
       expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
       const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
       expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT']);
       expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('ほかの人が画像を外した後に、開いたままの古い画面で保存すると拒む。DB は変わらず、想定外の誤りとして出さない。一覧を読み直して開き直すと保存できる (UC-US-E05。#123)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const a = 'https://r2.example.com/spots/1764400000000-a.jpg';
+      const b = 'https://r2.example.com/spots/1764400000001-b.jpg';
+      const created = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: [a, b] }));
+      const id = created.data!.id;
+
+      // 1 人目が b を外して保存する
+      expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '1 人目', existingImages: [a] }))).toEqual({
+        success: true,
+        data: { id },
+      });
+      // 2 人目は、b が外される前に開いた画面のまま保存する
+      const stale = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [a, b] }));
+
+      expect(stale).toEqual({
+        success: false,
+        error: 'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。',
+      });
+      const listed = await (await mapRoute.GET()).json();
+      expect(listed[0]).toMatchObject({ title: '1 人目', images: [a] });
+      const history = await rows<RowDataPacket>('SELECT operation FROM spot_history');
+      expect(history.map((r) => r.operation).sort()).toEqual(['INSERT', 'UPDATE']);
+      expect(consoleError).not.toHaveBeenCalled();
+
+      // 文言のとおり閉じて開き直す: 地図の頁は、編集の画面を閉じると一覧を読み直し (MapView.tsx)、詳しい表示と編集の画面は
+      // その一覧の行で開く。編集の画面の初めの値 (initialFormValues) の画像を今ある画像として送ると、保存できる (#123 のレビュー 1 回目の必須 1)
+      const reopened = initialFormValues(listed.find((s: Spot) => s.id === id));
+      expect(reopened.images).toEqual([a]);
+      expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [...reopened.images] }))).toEqual({
+        success: true,
+        data: { id },
+      });
+      expect((await (await mapRoute.GET()).json())[0]).toMatchObject({ title: '2 人目', images: [a] });
     } finally {
       consoleError.mockRestore();
     }

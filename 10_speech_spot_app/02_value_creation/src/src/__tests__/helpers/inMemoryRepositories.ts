@@ -13,7 +13,7 @@
  * 失敗の文言は、本物のリポジトリ (src/infrastructure/repositories/) が投げる文言と同じにしている。
  */
 import type { Spot } from '@/domain/models/spot/Spot';
-import type { ISpotRepository, SpotListItem } from '@/domain/repositories/ISpotRepository';
+import type { ISpotRepository, SpotListItem, SpotUpdateResult } from '@/domain/repositories/ISpotRepository';
 import { ApiKeyLookupError } from '@/domain/repositories/IApiKeyRepository';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
 import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
@@ -22,7 +22,7 @@ import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/reposi
 export class InMemorySpotRepository implements ISpotRepository {
   /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
   readonly inserted: Record<string, unknown>[] = [];
-  /** update で変えた Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`)。行の無い id は積まない */
+  /** update で変えた Spot の id と、DB に保存する形 (`Spot.toUpdateRecord()`)。行の無い id と、画像が変わっていた保存は積まない */
   readonly updated: { id: string; record: Record<string, unknown> }[] = [];
   /** delete で消した id (行の無い id は積まない) */
   readonly deleted: string[] = [];
@@ -31,6 +31,12 @@ export class InMemorySpotRepository implements ISpotRepository {
    * (編集の途中で消された形。#121)
    */
   readonly missingIds = new Set<string>();
+  /**
+   * 行の今の画像 (小文字の id ごと)。登録の無い id の行は、画像なし。
+   * update は本物と同じく、画面が「今ある画像」として送った URL がここに全部あるときだけ変え、変えた後の画像に替える。
+   * 無いものがあれば、何も変えずに 'images-changed' を返す (開いたままの画面。#123)
+   */
+  readonly rowImages = new Map<string, string[]>();
   /** findAllForMap が返すもの */
   mapItems: SpotListItem[] = [];
   /** insert が返す id */
@@ -44,10 +50,15 @@ export class InMemorySpotRepository implements ISpotRepository {
     return { id: this.nextId };
   }
 
-  async update(spot: Spot): Promise<{ id: string } | null> {
+  async update(spot: Spot, keptImages: readonly string[]): Promise<SpotUpdateResult> {
     if (this.failing) throw new Error('データベースの更新に失敗しました');
-    if (this.missingIds.has(spot.id.toLowerCase())) return null;
-    this.updated.push({ id: spot.id, record: spot.toUpdateRecord() });
+    const id = spot.id.toLowerCase();
+    if (this.missingIds.has(id)) return null;
+    const current = this.rowImages.get(id) ?? [];
+    if (!keptImages.every((url) => current.includes(url))) return 'images-changed';
+    const record = spot.toUpdateRecord();
+    this.updated.push({ id: spot.id, record });
+    this.rowImages.set(id, [...(record.images as string[])]);
     return { id: spot.id };
   }
 
