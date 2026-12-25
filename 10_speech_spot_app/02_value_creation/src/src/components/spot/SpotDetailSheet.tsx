@@ -30,13 +30,15 @@ interface SpotDetailSheetProps {
 }
 
 // 焦点の止まる所 (Tab で届く要素) を、文書の順で集める。Radix の FocusScope の数え方 (tabIndex が 0 以上で、使えないもの・
-// 隠れたものを除く) に合わせる (#43 の PR のレビュー 1 回目の任意 1)
+// 隠れたものを除く) に合わせる。Radix が body の頭と終わりに置く見えない焦点の受け (data-radix-focus-guard) も除く
+// (帯の外へ動かす先にすると、地図の頁に届かない。#43 の PR のレビュー 1 回目の任意 1)
 function tabbablesIn(root: HTMLElement): HTMLElement[] {
   const found: HTMLElement[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) => {
       const el = node as HTMLElement & { disabled?: boolean; type?: string };
       if (el.disabled || el.hidden || (el.tagName === 'INPUT' && el.type === 'hidden')) return NodeFilter.FILTER_SKIP;
+      if (el.hasAttribute('data-radix-focus-guard')) return NodeFilter.FILTER_SKIP;
       return el.tabIndex >= 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     },
   });
