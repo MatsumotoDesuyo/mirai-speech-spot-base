@@ -18,6 +18,8 @@ import { ApiKeyLookupError } from '@/domain/repositories/IApiKeyRepository';
 import type { IApiKeyRepository, ApiKeyWithUsage } from '@/domain/repositories/IApiKeyRepository';
 import { AccessLogWriteError } from '@/domain/repositories/IApiAccessLogRepository';
 import type { DailyLimitOutcome, IApiAccessLogRepository } from '@/domain/repositories/IApiAccessLogRepository';
+import { ImageReferenceReadError } from '@/domain/repositories/IImageReferenceRepository';
+import type { IImageReferenceRepository, ImageReferenceSnapshot } from '@/domain/repositories/IImageReferenceRepository';
 
 export class InMemorySpotRepository implements ISpotRepository {
   /** insert に渡された Spot の、DB に保存する形 (`Spot.toInsertRecord()`) */
@@ -144,17 +146,44 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
   }
 }
 
+/** 画像の参照の読みの偽物 (#123 の掃除) */
+export class InMemoryImageReferenceRepository implements IImageReferenceRepository {
+  /** readSnapshot が返すもの */
+  snapshot: ImageReferenceSnapshot = { readAt: '2026-12-25 00:00:00.000000', currentUrls: [], historyRefs: [] };
+  /** isReferencedSince が「指されている」とする URL (消す直前の引き直しの間に、ほかの人が指した形) */
+  readonly referencedSince = new Set<string>();
+  /** isReferencedSince に渡された URL と since */
+  readonly rechecks: { urls: string[]; since: string }[] = [];
+  /** true なら、readSnapshot が本物と同じく ImageReferenceReadError を投げる */
+  failing = false;
+  /** true なら、isReferencedSince が ImageReferenceReadError を投げる */
+  failingRecheck = false;
+
+  async readSnapshot(): Promise<ImageReferenceSnapshot> {
+    if (this.failing) throw new ImageReferenceReadError('画像の参照を読めなかった');
+    return this.snapshot;
+  }
+
+  async isReferencedSince(urls: readonly string[], since: string): Promise<boolean> {
+    this.rechecks.push({ urls: [...urls], since });
+    if (this.failingRecheck) throw new ImageReferenceReadError('画像の参照を引き直せなかった');
+    return urls.some((url) => this.referencedSince.has(url));
+  }
+}
+
 /** 今のテストが使う偽物。resetRepositories() で、テストごとに新しくする */
 export const repos = {
   spot: new InMemorySpotRepository(),
   apiKey: new InMemoryApiKeyRepository(),
   accessLog: new InMemoryApiAccessLogRepository(),
+  imageReference: new InMemoryImageReferenceRepository(),
 };
 
 export function resetRepositories(): void {
   repos.spot = new InMemorySpotRepository();
   repos.apiKey = new InMemoryApiKeyRepository();
   repos.accessLog = new InMemoryApiAccessLogRepository();
+  repos.imageReference = new InMemoryImageReferenceRepository();
 }
 
 /** `vi.mock('@/infrastructure/repositories', ...)` の factory が返すもの。呼ばれるたびに今の偽物を渡す */
@@ -163,5 +192,6 @@ export function repositoriesModuleMock() {
     getSpotRepository: () => repos.spot,
     getApiKeyRepository: () => repos.apiKey,
     getApiAccessLogRepository: () => repos.accessLog,
+    getImageReferenceRepository: () => repos.imageReference,
   };
 }

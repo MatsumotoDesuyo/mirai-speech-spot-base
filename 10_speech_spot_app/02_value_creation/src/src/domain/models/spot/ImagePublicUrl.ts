@@ -44,6 +44,15 @@ export class ImagePublicUrl {
     const prefix = `${this.basePath}/`;
     return url.pathname.startsWith(prefix) && url.pathname.length > prefix.length;
   }
+
+  /**
+   * 画像の URL が、この公開の URL の下にあれば、公開の URL + `/` の後ろの字 (置き場の key) を返す。無ければ null (#123 の掃除)。
+   * 上がる画像の URL は `${公開の URL}/${key}` (getPublicUrl) なので、後ろの字が key になる。字は直さない (デコードしない)
+   */
+  keyOf(imageUrl: unknown): string | null {
+    if (!this.contains(imageUrl)) return null;
+    return (imageUrl as string).slice(this.baseText.length + 1);
+  }
 }
 
 // 制御文字 (C0 と DEL) と \ 。ブラウザの URL の読み方はタブ・改行を捨て、\ を / と読む。ほかの読み方はそうしない

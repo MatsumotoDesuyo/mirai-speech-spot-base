@@ -42,6 +42,8 @@
 | `PASSCODE` | Server | 投稿用共有パスコード |
 | `ADMIN_PASSWORD` | Server | 管理者パスワード |
 | `API_ADMIN_PASSCODE` | Server | API管理ページ用パスコード（32文字以上） |
+| `IMAGE_SWEEP_TOKEN` | Server | 画像の掃除の口の秘密（32文字以上。#123。[CICD.md](./CICD.md) の「画像の掃除の口」） |
+| `IMAGE_SWEEP_MODE` | Server | `delete` で画像の掃除が消す。無ければ数えるだけ（#123） |
 
 - **Public:** buildの引数（repository variablesから渡す）。ブラウザに配るJSに焼き込まれる公開の値で、秘密ではない（[CICD.md](./CICD.md) の「buildの引数（公開の値）」）
 - **Server:** 起動の時の環境変数。platformが入れる。buildの引数にしない（[CICD.md](./CICD.md) の「起動の時の環境変数（秘密）」）

@@ -31,6 +31,8 @@ export const UNEXPECTED_ERROR_KINDS = {
   'apikey-create': { where: 'action createApiKey', alertP2: false },
   'apikey-list': { where: 'action listApiKeys', alertP2: false },
   'apikey-toggle': { where: 'action toggleApiKey', alertP2: false },
+  // 画像の掃除 (#123)。失敗は口の応答 (500) で platform のタイマーの見張りが知らせるので、alert=p2 は付けない (知らせを 2 つにしない)
+  'image-sweep': { where: 'POST /api/internal/image-sweep', alertP2: false },
 } as const satisfies Record<string, { where: string; alertP2: boolean }>;
 
 export type UnexpectedErrorKind = keyof typeof UNEXPECTED_ERROR_KINDS;

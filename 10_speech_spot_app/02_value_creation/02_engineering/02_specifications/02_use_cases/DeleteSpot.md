@@ -19,6 +19,7 @@ Admin (Mission Owner/Dev)
 - **Then:**
   - `spot_history` に削除前のスナップショットが `DELETE` オペレーションとして自動保存される
   - Spot が DB から物理削除される
+  - スポットの画像は、ほかのスポットが指していなければ、削除の1時間後の掃除で置き場から消える（[ImageManagement](../../../01_design/01_behaviors/ImageManagement.md) の「置き場から消す」の IS-02。#123）。消すモードに切り替わるまでは、掃除は数えるだけで消さない
 
 ---
 
