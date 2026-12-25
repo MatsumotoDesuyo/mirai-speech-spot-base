@@ -1,0 +1,4 @@
+{
+  // 書式 (Prettier)・lint (ESLint)・編集器の設定 (.editorconfig) の拡張 (#10。docs/setup.md の「書式と lint」)
+  "recommendations": ["esbenp.prettier-vscode", "dbaeumer.vscode-eslint", "editorconfig.editorconfig"]
+}
