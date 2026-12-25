@@ -1,0 +1,10 @@
+# 編集器の設定 (#10)。書き方の規則の正本は .prettierrc.json で、Prettier はこのファイルより .prettierrc.json を優先する。
+# このフォルダ (アプリ) だけに置く。repo の根に置くと、C2V やプロジェクト憲章の CRLF の md を、編集器が保存のときに書き換えうるため。
+# 改行 (end_of_line = lf)・行末の空白・末尾の改行は、全部を整える PR (#10 の PR-2) で足す。
+# 今足すと、CRLF のファイルを保存しただけで全行が変わり、ほかの作業の差分と衝突するため。
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 2

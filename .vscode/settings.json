@@ -1,0 +1,14 @@
+{
+  // 書式は Prettier (#10)。設定はアプリのフォルダ (10_speech_spot_app/02_value_creation/src/.prettierrc.json) にだけある。
+  // requireConfig: 設定の無い所 (アプリの外の md・C2V・プロジェクト憲章など) は整えない。
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "prettier.requireConfig": true,
+  // 保存で整えるのは、全部を整える PR (#10 の PR-2) が入ってから true にする。
+  // 今 true にすると、保存しただけでファイルの全体が整えられ、ほかの作業の差分と衝突するため。
+  "editor.formatOnSave": false,
+  "[markdown]": {
+    "editor.formatOnSave": false
+  },
+  // ESLint の設定 (eslint.config.mjs) はアプリのフォルダにある。開いたファイルから、その場所を探させる
+  "eslint.workingDirectories": [{ "mode": "auto" }]
+}

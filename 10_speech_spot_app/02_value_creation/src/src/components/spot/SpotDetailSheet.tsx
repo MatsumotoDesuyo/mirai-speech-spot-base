@@ -14,15 +14,18 @@ import { Button } from '@/components/ui/button';
 import { Spot } from '@/types/spot';
 import { TIME_SLOTS, RATING_DESCRIPTIONS, CAR_ACCESSIBILITY_OPTIONS } from '@/lib/constants';
 import ImageLightbox from './ImageLightbox';
+import { DETAIL_SHEET_HEIGHT_VH } from '@/lib/spotDetailLayout';
 
 interface SpotDetailSheetProps {
   spot: Spot | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit?: (spot: Spot) => void;
+  /** 「編集する」の後、今の値を読み直している間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1) */
+  editPending?: boolean;
 }
 
-export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: SpotDetailSheetProps) {
+export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, editPending = false }: SpotDetailSheetProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -223,7 +226,9 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
-        className="h-[70vh] overflow-y-auto rounded-t-xl"
+        className="overflow-y-auto rounded-t-xl"
+        // 高さは、地図の寄せ (MapView の padding) と同じ値から (#44)
+        style={{ height: `${DETAIL_SHEET_HEIGHT_VH}vh` }}
         showCloseButton={false}
         onEscapeKeyDown={handleSheetEscapeKeyDown}
       >
@@ -405,6 +410,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit }: Sp
               <Button
                 variant="outline"
                 className="w-full"
+                disabled={editPending}
                 onClick={() => onEdit(spot)}
               >
                 <Edit size={16} className="mr-2" />

@@ -11,6 +11,7 @@ import { createSpotHint, readMousePrimary, serverMousePrimary, subscribeMousePri
 import { Spot } from '@/types/spot';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
+import { detailCover, detailPadding, spotFocusOptions } from '@/lib/spotDetailLayout';
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
@@ -19,9 +20,9 @@ const FLY_TO_DURATION = 1500; // flyToアニメーションの時間（ミリ秒
 
 // スポット一覧を、サーバーの API (GET /api/spots) から読む (#73。ブラウザは DB を直に読まない)。
 // 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)
-async function fetchSpotList(): Promise<{ data: Spot[] | null; error: unknown }> {
+async function fetchSpotList(signal?: AbortSignal): Promise<{ data: Spot[] | null; error: unknown }> {
   try {
-    const res = await fetch('/api/spots', { cache: 'no-store' });
+    const res = await fetch('/api/spots', { cache: 'no-store', signal });
     if (!res.ok) {
       return { data: null, error: { status: res.status } };
     }
@@ -29,6 +30,17 @@ async function fetchSpotList(): Promise<{ data: Spot[] | null; error: unknown }>
   } catch (err) {
     return { data: null, error: { message: err instanceof Error ? err.message : String(err) } };
   }
+}
+
+// スポットへ地図を寄せる (#44)。ピンの先を、詳しい表示 (下からのシート) に覆われていない所の中央に置く。
+// 縮尺・時間・padding の決めと、offset を使わない理由は src/lib/spotDetailLayout.ts
+function focusSpot(map: MapboxMap, spot: { lat: number; lng: number }) {
+  const container = map.getContainer();
+  const padding = detailPadding(
+    { width: container.clientWidth, height: container.clientHeight },
+    detailCover(window.innerHeight),
+  );
+  map.flyTo(spotFocusOptions(spot, padding));
 }
 
 interface MapViewProps {
@@ -40,12 +52,20 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const hasInitializedLocationRef = useRef(false); // 位置情報初期化済みフラグ
-  const pendingFlyToRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null); // マップ読み込み後に移動する座標
+  const pendingFlyToRef = useRef<{ lat: number; lng: number } | null>(null); // マップ読み込み後に寄せるスポットの座標
+  // 共有 URL (?spot=) のスポットは、頁を開いた時だけ読む (#44)。マーカーを押すと URL の ?spot= を書き換え、
+  // Next はそれを useSearchParams に伝えて initialSpotId が替わるが、一覧の読み直しと寄せは走らせない
+  const initialSpotIdRef = useRef(initialSpotId);
   const [spots, setSpots] = useState<Spot[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<Spot | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSpot, setEditingSpot] = useState<Spot | null>(null);
+  // 「編集する」の読み直しを待っている間 (ボタンを押せなくする。#44 のレビュー 1 回目の推奨 1)
+  const [isEditLoading, setIsEditLoading] = useState(false);
+  // 待っている読み直しの取り消しの手。詳しい表示を閉じた時とマーカーを押した時に取り消す (#44 のレビュー 2 回目の推奨 1・任意 1)。
+  // 取り消した読み直しの答えでは、編集の画面を開かない (閉じてから同じスポットを開き直しても開かない)
+  const editRequestRef = useRef<AbortController | null>(null);
   const [newSpotLocation, setNewSpotLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [viewState, setViewState] = useState({
@@ -93,6 +113,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   useEffect(() => {
     let isMounted = true;
+    const spotIdFromUrl = initialSpotIdRef.current;
     
     const loadSpots = async () => {
       const { data, error } = await fetchSpotList();
@@ -105,24 +126,20 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       if (isMounted) {
         setSpots(data || []);
         
-        // initialSpotIdがある場合、該当スポットを自動選択
-        if (initialSpotId && data) {
-          const targetSpot = data.find((s) => s.id === initialSpotId);
+        // 共有 URL のスポットがある場合、該当スポットを自動選択
+        if (spotIdFromUrl && data) {
+          const targetSpot = data.find((s) => s.id === spotIdFromUrl);
           if (targetSpot) {
             setSelectedSpot(targetSpot);
             setIsDetailOpen(true);
-            // マップが読み込まれた後にアニメーションで移動するため、座標を保持
-            const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng, zoom: 16 };
+            // マップが読み込まれた後にアニメーションで寄せるため、座標を保持
+            const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng };
             pendingFlyToRef.current = flyToTarget;
             
-            // マップが既に読み込まれている場合は即座にflyTo
+            // マップが既に読み込まれている場合は即座に寄せる
             const map = mapRef.current?.getMap();
             if (map && map.isStyleLoaded()) {
-              map.flyTo({
-                center: [flyToTarget.lng, flyToTarget.lat],
-                zoom: flyToTarget.zoom,
-                duration: FLY_TO_DURATION,
-              });
+              focusSpot(map, flyToTarget);
               pendingFlyToRef.current = null;
             }
           }
@@ -135,7 +152,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     return () => {
       isMounted = false;
     };
-  }, [initialSpotId]);
+  }, []);
 
   // 初回起動時に位置情報が許可されていれば現在地に移動
   // ただし、initialSpotIdが指定されている場合はスキップ（スポット位置を優先）
@@ -211,11 +228,23 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     );
   }, []);
 
+  // 「編集する」の読み直しを待っていれば取り消し、ボタンを押せる形に戻す (#44 のレビュー 2 回目の推奨 1・任意 1)
+  const cancelEditRequest = () => {
+    editRequestRef.current?.abort();
+    editRequestRef.current = null;
+    setIsEditLoading(false);
+  };
+
   // ピンクリック
   const handleMarkerClick = (spot: Spot) => {
+    cancelEditRequest();
     setSelectedSpot(spot);
     setIsDetailOpen(true);
     updateUrlSpotParam(spot.id);
+    // 押したスポットへ寄せる (#44)。前は、URL の書き換えで上の一覧の effect が走り直し、一覧を読み直してから
+    // 画面の中央 (詳しい表示の下) へ飛んでいた
+    const map = mapRef.current?.getMap();
+    if (map) focusSpot(map, spot);
   };
 
   // マップ長押し（デスクトップ右クリック対応）
@@ -282,13 +311,34 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   }, []);
 
   // 編集ボタンクリック
-  const handleEditSpot = (spot: Spot) => {
+  // 編集の初めの値は、「編集する」を押した時に一覧を読み直した、そのスポットの今の値にする (#44 のレビュー 1 回目の推奨 1)。
+  // ピンを押しても一覧を読み直さないので、詳しい表示の値は、頁を開いた時か前に閉じた時のものでありうる。保存は全部の項目を
+  // 上書きするので、古い値で編集を始めると、その間のほかの人の変更を黙って戻しうる。読み直しでは地図を寄せない。
+  // 読み直しに失敗したとき・一覧に無いとき (消された) は、詳しい表示の値で開く (前の、押した時の読み直しに失敗したときと同じ)
+  const openEditorWithLatest = async (spot: Spot) => {
+    if (editRequestRef.current) return;
+    const request = new AbortController();
+    editRequestRef.current = request;
+    setIsEditLoading(true);
+    const { data, error } = await fetchSpotList(request.signal);
+    // 待つ間に詳しい表示を閉じたか、マーカーを押したとき (取り消した) は、編集の画面を開かない
+    if (editRequestRef.current !== request) return;
+    editRequestRef.current = null;
+    setIsEditLoading(false);
+    if (error || !data) {
+      console.error('Error fetching spots:', JSON.stringify(error, null, 2));
+    } else {
+      setSpots(data);
+    }
     setIsDetailOpen(false);
     setSelectedSpot(null);
-    setEditingSpot(spot);
+    setEditingSpot(data?.find((s) => s.id === spot.id) ?? spot);
     setNewSpotLocation(null);
     setAdjustedLocationForForm(null);
     setIsFormOpen(true);
+  };
+  const handleEditSpot = (spot: Spot) => {
+    void openEditorWithLatest(spot);
   };
 
   // 位置調整モード開始（SpotFormSheetからのコールバック）
@@ -354,6 +404,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 詳細シート閉じた後のリフレッシュ
   const handleDetailClose = () => {
+    cancelEditRequest();
     setIsDetailOpen(false);
     setSelectedSpot(null);
     updateUrlSpotParam(null);
@@ -400,14 +451,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
-      // 保留中のflyToがあれば実行
+      // 保留中の寄せがあれば実行
       if (pendingFlyToRef.current) {
-        const target = pendingFlyToRef.current;
-        map.flyTo({
-          center: [target.lng, target.lat],
-          zoom: target.zoom,
-          duration: FLY_TO_DURATION,
-        });
+        focusSpot(map, pendingFlyToRef.current);
         pendingFlyToRef.current = null;
       }
     };
@@ -425,14 +471,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       setJapaneseLabels(map);
       japaneseLabelsAppliedRef.current = true;
       
-      // 保留中のflyToがあれば実行
+      // 保留中の寄せがあれば実行
       if (pendingFlyToRef.current) {
-        const target = pendingFlyToRef.current;
-        map.flyTo({
-          center: [target.lng, target.lat],
-          zoom: target.zoom,
-          duration: FLY_TO_DURATION,
-        });
+        focusSpot(map, pendingFlyToRef.current);
         pendingFlyToRef.current = null;
       }
     }
@@ -585,6 +626,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
         open={isDetailOpen}
         onOpenChange={handleDetailClose}
         onEdit={handleEditSpot}
+        editPending={isEditLoading}
       />
 
       {/* スポット投稿フォーム */}
