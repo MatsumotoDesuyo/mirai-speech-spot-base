@@ -66,7 +66,7 @@
 - **skippedを落とす:** 結合テストは `TEST_DB_*` が欠けるとskippedになり、vitestは0で終わる。だから、JSONの報告で、件数が0より多く、全件が通り、skipped・todo・失敗が0であることを見る（件数は固定しない）
 - **`TEST_DB_*` は結合テストのステップにだけ置く:** ジョブに置くと、`vitest.config.ts` の `fileParallelism` で、ステップ4の全部のファイルが1本ずつ走る
 - **記録:** 用意のステップで、サーバーの版・`sql_mode`・時刻帯・文字の集合と照合順序・隔離の水準と、`app` の権限をlogに出す（本番の値と照らすため。#120）。本番のサーバーの `sql_mode` は、イメージの既定と同じ（platformが2026-12-23に本番で読んだ。my-server#1101）。セッションの `sql_mode` は、アプリのpoolでも、`testDb.ts` のmigrationを当てる接続でも、サーバーの既定のまま（mysql2は既定で `IGNORE_SPACE` の旗を送り、接続の `sql_mode` の頭に `IGNORE_SPACE` が付くので、poolは `src/infrastructure/db/pool.ts` で、`testDb.ts` は `resetSchema` の接続で、どちらも `flags: ['-IGNORE_SPACE']` で外す。migrationを当てる接続は、本番で当てるmysqlのCLIの既定と同じ形にする。#129）。結合テストの `repositories.test.ts` が、poolの接続に `IGNORE_SPACE` が無いことと、migrationを当てた接続の `sql_mode` がサーバーの既定と等しいことを見る
-- **RSAの公開鍵の道:** runごとに新しいmysqldなので、結合テストの最初の接続（`testDb.ts` の `resetSchema` が作る接続）は、TLSなしでRSAの公開鍵を受け取って合言葉を送る道を通る（上の「DBの接続の5つ」）。アプリのpoolの接続は、合言葉のcacheが温まった後になるので、この道を通らない。poolの設定（`allowPublicKeyRetrieval` の足し忘れ）は `src/__tests__/infrastructure/dbPool.test.ts` が留める。用意のステップでは `app` でTCPに入らない（mysqlのCLIはTLSで入り、合言葉のcacheを温めてしまう）
+- **RSAの公開鍵の道:** runごとに新しいmysqldなので、結合テストの最初の接続（`testDb.ts` の `resetSchema` が作る接続）は、TLSなしでRSAの公開鍵を受け取って合言葉を送る道を通る（上の「DBの接続の5つ」）。この接続も、poolと同じく `allowPublicKeyRetrieval: true` を明示する（`mysql2` 3.26から要る。PR #147 で、明示しないこの接続が、全部のファイルで `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` で止まるのをCIで見た）。アプリのpoolの接続は、合言葉のcacheが温まった後になるので、この道を通らない。poolの設定（`allowPublicKeyRetrieval` の足し忘れ）は `src/__tests__/infrastructure/dbPool.test.ts` が留める。用意のステップでは `app` でTCPに入らない（mysqlのCLIはTLSで入り、合言葉のcacheを温めてしまう）
 - **届く範囲:** 上の「判定の範囲」と同じ。このステップを消すPRは、その後の版で走るので、機械では止まらない（`.github/**` のMOの承認とレビューで守る）
 
 ### イメージの確かめ（`Check image (no push)`）
@@ -82,7 +82,7 @@
 
 - **Node.js:** 24.x（`node-version: 24`。majorだけを書くので、patchはrunnerが持つ版になる。イメージの土台（`Dockerfile`）とアプリの `package.json` の `engines` も24。#80）
 - **runner:** `ubuntu-26.04`（`runs-on` を版で固める。`ci.yml`・`build.yml` のどのジョブも同じ。platformのworkflowと同じ形。#80）
-- **パッケージマネージャー:** pnpm 10。版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.9`）で決まる。`pnpm/action-setup` は、その `package.json` を読んで（`package_json_file`）その版を入れる。イメージの `Dockerfile` も同じ `packageManager` を読むので、版の出どころは1つ（#69。前は `version: 10` でその時のpnpm 10の最新を入れ、pnpmが自分で `packageManager` の版に切り替えていた）。`version` は書かない（`packageManager` と字が同じでないと、actionが止まる）。lockは `pnpm-lock.yaml` だけ
+- **パッケージマネージャー:** pnpm 10。版は、アプリの `package.json` の `packageManager`（`pnpm@10.34.10`）で決まる。`pnpm/action-setup` は、その `package.json` を読んで（`package_json_file`）その版を入れる。イメージの `Dockerfile` も同じ `packageManager` を読むので、版の出どころは1つ（#69。前は `version: 10` でその時のpnpm 10の最新を入れ、pnpmが自分で `packageManager` の版に切り替えていた）。`version` は書かない（`packageManager` と字が同じでないと、actionが止まる）。lockは `pnpm-lock.yaml` だけ
 - **作業ディレクトリ:** `10_speech_spot_app/02_value_creation/src`
 - **権限:** ワークフローの既定は `{}`。checkoutするジョブ（`Detect app changes`・`Lint, Type Check, Test & Build`・`Check image (no push)`）だけ `contents: read`。checkoutは `persist-credentials: false`（#69。`build.yml` と同じ形）
 - **actionの版:** `uses:` は、tagの指すcommitのSHA（40桁）で固め、行の末尾に版を書く（`# vX.Y.Z`。`build.yml` と同じ形。#69）。版を上げるときは、platformの `ops/ai/dependency-trust.md` の基準（3つの問い、公開から7日）に照らす
@@ -162,7 +162,7 @@ platform（my-server）は、DBの接続の次の5つを、コンテナの起動
 - **アプリは、この5つを読む**（#73のPR-Cから。`src/infrastructure/db/pool.ts`）。読むのは、DBを最初に使うとき（起動の時ではない）
 - 5つのどれかが無いか、`DB_PORT` が口の番号でないと、DBを使う頼み（地図の一覧、投稿・編集・削除、APIキー、外部API）が500になり、サーバーの記録に変数の名前だけが出る（`DbConfigError`。値は出さない）。healthはDBに触れないので200のまま
 - 接続の形: poolはプロセスに1つで5本（Route HandlerとServer Actionで分け合う。platformの上限は、利用者ごとに同時20本。deployの入れ替えの間に古いコンテナと並んでも10本）。接続ごとの初めに、照合順序を `utf8mb4_0900_bin`、時刻帯を `+00:00` にそろえる（`mysql2` は接続の始めにこの照合順序を選べない）。TLSは使わない（platformの形）
-- mysqldが作り直された後の最初の接続は、サーバーのRSAの公開鍵を受け取って合言葉を送る。`mysql2` 3.24.xはこれを既定で行う。3.26以降に上げるときは、`allowPublicKeyRetrieval: true` を足す（足さないと、作り直しの後の最初の接続で止まる。`src/__tests__/infrastructure/dbPool.test.ts` が、上げたときに足したかを確かめる）
+- mysqldが作り直された後の最初の接続は、サーバーのRSAの公開鍵を受け取って合言葉を送る。`mysql2` 3.25まではこれを既定で行った。3.26からは `allowPublicKeyRetrieval: true` の明示が要り、poolはこれを明示する（PR #147。無いと、作り直しの後の最初の接続が `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` で止まる。`src/__tests__/infrastructure/dbPool.test.ts` が、明示していることを確かめる）
 - 上の「イメージの確かめ」と下の「手元で試す」のhealthには要らない。DBを使う道を手元で試すときは、手元の `mysql:8.4`（[docs/setup.md](../../../../docs/setup.md)）に向けて渡す
 - どれも、buildの引数にも `NEXT_PUBLIC_*` にもしない（イメージにも、ブラウザに配るJSにも入れない）。起動の時に、platformが入れる
 - URLの1本（`DATABASE_URL` など）は使わない。要るときは、アプリの側で5つから組む

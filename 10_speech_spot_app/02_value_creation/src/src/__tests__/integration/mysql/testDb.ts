@@ -50,6 +50,9 @@ export async function resetSchema(): Promise<ResetSchemaResult> {
     // mysql2 は既定で IGNORE_SPACE の旗を送り、接続の sql_mode に IGNORE_SPACE が足される。本番で migration を当てる
     // mysql の CLI は足さない (--ignore-spaces を付けない)。外して、関数の名と ( の間の空白を同じに読ませる (#129)
     flags: ['-IGNORE_SPACE'],
+    // CI は run ごとに新しい mysqld で、この接続が最初に入る (合言葉の cache が空)。TLS なしで RSA の公開鍵を受け取るのを許す
+    // (mysql2 3.26 から明示が要る。無いと PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED で止まる。アプリの pool と同じ。PR #147)
+    allowPublicKeyRetrieval: true,
   });
   try {
     const [[mode]] = await connection.query<RowDataPacket[]>(
