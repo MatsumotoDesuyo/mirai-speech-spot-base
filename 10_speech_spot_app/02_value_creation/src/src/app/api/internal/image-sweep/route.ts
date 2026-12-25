@@ -9,10 +9,10 @@
  * - 応答 (失敗の定義。CICD.md の「画像の掃除の口」):
  *   - 数えるだけ: 流せたら 200 (止める照らしに当たっても、数を出すだけ。毎時の失敗で知らせが鳴り続けないように)。
  *   - 消す: 止める照らしに当たったか、引き直しで決まった形でない URL を見つけて止めたら 503、消せなかった object があるか
- *     引き直せなかったら 500、ほかは 200。
+ *     引き直せなかったか、消しが時間切れになって止めたら 500、ほかは 200。
  *   - 置き場や DB を読めない・設定が無いときは、どちらのモードでも 500 (stdout に毎回 1 行、Sentry には 1 日 1 件。alert=p2 は付けない)。
  * - 出すもの: stdout に要約の 1 行と、消したときは消した key の 1 行 (PM の決め P4。#25 の後に上がった key は乱数の名。
- *   ホストと bucket は含まない)。
+ *   ホストと bucket は含まない)。消しが時間切れになったときは、消えたか分からない key の 1 行 (消した key の行と sha256 には入れない)。
  *   応答の本文は数だけ。URL・ホスト・bucket・鍵は、どこにも出さない。
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -53,14 +53,14 @@ function summaryLine(result: ImageSweepResult, ms: number): string {
     ` missingReferenced=${c.missingReferenced} unmappableReferences=${c.unmappableReferences} noncanonicalReferences=${c.noncanonicalReferences}` +
     ` withinGrace=${c.withinGrace} candidates=${c.candidates} (neverReferenced=${c.candidatesNeverReferenced} removed=${c.candidatesRemoved}` +
     ` deleted=${c.candidatesDeleted}) aborts=${result.aborts.join(',') || '-'} deleted=${c.deleted} skippedRecheck=${c.skippedRecheck}` +
-    ` failed=${c.failed} recheckFailed=${result.recheckFailed} recheckStopped=${result.recheckStopped} deletedKeysSha256=${result.deletedKeysSha256} ms=${ms}`
+    ` failed=${c.failed} uncertain=${c.uncertain} recheckFailed=${result.recheckFailed} recheckStopped=${result.recheckStopped} deletedKeysSha256=${result.deletedKeysSha256} ms=${ms}`
   );
 }
 
 function statusOf(result: ImageSweepResult): number {
   if (result.mode === 'count') return 200;
   if (result.aborts.length > 0 || result.recheckStopped) return 503;
-  if (result.counts.failed > 0 || result.recheckFailed) return 500;
+  if (result.counts.failed > 0 || result.counts.uncertain > 0 || result.recheckFailed) return 500;
   return 200;
 }
 
@@ -87,6 +87,11 @@ export async function POST(request: Request) {
     ).execute();
     console.log(summaryLine(result, Date.now() - started));
     if (result.deletedKeys.length > 0) console.log(`${WHERE} 消した key: ${result.deletedKeys.join(' ')}`);
+    if (result.uncertainKeys.length > 0) {
+      console.log(
+        `${WHERE} 消えたか分からない key (消しが時間切れ。この回はここで止めた): ${result.uncertainKeys.join(' ')}`,
+      );
+    }
     // 本文は数だけ (消した key は stdout にだけ出す)
     const body = {
       mode: result.mode,

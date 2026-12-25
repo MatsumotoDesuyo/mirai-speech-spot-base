@@ -22,7 +22,7 @@ const OPERATIONS = new Set(['INSERT', 'UPDATE', 'DELETE']);
 
 const CURRENT_URLS_SQL = "SELECT j.url FROM spots, JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j";
 const HISTORY_SQL =
-  'SELECT j.url, h.created_at, h.operation FROM spot_history AS h, ' +
+  'SELECT j.url, h.spot_id, h.created_at, h.operation FROM spot_history AS h, ' +
   "JSON_TABLE(h.snapshot, '$.images[*]' COLUMNS (url TEXT PATH '$')) AS j";
 
 /** MySQL の DATETIME(6) の字 (UTC。pool は dateStrings) を ms にする */
@@ -75,7 +75,12 @@ export class MySqlImageReferenceRepository implements IImageReferenceRepository 
       const [history] = await connection.query<RowDataPacket[]>(HISTORY_SQL);
       const historyRefs: HistoryImageReference[] = history.map((row) => {
         if (!OPERATIONS.has(row.operation)) throw new ImageReferenceReadError('履歴の操作の値が違う');
-        return { url: String(row.url), createdAtMs: toMs(String(row.created_at)), operation: row.operation };
+        return {
+          url: String(row.url),
+          spotId: String(row.spot_id),
+          createdAtMs: toMs(String(row.created_at)),
+          operation: row.operation,
+        };
       });
       return { readAt, currentUrls: current.map((row) => String(row.url)), historyRefs };
     });

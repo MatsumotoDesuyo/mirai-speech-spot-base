@@ -8,10 +8,12 @@
  * - 消す直前の引き直し: 候補ごとに、今の画像と読んだ後の写しを読み直し、key で照らす (recheckCandidate)。どれかのスポットが
  *   指したか、その key を持つ写しが書かれたら (指されて外れた)、消さない。決まった形でない URL が入っていたら、そこで止める。
  * - 消せなかった object は残り、次の回でやり直す (失敗の数を返す)。
+ * - 消しが時間切れになったら、その回はそこで止める (残りを消さない)。その key は、置き場の側で消えたかが分からないので、
+ *   消した key には入れず「消えたか分からない」key として返す (#123 の PR-B のレビュー 2 回目の任意 2)。
  */
 import { createHash } from 'node:crypto';
 import { ImagePublicUrl } from '@/domain/models/spot/ImagePublicUrl';
-import type { IImageObjectStore } from '@/domain/repositories/IImageObjectStore';
+import { ImageObjectDeleteTimeoutError, type IImageObjectStore } from '@/domain/repositories/IImageObjectStore';
 import type { IImageReferenceRepository } from '@/domain/repositories/IImageReferenceRepository';
 import { planImageSweep, recheckCandidate, type ImageSweepCounts, type SweepAbortReason } from './imageSweepPlan';
 
@@ -36,6 +38,8 @@ export interface ImageSweepResult {
     skippedRecheck: number;
     /** 消せなかった (次の回でやり直す) */
     failed: number;
+    /** 消しが時間切れになり、消えたか分からない (そこで止めた) */
+    uncertain: number;
   };
   /** 消す直前の引き直しが DB を読めず、そこで止めた */
   recheckFailed: boolean;
@@ -45,6 +49,8 @@ export interface ImageSweepResult {
   deletedKeys: string[];
   /** 消した key の並び (`\n` で結んだ字) の sha256。NAS の照らしに渡す (platform への頼み 4) */
   deletedKeysSha256: string;
+  /** 消しが時間切れになった key (消えたか分からない。消した key には入れない。時間切れでそこで止めるので、0 か 1 つ) */
+  uncertainKeys: string[];
 }
 
 /** 画像の公開の URL (NEXT_PUBLIC_R2_PUBLIC_URL) が無いか、URL の形でない (#123) */
@@ -85,6 +91,7 @@ export class SweepImagesUseCase {
     const deletedKeys: string[] = [];
     let skippedRecheck = 0;
     let failed = 0;
+    const uncertainKeys: string[] = [];
     let recheckFailed = false;
     let recheckStopped = false;
     if (this.mode === 'delete' && plan.aborts.length === 0) {
@@ -108,7 +115,12 @@ export class SweepImagesUseCase {
         try {
           await this.store.deleteSpotObject(candidate.key);
           deletedKeys.push(candidate.key);
-        } catch {
+        } catch (err) {
+          if (err instanceof ImageObjectDeleteTimeoutError) {
+            // 置き場が答えない: 残りを消さずに止める (1 本ごとに 30 秒を待ち続けない)。その key は消えたか分からない
+            uncertainKeys.push(candidate.key);
+            break;
+          }
           failed++;
         }
       }
@@ -123,11 +135,13 @@ export class SweepImagesUseCase {
         deleted: deletedKeys.length,
         skippedRecheck,
         failed,
+        uncertain: uncertainKeys.length,
       },
       recheckFailed,
       recheckStopped,
       deletedKeys,
       deletedKeysSha256: sha256OfKeys(deletedKeys),
+      uncertainKeys,
     };
   }
 }

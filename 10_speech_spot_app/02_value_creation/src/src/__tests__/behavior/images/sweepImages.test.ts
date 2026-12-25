@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { IImageObjectStore, StoredImageObject } from '@/domain/repositories/IImageObjectStore';
-import { ImageObjectStoreError } from '@/domain/repositories/IImageObjectStore';
+import { ImageObjectDeleteTimeoutError, ImageObjectStoreError } from '@/domain/repositories/IImageObjectStore';
 import { ImageReferenceReadError } from '@/domain/repositories/IImageReferenceRepository';
 import {
   ImageSweepConfigError,
@@ -34,6 +34,8 @@ class FakeStore implements IImageObjectStore {
   readonly deleted: string[] = [];
   /** 消すときに投げる key */
   readonly failingKeys = new Set<string>();
+  /** 消すときに時間切れにする key */
+  readonly timeoutKeys = new Set<string>();
   failingList = false;
   readonly calls: string[] = [];
 
@@ -46,6 +48,7 @@ class FakeStore implements IImageObjectStore {
   async deleteSpotObject(key: string): Promise<void> {
     this.calls.push(`delete ${key}`);
     if (this.failingKeys.has(key)) throw new ImageObjectStoreError('置き場の object を消せなかった');
+    if (this.timeoutKeys.has(key)) throw new ImageObjectDeleteTimeoutError('置き場の object の消しが時間切れになった');
     this.deleted.push(key);
   }
 }
@@ -143,6 +146,18 @@ describe('画像の掃除の流れ (SweepImagesUseCase)', () => {
     expect(store.deleted).toEqual([ORPHAN_B]);
     expect(result.counts).toMatchObject({ deleted: 1, failed: 1 });
     expect(result.deletedKeys).toEqual([ORPHAN_B]);
+  });
+
+  it('消しが時間切れになったら、その回はそこで止め (残りを消さない)、その key を「消えたか分からない」として返す (レビュー 2 回目の任意 2)', async () => {
+    store.objects.push({ key: 'spots/1766400000002-c.jpg', lastModifiedMs: NOW - 30 * HOUR });
+    store.timeoutKeys.add(ORPHAN_B);
+    const result = await run('delete');
+
+    expect(store.calls).toEqual(['list', `delete ${ORPHAN_A}`, `delete ${ORPHAN_B}`]); // c は消しに行かない
+    expect(result.deletedKeys).toEqual([ORPHAN_A]); // 消えたか分からない key は、消した key と sha256 に入れない
+    expect(result.deletedKeysSha256).toBe(sha256OfKeys([ORPHAN_A]));
+    expect(result.uncertainKeys).toEqual([ORPHAN_B]);
+    expect(result.counts).toMatchObject({ candidates: 3, deleted: 1, failed: 0, uncertain: 1 });
   });
 
   it('IS-05: 消すモードでも、止める照らしに当たれば 1 本も消さない (引き直しもしない)', async () => {

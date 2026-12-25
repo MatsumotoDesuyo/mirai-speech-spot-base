@@ -1,6 +1,7 @@
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
+  ImageObjectDeleteTimeoutError,
   ImageObjectStoreError,
   isSpotObjectKey,
   SPOT_OBJECT_PREFIX,
@@ -93,14 +94,20 @@ export async function listSpotObjects(): Promise<StoredImageObject[]> {
   throw new ImageObjectStoreError('置き場の一覧の頁が上限を超えた');
 }
 
-/** `spots/` の下の 1 本を消す (#123 の掃除)。頭の違う key は、置き場に送らずに投げる */
+/**
+ * `spots/` の下の 1 本を消す (#123 の掃除)。頭の違う key は、置き場に送らずに投げる。
+ * 時間切れの合図で止まったときは ImageObjectDeleteTimeoutError を投げる (置き場の側で消えたかは分からない。
+ * #123 の PR-B のレビュー 2 回目の任意 2)。ほかの誤りは ImageObjectStoreError
+ */
 export async function deleteSpotObject(key: string): Promise<void> {
   if (!isSpotObjectKey(key)) throw new ImageObjectStoreError('spots/ の下の key ではない');
+  const signal = AbortSignal.timeout(R2_CALL_TIMEOUT_MS);
   try {
-    await r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }), {
-      abortSignal: AbortSignal.timeout(R2_CALL_TIMEOUT_MS),
-    });
+    await r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }), { abortSignal: signal });
   } catch (err) {
+    if (signal.aborted) {
+      throw new ImageObjectDeleteTimeoutError('置き場の object の消しが時間切れになった', { cause: err });
+    }
     throw new ImageObjectStoreError('置き場の object を消せなかった', { cause: err });
   }
 }

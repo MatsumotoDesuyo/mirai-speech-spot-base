@@ -4,8 +4,8 @@
  * 規則: 置き場の `spots/` の下の object のうち、どのスポットからも指されていない時間が猶予を超えたものを、消す候補にする。
  * - 今どれかのスポットが指す object は、候補にしない (ほかのスポットが指す画像を含む)。指されているかは key で照らし、
  *   大小の字だけ違う key も指されているとみなす (安全な側)。
- * - 指されていた object (履歴の写しが持つ URL): 変える・消すの写しごとに「写しの時刻 + その操作の猶予」を出し、一番遅いものまで待つ
- *   (作るの写ししか無い key は、作った時刻から編集の猶予)。
+ * - 指されていた object (履歴の写しが持つ URL): key とスポットの組ごとに、その組の一番新しい写しの「時刻 + その操作の猶予」を出し、
+ *   スポットをまたいでは一番遅いものまで待つ (作るの写しが一番新しい組は、作った時刻から編集の猶予)。
  *   削除 (DELETE) で外れたものは 1 時間、編集 (UPDATE) などで外れたものは 24 時間 (MO の決め M2)。置き場の最後の書き込み
  *   (LastModified) からも、同じ猶予を待つ。
  * - 指されたことの無い object (上げた後に保存されなかった・画面を通さずに上げた): 上がってから 24 時間。
@@ -147,29 +147,35 @@ export function planImageSweep(input: ImageSweepPlanInput): ImageSweepPlan {
     }
   }
 
-  // 履歴の参照: key (大小の字を除く) ごとに、写しごとの「時刻 + その操作の猶予」の一番遅いもの。
-  // 外れたことを表すのは、変える (UPDATE)・消す (DELETE) の写し (変える前の行)。作る (INSERT) の写しは、外れた時刻ではないので、
-  // 変える・消すの写しが 1 つも無い key (履歴を書かずに手で外した形) だけ、作った時刻から編集の猶予で数える
-  const historyDeadline = new Map<string, { atMs: number; reason: SweepCandidateReason }>();
-  const insertOnly = new Map<string, number>();
+  // 履歴の参照: key (大小の字を除く) とスポットの組ごとに、その組の一番新しい写し (その key を持つもの) で期限を出し、
+  // スポットをまたいでは一番遅い期限を取る (#123 の PR-B のレビュー 2 回目の必須 1)。
+  // 変える (UPDATE)・消す (DELETE) の写しは変える前の行、作る (INSERT) の写しは作った行なので、組の一番新しい写しは、
+  // そのスポットがその key を持っていた最後の操作 (外した編集か削除。後の編集の写しは、その key を持たない):
+  // - DELETE なら削除の時刻 + 1 時間、UPDATE なら外した時刻 + 24 時間。外さない編集 (題だけ) の後の削除も、削除から 1 時間
+  // - INSERT (履歴を書かずに手で外した形) なら、作った時刻 + 24 時間
+  // - 組の中で時刻が同じ写しは、長い期限に倒す。スポットをまたいで締めの時刻が同じなら、長い猶予の種類 (removed) を残す
+  const latestOfPair = new Map<
+    string,
+    { lower: string; createdAtMs: number; atMs: number; reason: SweepCandidateReason }
+  >();
   for (const ref of snapshot.historyRefs) {
     const key = lenientHistoryKeyOf(ref.url, imagePublicUrl);
     if (key === null) continue;
     const lower = key.toLowerCase();
-    if (ref.operation === 'INSERT') {
-      insertOnly.set(lower, Math.max(insertOnly.get(lower) ?? Number.NEGATIVE_INFINITY, ref.createdAtMs));
-      continue;
-    }
     const reason: SweepCandidateReason = ref.operation === 'DELETE' ? 'deleted' : 'removed';
     const atMs = ref.createdAtMs + graceOf(reason);
+    const pair = JSON.stringify([lower, ref.spotId]);
+    const seen = latestOfPair.get(pair);
+    if (!seen || ref.createdAtMs > seen.createdAtMs || (ref.createdAtMs === seen.createdAtMs && atMs > seen.atMs)) {
+      latestOfPair.set(pair, { lower, createdAtMs: ref.createdAtMs, atMs, reason });
+    }
+  }
+  const historyDeadline = new Map<string, { atMs: number; reason: SweepCandidateReason }>();
+  for (const { lower, atMs, reason } of latestOfPair.values()) {
     const seen = historyDeadline.get(lower);
-    // 同じ締めの時刻なら、長い猶予の種類 (removed) を残す
     if (!seen || atMs > seen.atMs || (atMs === seen.atMs && reason === 'removed')) {
       historyDeadline.set(lower, { atMs, reason });
     }
-  }
-  for (const [lower, createdAtMs] of insertOnly) {
-    if (!historyDeadline.has(lower)) historyDeadline.set(lower, { atMs: createdAtMs + graceOf('removed'), reason: 'removed' });
   }
 
   const candidates: SweepCandidate[] = [];

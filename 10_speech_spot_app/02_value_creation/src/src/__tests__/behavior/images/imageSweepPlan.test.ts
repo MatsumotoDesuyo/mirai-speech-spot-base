@@ -6,6 +6,8 @@
  *   - MO の決め M1〜M3 (#123 の 8048295067): 1〜4 の場面とも後でまとめて消す。猶予は削除 1 時間・編集で外した画像 24 時間・
  *     指されたことの無い object 24 時間。履歴の URL は字のまま残し、画像は消す
  *   - #123 の PR-B のレビュー 1 回目の必須 1 (8069944501): 決まった形でない URL で指される object を、上限によらず消さない
+ *   - #123 の PR-B のレビュー 2 回目の必須 1 (8071439338): 猶予は、key とスポットの組ごとに、その組の一番新しい写しで決め、
+ *     スポットをまたいでは一番遅いものを取る (外さない編集の後の削除も、削除から 1 時間)
  *
  * 純な関数 (置き場にも DB にも触れない)。置き場の一覧・DB の参照・今の時刻を作って渡す。
  */
@@ -26,8 +28,15 @@ const HOUR = 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 25, 12, 0, 0);
 const url = (key: string) => `${BASE}/${key}`;
 const obj = (key: string, ageMs: number): StoredImageObject => ({ key, lastModifiedMs: NOW - ageMs });
-const hist = (key: string, agoMs: number, operation: HistoryImageReference['operation']): HistoryImageReference => ({
+/** 履歴の写しの中の画像の 1 つ (spotId を渡さなければ、どれも同じスポットの写し) */
+const hist = (
+  key: string,
+  agoMs: number,
+  operation: HistoryImageReference['operation'],
+  spotId = 'spot-1',
+): HistoryImageReference => ({
   url: url(key),
+  spotId,
   createdAtMs: NOW - agoMs,
   operation,
 });
@@ -188,15 +197,75 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       expect(result.counts.withinGrace).toBe(1);
     });
 
-    it('写しごとの「時刻 + その操作の猶予」の一番遅いものまで待つ: 編集で外した 2 時間後に、ほかのスポットの削除から 61 分でも消さない (任意 1)', () => {
+    it('スポットをまたいでは一番遅い期限まで待つ: 片方のスポットで編集で外した 2 時間後に、もう片方のスポットの削除から 61 分でも消さない (任意 1)', () => {
       const shared = 'spots/1766500000000-shared.jpg';
-      const result = plan([obj(LIVE, 99 * HOUR), obj(shared, 99 * HOUR)], {
-        currentUrls: [url(LIVE)],
-        historyRefs: [hist(shared, 3 * HOUR + 1000, 'UPDATE'), hist(shared, 61 * 60 * 1000, 'DELETE')],
-      });
+      const at = (removedAgo: number) =>
+        plan([obj(LIVE, 99 * HOUR), obj(shared, 99 * HOUR)], {
+          currentUrls: [url(LIVE)],
+          historyRefs: [
+            hist(shared, 90 * HOUR, 'INSERT', 'spot-a'),
+            hist(shared, 90 * HOUR, 'INSERT', 'spot-b'),
+            hist(shared, removedAgo, 'UPDATE', 'spot-a'), // spot-a で外した
+            hist(shared, 61 * 60 * 1000, 'DELETE', 'spot-b'), // spot-b を消した (外した後)
+          ],
+        });
 
-      expect(result.candidates).toEqual([]); // 編集の写しから 24 時間まで待つ
-      expect(result.counts.withinGrace).toBe(1);
+      expect(at(3 * HOUR + 1000).candidates).toEqual([]); // 編集で外した時刻から 24 時間まで待つ (削除の 1 時間に縮まない)
+      expect(at(3 * HOUR + 1000).counts.withinGrace).toBe(1);
+      expect(at(24 * HOUR - 1).candidates).toEqual([]);
+      expect(at(24 * HOUR).candidates).toEqual([{ key: shared, reason: 'removed' }]);
+    });
+
+    it('同じスポットで、外さない編集 (題だけ) の後に削除したら、削除から 1 時間で候補になる (レビュー 2 回目の必須 1)', () => {
+      const key = 'spots/1766500000000-edited-then-deleted.jpg';
+      // 作る → 題だけ変える (変える前の行の写しも画像を持つ) → 削除
+      const at = (editedAgo: number, deletedAgo: number) =>
+        plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
+          currentUrls: [url(LIVE)],
+          historyRefs: [
+            hist(key, 90 * HOUR, 'INSERT'),
+            hist(key, editedAgo, 'UPDATE'),
+            hist(key, deletedAgo, 'DELETE'),
+          ],
+        });
+
+      // レビューで試した組 (編集 71 分前・削除 61 分前、編集 23 時間前・削除 22 時間前)
+      expect(at(71 * 60 * 1000, 61 * 60 * 1000).candidates).toEqual([{ key, reason: 'deleted' }]);
+      expect(at(23 * HOUR, 22 * HOUR).candidates).toEqual([{ key, reason: 'deleted' }]);
+      // 削除から 1 時間の内は、まだ消さない
+      expect(at(2 * HOUR, IMAGE_SWEEP_GRACE_MS.deleted - 1).candidates).toEqual([]);
+      expect(at(2 * HOUR, IMAGE_SWEEP_GRACE_MS.deleted).candidates).toEqual([{ key, reason: 'deleted' }]);
+    });
+
+    it('作る → 題だけ変える → 画像を外す → 題だけ変える: 外してから 24 時間 (後の編集の写しはその画像を持たないので、延びも縮みもしない)', () => {
+      const key = 'spots/1766500000000-removed-then-edited.jpg';
+      const other = 'spots/1766500000001-other.jpg';
+      // 後の題だけの変更の写し (変える前の行) は、外した後の行なので key を持たず、other だけを持つ
+      const at = (removedAgo: number) =>
+        plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], {
+          currentUrls: [url(LIVE), url(other)],
+          historyRefs: [
+            hist(key, 90 * HOUR, 'INSERT'),
+            hist(other, 90 * HOUR, 'INSERT'),
+            hist(key, 50 * HOUR, 'UPDATE'), // 題だけ変える
+            hist(other, 50 * HOUR, 'UPDATE'),
+            hist(key, removedAgo, 'UPDATE'), // key を外す
+            hist(other, removedAgo, 'UPDATE'),
+            hist(other, 1 * HOUR, 'UPDATE'), // 題だけ変える (key を持たない)
+          ],
+        });
+
+      expect(at(24 * HOUR - 1).candidates).toEqual([]);
+      expect(at(24 * HOUR).candidates).toEqual([{ key, reason: 'removed' }]);
+    });
+
+    it('組の一番新しい写しは、時刻で決める (読む順によらない)', () => {
+      const key = 'spots/1766500000000-order.jpg';
+      const refs = [hist(key, 90 * HOUR, 'INSERT'), hist(key, 3 * HOUR, 'UPDATE'), hist(key, 61 * 60 * 1000, 'DELETE')];
+      for (const historyRefs of [refs, [...refs].reverse(), [refs[2], refs[0], refs[1]]]) {
+        const result = plan([obj(LIVE, 99 * HOUR), obj(key, 99 * HOUR)], { currentUrls: [url(LIVE)], historyRefs });
+        expect(result.candidates).toEqual([{ key, reason: 'deleted' }]);
+      }
     });
 
     it('時刻が同じ写しが 2 つあれば、長い猶予 (編集) で決める。読む順によらない (任意 1)', () => {
@@ -214,7 +283,7 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       for (const variant of VARIANTS) {
         const result = plan([obj(LIVE, 99 * HOUR), obj(K, 99 * HOUR)], {
           currentUrls: [url(LIVE)],
-          historyRefs: [{ url: variant, createdAtMs: NOW - 2 * HOUR, operation: 'UPDATE' }],
+          historyRefs: [{ url: variant, spotId: 'spot-1', createdAtMs: NOW - 2 * HOUR, operation: 'UPDATE' }],
         });
         expect({ variant, candidates: result.candidates }).toEqual({ variant, candidates: [] });
       }
@@ -296,8 +365,13 @@ describe('画像の掃除の規則 (planImageSweep)', () => {
       const result = plan([obj(LIVE, 99 * HOUR), obj('spots/x.jpg', 99 * HOUR)], {
         currentUrls: [url(LIVE)],
         historyRefs: [
-          { url: 'https://old.example.org/spots/x.jpg', createdAtMs: NOW - HOUR, operation: 'UPDATE' },
-          { url: `${BASE}/other/x.jpg`, createdAtMs: NOW - HOUR, operation: 'UPDATE' },
+          {
+            url: 'https://old.example.org/spots/x.jpg',
+            spotId: 'spot-1',
+            createdAtMs: NOW - HOUR,
+            operation: 'UPDATE',
+          },
+          { url: `${BASE}/other/x.jpg`, spotId: 'spot-1', createdAtMs: NOW - HOUR, operation: 'UPDATE' },
         ],
       });
 

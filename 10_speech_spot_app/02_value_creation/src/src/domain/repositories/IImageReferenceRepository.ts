@@ -6,6 +6,8 @@
 /** 履歴の写しの中の画像の 1 つ (写しの行ごと、画像ごと) */
 export interface HistoryImageReference {
   url: string;
+  /** 写しのスポットの id (猶予は、key とスポットの組ごとに、その組の一番新しい写しで決める。#123 の PR-B のレビュー 2 回目の必須 1) */
+  spotId: string;
   /** 写しを書いた時刻 (UTC の ms) */
   createdAtMs: number;
   operation: 'INSERT' | 'UPDATE' | 'DELETE';
