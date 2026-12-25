@@ -230,7 +230,7 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
 });
 
 describe('想定した誤り (認証・入力・回数の制限) は送らない', () => {
-  it('合言葉の誤り・入力の検査の誤り・画像の誤り・id の形・行の無い id の削除と編集・API の鍵', async () => {
+  it('合言葉の誤り・入力の検査の誤り・画像の誤り・id の形・行の無い id の削除と編集・開いた後に画像が変わった編集・API の鍵', async () => {
     const missingId = '7c2e9a4d-1f3b-4c5e-8d6a-2b9f0e1c3d47';
     repos.spot.missingIds.add(missingId);
     await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, passcode: 'wrong' }));
@@ -245,6 +245,13 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: missingId }))).toEqual({
       success: false,
       error: 'このスポットは削除されたため、保存できませんでした',
+    });
+    // 画面を開いた後に画像が変わったスポットの、開いたままの画面からの保存 (#123)
+    expect(await updateSpot(buildSpotFormData({
+      ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages: ['https://r2.example.com/spots/removed.jpg'],
+    }))).toEqual({
+      success: false,
+      error: 'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。',
     });
     await getUploadUrls('wrong', [{ fileName: 'a.jpg', mimeType: 'image/jpeg' }]);
     await createApiKey('  ', 'test-api-admin-passcode');

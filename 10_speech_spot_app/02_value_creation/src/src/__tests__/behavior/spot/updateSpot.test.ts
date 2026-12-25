@@ -2,7 +2,7 @@
  * 振る舞いテスト: UpdateSpot
  *
  * 仕様根拠:
- *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E04)
+ *   - UseCase: UpdateSpot (UC-US-01 ~ UC-US-03, UC-US-E01 ~ UC-US-E05)
  *   - Rule: SpotValidation (R-SV-01 ~ R-SV-07, R-SV-09)
  *   - Rule: Authentication (R-AU-01)
  */
@@ -25,6 +25,10 @@ const { updateSpot } = await import('@/app/actions/spot');
 
 // スポットの id は UUID の形 (UpdateSpotUseCase が、リポジトリの前に形を照らす。#98)
 const SPOT_ID = '0b7f3c1e-5d2a-4e8b-9c41-6f2d8a3b7e90';
+/** 画像の公開の URL の下の頭 */
+const IMG = 'https://r2.example.com/spots';
+/** UC-US-E05 の文言 (MO の決め。#123 の 8048295067) */
+const IMAGES_CHANGED = 'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。';
 
 describe('UpdateSpot', () => {
   beforeEach(() => {
@@ -99,6 +103,7 @@ describe('UpdateSpot', () => {
     });
 
     it('UC-US-03: 既存画像を維持しつつ新規画像URLを追加できる', async () => {
+      repos.spot.rowImages.set(SPOT_ID, ['https://r2.example.com/spots/old-image.jpg']);
       const formData = buildSpotFormData({
         ...VALID_SPOT_DATA,
         spotId: SPOT_ID,
@@ -112,6 +117,19 @@ describe('UpdateSpot', () => {
         'https://r2.example.com/spots/old-image.jpg',
         'https://r2.example.com/spots/new-image.jpg',
       ]);
+    });
+
+    it('UC-US-03: 今ある画像の一部を外し、並べ替え、新しい画像を足せる (画面が送る今ある画像は、今の行の画像の一部)', async () => {
+      repos.spot.rowImages.set(SPOT_ID, [`${IMG}/a.jpg`, `${IMG}/b.jpg`, `${IMG}/c.jpg`]);
+      const result = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
+        existingImages: [`${IMG}/c.jpg`, `${IMG}/a.jpg`],
+        imageUrls: [`${IMG}/n.jpg`],
+      }));
+
+      expect(result.success).toBe(true);
+      expect(repos.spot.updated[0]?.record.images).toEqual([`${IMG}/c.jpg`, `${IMG}/a.jpg`, `${IMG}/n.jpg`]);
     });
 
     it('UC-US-01: updatedAtが更新される', async () => {
@@ -180,6 +198,34 @@ describe('UpdateSpot', () => {
       }));
 
       expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
+      expect(repos.spot.updated).toHaveLength(0);
+    });
+
+    it('UC-US-E05: 画面が今ある画像として送った URL に、今の行に無いものがあれば、何も変えずに拒否される', async () => {
+      repos.spot.rowImages.set(SPOT_ID, [`${IMG}/a.jpg`, `${IMG}/new-1.jpg`]);
+      for (const existingImages of [
+        [`${IMG}/a.jpg`, `${IMG}/b.jpg`], // 画面を開いた後に、ほかの人が b を外した
+        [`${IMG}/old-1.jpg`], // 画面を開いた後に、画像の URL が替わった (#24 の段 5 の形)
+        [`${IMG}/other-spot.jpg`], // ほかのスポットの画像を混ぜた (細工した呼び出し)
+        [`${IMG}/A.jpg`], // 字のまま照らす (大小の違いは別の画像)
+      ]) {
+        const result = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages, imageUrls: [] }));
+
+        expect(result).toEqual({ success: false, error: IMAGES_CHANGED });
+      }
+      expect(repos.spot.updated).toHaveLength(0);
+      expect(repos.spot.rowImages.get(SPOT_ID)).toEqual([`${IMG}/a.jpg`, `${IMG}/new-1.jpg`]);
+    });
+
+    it('UC-US-E05 / R-AU-01・UC-US-E02: 合言葉が不正ならパスコードの文言、行が無ければ削除の文言が先に返る', async () => {
+      const wrongPasscode = await updateSpot(buildSpotFormData({
+        ...VALID_SPOT_DATA, spotId: SPOT_ID, passcode: 'wrong-passcode', existingImages: [`${IMG}/b.jpg`],
+      }));
+      repos.spot.missingIds.add(SPOT_ID);
+      const missing = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages: [`${IMG}/b.jpg`] }));
+
+      expect(wrongPasscode).toEqual({ success: false, error: 'パスコードが正しくありません' });
+      expect(missing).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
       expect(repos.spot.updated).toHaveLength(0);
     });
 
