@@ -16,6 +16,10 @@
  *   3.26.0 から、TLS の無い接続でこれを行うには allowPublicKeyRetrieval: true の明示が要る (無いと、その接続は
  *   PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED で止まる)。buildPoolOptions はこれを明示する (PR #147。dbPool.test.ts が確かめる)。
  *   明示したときの受け渡しは 3.25 の既定と同じ (公開鍵は固定しない。serverPublicKey は渡さない)。
+ *   鍵を受け取りに行くのは、作り直しの後に限らない。サーバーが完全な認証を求めれば、cache が温まっていても受け取りに行く。
+ *   網の途中でサーバーになりすませる者は、どの接続でもこれを求められ、この設定が真なら、自分の鍵で包んだ合言葉を受け取れる。
+ *   今の本番の接続も同じ道を通っていて、この設定で露出は広がらない。害の大きさは、アプリと mysqld の間の網
+ *   (同じホストの内の網) に割り込める者がいるかで決まる。
  */
 import 'server-only';
 import mysql from 'mysql2/promise';
