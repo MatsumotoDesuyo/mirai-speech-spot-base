@@ -4,7 +4,7 @@
 
 ## Step 1: リポジトリのクローンと依存関係のインストール
 前提: Node.js 24（CI・イメージと同じ。アプリの `package.json` の `engines`）と pnpm。
-pnpm の版は、アプリの `package.json` の `packageManager`（今は `pnpm@10.34.9`）で決まります。`corepack enable pnpm` か `npm install -g pnpm@10.34.9` で入れてください（pnpm 10 のほかの版で実行しても、pnpm が `packageManager` の版に切り替えて動きます）。
+pnpm の版は、アプリの `package.json` の `packageManager`（今は `pnpm@10.34.10`）で決まります。`corepack enable pnpm` か `npm install -g pnpm@10.34.10` で入れてください（pnpm 10 のほかの版で実行しても、pnpm が `packageManager` の版に切り替えて動きます）。
 
 ```bash
 git clone https://github.com/MatsumotoDesuyo/mirai-speech-spot-base.git

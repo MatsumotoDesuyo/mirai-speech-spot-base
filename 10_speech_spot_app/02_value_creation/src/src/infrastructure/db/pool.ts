@@ -11,10 +11,15 @@
  * - 接続ごとの初めに、照合順序を utf8mb4_0900_bin に、時刻帯を +00:00 にそろえる (SESSION_SQL)。
  *   mysql2 は接続の始めの受け渡し (handshake) でこの照合順序を選べない (番号 309 が 1 バイトに入らない)。
  *   そろえる問い合わせが失敗したら、その接続を壊す (違う照合順序のまま問い合わせを流さない)。
- * - TLS は使わない (platform の形。同じホストの内の網)。作り直したばかりの mysqld への最初の接続は、
- *   サーバーの RSA の公開鍵を受け取って合言葉を送る。mysql2 3.24.x はこれを既定で行う (明示の設定は無い)。
- *   3.26.0 から、TLS の無い接続でこれを行うには allowPublicKeyRetrieval: true の明示が要る。
- *   mysql2 を 3.26 以降に上げるときは、buildPoolOptions にこの設定を足す (dbPool.test.ts がそれを確かめる)。
+ * - TLS は使わない (platform の形。同じホストの内の網)。作り直したばかりの mysqld への最初の接続は
+ *   (サーバーの合言葉の cache が空なので)、サーバーの RSA の公開鍵を受け取って合言葉を送る。mysql2 3.25 までは、これを既定で行った。
+ *   3.26.0 から、TLS の無い接続でこれを行うには allowPublicKeyRetrieval: true の明示が要る (無いと、その接続は
+ *   PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED で止まる)。buildPoolOptions はこれを明示する (PR #147。dbPool.test.ts が確かめる)。
+ *   明示したときの受け渡しは 3.25 の既定と同じ (公開鍵は固定しない。serverPublicKey は渡さない)。
+ *   鍵を受け取りに行くのは、作り直しの後に限らない。サーバーが完全な認証を求めれば、cache が温まっていても受け取りに行く。
+ *   網の途中でサーバーになりすませる者は、どの接続でもこれを求められ、この設定が真なら、自分の鍵で包んだ合言葉を受け取れる。
+ *   今の本番の接続も同じ道を通っていて、この設定で露出は広がらない。害の大きさは、アプリと mysqld の間の網
+ *   (同じホストの内の網) に割り込める者がいるかで決まる。
  */
 import 'server-only';
 import mysql from 'mysql2/promise';
@@ -57,6 +62,8 @@ export function buildPoolOptions(env: Record<string, string | undefined> = proce
     timezone: 'Z',
     // mysql2 は既定で IGNORE_SPACE の旗を送り、接続の sql_mode に IGNORE_SPACE が足される。外して、サーバーの既定のままにする
     flags: ['-IGNORE_SPACE'],
+    // TLS の無い接続で、サーバーの RSA の公開鍵を受け取って合言葉を送るのを許す (mysql2 3.26 から明示が要る。上の説明)
+    allowPublicKeyRetrieval: true,
   };
 }
 
