@@ -131,7 +131,7 @@ jobs:
           package_json_file: 10_speech_spot_app/02_value_creation/src/package.json
 
       # Node の major は、イメージの土台 (Dockerfile) とアプリの package.json の engines と同じ 24 (#80)
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
