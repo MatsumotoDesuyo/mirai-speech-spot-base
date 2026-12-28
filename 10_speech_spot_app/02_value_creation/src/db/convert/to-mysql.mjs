@@ -44,9 +44,11 @@ for (let i = 0; i < args.length; i++) {
   else fail('書き出しのファイルは 1 つだけ指定してください');
 }
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
-if ((imageBasesFrom.length > 0) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は一緒に指定してください');
+if (imageBasesFrom.length > 0 !== Boolean(imageBaseTo))
+  fail('--image-base-from と --image-base-to は一緒に指定してください');
 if (imageBasesFrom.some((v) => !v || v.startsWith('--'))) fail('--image-base-from の値がありません');
-if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+if (historyImages && imageBasesFrom.length === 0)
+  fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 // 履歴の写しの中の画像の URL も替える (MO の決め。my-server#1214)。旗が無くても替える
 if (imageBasesFrom.length > 0) historyImages = true;
 const trimBase = (v) => (v ? v.replace(/\/+$/, '') : v);
@@ -56,7 +58,8 @@ const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${trimBase(imageBaseTo)}/` : null;
 // 頭どうし (前の頭と新しい頭も) が重なる (同じか、片方がもう片方の頭) ときは止める。どの頭に当たるかが 1 つに決まるように
 const allPrefixes = [...fromPrefixes.map((f) => f.prefix), ...(toPrefix ? [toPrefix] : [])];
-if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b)))) fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
+if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b))))
+  fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PG_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,6})?\+00:00$/;
@@ -168,10 +171,12 @@ const history = rows.spot_history.map((r) => {
   const t = 'spot_history';
   const id = uuid(t, r.id, 'id', r.id);
   if (!OPS.has(r.operation)) problem(t, id, 'operation', '決めた 3 つの値でない');
-  if (!r.snapshot || typeof r.snapshot !== 'object' || Array.isArray(r.snapshot)) problem(t, id, 'snapshot', 'オブジェクトでない');
-  const snapshot = historyImages && r.snapshot && Array.isArray(r.snapshot.images)
-    ? { ...r.snapshot, images: rewriteImages(t, id, 'snapshot.images', r.snapshot.images) }
-    : r.snapshot;
+  if (!r.snapshot || typeof r.snapshot !== 'object' || Array.isArray(r.snapshot))
+    problem(t, id, 'snapshot', 'オブジェクトでない');
+  const snapshot =
+    historyImages && r.snapshot && Array.isArray(r.snapshot.images)
+      ? { ...r.snapshot, images: rewriteImages(t, id, 'snapshot.images', r.snapshot.images) }
+      : r.snapshot;
   return {
     id,
     spot_id: uuid(t, id, 'spot_id', r.spot_id),
@@ -185,7 +190,8 @@ const keys = rows.api_keys.map((r) => {
   const t = 'api_keys';
   const id = uuid(t, r.id, 'id', r.id);
   keyIds.add(id);
-  if (typeof r.api_key_hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.api_key_hash)) problem(t, id, 'api_key_hash', '64 字の 16 進でない');
+  if (typeof r.api_key_hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.api_key_hash))
+    problem(t, id, 'api_key_hash', '64 字の 16 進でない');
   if (typeof r.is_active !== 'boolean') problem(t, id, 'is_active', '真偽でない');
   return {
     id,
@@ -214,7 +220,8 @@ const logs = rows.api_access_logs.map((r) => {
 
 for (const [table, list] of Object.entries({ spots, spot_history: history, api_keys: keys, api_access_logs: logs })) {
   if (!(table in counts)) problems.push(`${table}: 書き出しに行の数 (_counts) が無い`);
-  else if (counts[table] !== list.length) problems.push(`${table}: 書き出した行 ${list.length} と行の数 ${counts[table]} が合わない`);
+  else if (counts[table] !== list.length)
+    problems.push(`${table}: 書き出した行 ${list.length} と行の数 ${counts[table]} が合わない`);
 }
 if (problems.length > 0) {
   process.stderr.write(`止めた: 値の形が違うものが ${problems.length} 件\n${problems.slice(0, 50).join('\n')}\n`);
@@ -249,38 +256,79 @@ const json = (v) => {
 const out = [];
 out.push('-- #73 の to-mysql.mjs が作った。利用者の IP と API キーの hash を含む。repo に入れない');
 // mysql2 の escape は \ で逃がす。NO_BACKSLASH_ESCAPES のサーバーでも同じに読まれるよう、この接続の sql_mode を決める (\ を含まない文)
-out.push("SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';");
-out.push("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;");
+out.push(
+  "SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';",
+);
+out.push('SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;');
 out.push("SET time_zone = '+00:00';");
 out.push('START TRANSACTION;');
 const chunked = (list, size, fn) => {
   for (let i = 0; i < list.length; i += size) fn(list.slice(i, i + size));
 };
-chunked(keys, 200, (part) => out.push(
-  'INSERT INTO api_keys (id, app_name, api_key_hash, api_key_prefix, is_active, created_at, updated_at) VALUES\n' +
-  part.map((r) => `(${e(r.id)}, ${e(r.app_name)}, ${e(r.api_key_hash)}, ${e(r.api_key_prefix)}, ${r.is_active ? 'TRUE' : 'FALSE'}, ${e(r.created_at)}, ${e(r.updated_at)})`).join(',\n') + ';'));
-chunked(logs, 200, (part) => out.push(
-  'INSERT INTO api_access_logs (id, api_key_id, accessed_at, response_status, ip_address) VALUES\n' +
-  part.map((r) => `(${e(r.id)}, ${e(r.api_key_id)}, ${e(r.accessed_at)}, ${e(r.response_status)}, ${e(r.ip_address)})`).join(',\n') + ';'));
-chunked(spots, 200, (part) => out.push(
-  'INSERT INTO spots (id, title, description, rating, best_time, lat, lng, audience_attributes, car_accessibility, images, created_at, updated_at) VALUES\n' +
-  part.map((r) => `(${e(r.id)}, ${e(r.title)}, ${e(r.description)}, ${e(r.rating)}, ${json(r.best_time)}, ${e(r.lat)}, ${e(r.lng)}, ${json(r.audience_attributes)}, ${e(r.car_accessibility)}, ${json(r.images)}, ${e(r.created_at)}, ${e(r.updated_at)})`).join(',\n') + ';'));
-chunked(history, 200, (part) => out.push(
-  'INSERT INTO spot_history (id, spot_id, snapshot, operation, created_at) VALUES\n' +
-  part.map((r) => `(${e(r.id)}, ${e(r.spot_id)}, ${json(r.snapshot)}, ${e(r.operation)}, ${e(r.created_at)})`).join(',\n') + ';'));
+chunked(keys, 200, (part) =>
+  out.push(
+    'INSERT INTO api_keys (id, app_name, api_key_hash, api_key_prefix, is_active, created_at, updated_at) VALUES\n' +
+      part
+        .map(
+          (r) =>
+            `(${e(r.id)}, ${e(r.app_name)}, ${e(r.api_key_hash)}, ${e(r.api_key_prefix)}, ${r.is_active ? 'TRUE' : 'FALSE'}, ${e(r.created_at)}, ${e(r.updated_at)})`,
+        )
+        .join(',\n') +
+      ';',
+  ),
+);
+chunked(logs, 200, (part) =>
+  out.push(
+    'INSERT INTO api_access_logs (id, api_key_id, accessed_at, response_status, ip_address) VALUES\n' +
+      part
+        .map(
+          (r) => `(${e(r.id)}, ${e(r.api_key_id)}, ${e(r.accessed_at)}, ${e(r.response_status)}, ${e(r.ip_address)})`,
+        )
+        .join(',\n') +
+      ';',
+  ),
+);
+chunked(spots, 200, (part) =>
+  out.push(
+    'INSERT INTO spots (id, title, description, rating, best_time, lat, lng, audience_attributes, car_accessibility, images, created_at, updated_at) VALUES\n' +
+      part
+        .map(
+          (r) =>
+            `(${e(r.id)}, ${e(r.title)}, ${e(r.description)}, ${e(r.rating)}, ${json(r.best_time)}, ${e(r.lat)}, ${e(r.lng)}, ${json(r.audience_attributes)}, ${e(r.car_accessibility)}, ${json(r.images)}, ${e(r.created_at)}, ${e(r.updated_at)})`,
+        )
+        .join(',\n') +
+      ';',
+  ),
+);
+chunked(history, 200, (part) =>
+  out.push(
+    'INSERT INTO spot_history (id, spot_id, snapshot, operation, created_at) VALUES\n' +
+      part
+        .map((r) => `(${e(r.id)}, ${e(r.spot_id)}, ${json(r.snapshot)}, ${e(r.operation)}, ${e(r.created_at)})`)
+        .join(',\n') +
+      ';',
+  ),
+);
 // 行の数の照らし。合わなければ NOT NULL の列に NULL を入れて止める (transaction は取り消される)
 out.push(
   'INSERT INTO schema_migrations (version) VALUES (IF(' +
-  `(SELECT COUNT(*) FROM spots) = ${spots.length} AND (SELECT COUNT(*) FROM spot_history) = ${history.length} AND ` +
-  `(SELECT COUNT(*) FROM api_keys) = ${keys.length} AND (SELECT COUNT(*) FROM api_access_logs) = ${logs.length}, ` +
-  "'import-supabase', NULL));");
+    `(SELECT COUNT(*) FROM spots) = ${spots.length} AND (SELECT COUNT(*) FROM spot_history) = ${history.length} AND ` +
+    `(SELECT COUNT(*) FROM api_keys) = ${keys.length} AND (SELECT COUNT(*) FROM api_access_logs) = ${logs.length}, ` +
+    "'import-supabase', NULL));",
+);
 out.push('COMMIT;');
-out.push("SELECT 'spots' AS t, COUNT(*) AS n FROM spots UNION ALL SELECT 'spot_history', COUNT(*) FROM spot_history " +
-  "UNION ALL SELECT 'api_keys', COUNT(*) FROM api_keys UNION ALL SELECT 'api_access_logs', COUNT(*) FROM api_access_logs;");
+out.push(
+  "SELECT 'spots' AS t, COUNT(*) AS n FROM spots UNION ALL SELECT 'spot_history', COUNT(*) FROM spot_history " +
+    "UNION ALL SELECT 'api_keys', COUNT(*) FROM api_keys UNION ALL SELECT 'api_access_logs', COUNT(*) FROM api_access_logs;",
+);
 process.stdout.write(`${out.join('\n')}\n`);
 process.stderr.write(
   `作った: spots ${spots.length}、spot_history ${history.length}、api_keys ${keys.length}、api_access_logs ${logs.length}` +
-  `${fromPrefix ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''}。` +
-    `前の頭ごと: ${fromPrefixes.map((f) => `頭 ${f.no} は spots ${f.spots}・履歴 ${f.history}`).join('、')})` : ''}` +
-  `、JSON の中の小数 ${exactDoubles} 個を double のまま入れた\n`,
+    `${
+      fromPrefix
+        ? `、画像の URL の頭を替えた (spots.images の要素 ${spots.reduce((n, s) => n + (s.images?.length ?? 0), 0)} 件${historyImages ? '、履歴の写しも' : ''}。` +
+          `前の頭ごと: ${fromPrefixes.map((f) => `頭 ${f.no} は spots ${f.spots}・履歴 ${f.history}`).join('、')})`
+        : ''
+    }` +
+    `、JSON の中の小数 ${exactDoubles} 個を double のまま入れた\n`,
 );

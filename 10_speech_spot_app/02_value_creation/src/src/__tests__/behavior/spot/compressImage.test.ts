@@ -99,7 +99,15 @@ class FakeImage {
 
 /** 元のファイル: 先頭に、メタ情報の区切り (APP1 Exif) の形と印を入れる */
 function sourceFile(name: string, type: string, size = 200 * 1024): File {
-  const head = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20, ...Array.from(`Exif\0\0${METADATA_MARK}`, (c) => c.charCodeAt(0))]);
+  const head = new Uint8Array([
+    0xff,
+    0xd8,
+    0xff,
+    0xe1,
+    0x00,
+    0x20,
+    ...Array.from(`Exif\0\0${METADATA_MARK}`, (c) => c.charCodeAt(0)),
+  ]);
   const body = new Uint8Array(Math.max(0, size - head.length));
   return new File([head, body], name, { type });
 }
@@ -108,7 +116,10 @@ function sourceFile(name: string, type: string, size = 200 * 1024): File {
 function heicConverted(size = 100 * 1024): Uint8Array {
   const converted = new Uint8Array(size);
   converted.set([0xff, 0xd8], 0);
-  converted.set(Array.from('HEIC-CONVERTED', (c) => c.charCodeAt(0)), 2);
+  converted.set(
+    Array.from('HEIC-CONVERTED', (c) => c.charCodeAt(0)),
+    2,
+  );
   return converted;
 }
 
@@ -215,27 +226,30 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
     it.each([
       ['小さい', 100 * 1024],
       ['大きい', 1100 * 1024],
-    ])('R-SV-08: HEIC をブラウザが読めないときは heic-convert で変え、変えた後が%sときも描き直す', async (_label, convertedSize) => {
-      mockHeicConvert.mockResolvedValue(heicConverted(convertedSize));
-      // 型が空の HEIC (拡張子で見分ける)。ブラウザは読めず、heic-convert の出力 (JPEG) は読める
-      decode = (blob) => (blob.type === 'image/jpeg' ? { width: 800, height: 600 } : null);
-      const input = sourceFile('IMG_0002.heic', '');
+    ])(
+      'R-SV-08: HEIC をブラウザが読めないときは heic-convert で変え、変えた後が%sときも描き直す',
+      async (_label, convertedSize) => {
+        mockHeicConvert.mockResolvedValue(heicConverted(convertedSize));
+        // 型が空の HEIC (拡張子で見分ける)。ブラウザは読めず、heic-convert の出力 (JPEG) は読める
+        decode = (blob) => (blob.type === 'image/jpeg' ? { width: 800, height: 600 } : null);
+        const input = sourceFile('IMG_0002.heic', '');
 
-      const output = await compressImage(input);
+        const output = await compressImage(input);
 
-      expect(mockHeicConvert).toHaveBeenCalledTimes(1);
-      const arg = mockHeicConvert.mock.calls[0][0] as { buffer: Uint8Array; format: string; quality: number };
-      expect(arg.format).toBe('JPEG');
-      // 中間の JPEG は、後で必ず描き直すので、道具の既定の品質 (0.92) にする
-      expect(arg.quality).toBe(0.92);
-      expect(entries('toBlob')).toEqual([['toBlob', 'image/jpeg', 0.8, 800, 600]]);
-      const bytes = await bytesOf(output);
-      expect(bytes).toEqual(CANVAS_OUTPUT);
-      expect(contains(bytes, 'HEIC-CONVERTED')).toBe(false);
-      expect(contains(bytes, METADATA_MARK)).toBe(false);
-      expect(output.type).toBe('image/jpeg');
-      expectRandomName(output, 'IMG_0002.heic');
-    });
+        expect(mockHeicConvert).toHaveBeenCalledTimes(1);
+        const arg = mockHeicConvert.mock.calls[0][0] as { buffer: Uint8Array; format: string; quality: number };
+        expect(arg.format).toBe('JPEG');
+        // 中間の JPEG は、後で必ず描き直すので、道具の既定の品質 (0.92) にする
+        expect(arg.quality).toBe(0.92);
+        expect(entries('toBlob')).toEqual([['toBlob', 'image/jpeg', 0.8, 800, 600]]);
+        const bytes = await bytesOf(output);
+        expect(bytes).toEqual(CANVAS_OUTPUT);
+        expect(contains(bytes, 'HEIC-CONVERTED')).toBe(false);
+        expect(contains(bytes, METADATA_MARK)).toBe(false);
+        expect(output.type).toBe('image/jpeg');
+        expectRandomName(output, 'IMG_0002.heic');
+      },
+    );
 
     it('R-SV-08: 拡張子の無い名前でも、型が HEIC ならブラウザが読めないときに heic-convert に回す', async () => {
       mockHeicConvert.mockResolvedValue(heicConverted());
@@ -346,7 +360,9 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
         throw failure;
       });
 
-      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024), { beforeEncode })).rejects.toBe(failure);
+      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024), { beforeEncode })).rejects.toBe(
+        failure,
+      );
       expect(entries('toBlob')).toHaveLength(0);
     });
 
@@ -381,7 +397,9 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
     it('R-SV-10: ブラウザが読めない画像 (HEIC でない) は、「画像を読み込めませんでした」で投げ、heic-convert を使わない', async () => {
       decode = () => null;
 
-      await expect(compressImage(sourceFile('broken.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(new RegExp(`^${DECODE_FAILED}$`));
+      await expect(compressImage(sourceFile('broken.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(
+        new RegExp(`^${DECODE_FAILED}$`),
+      );
       expect(mockHeicConvert).not.toHaveBeenCalled();
       expect(entries('toBlob')).toHaveLength(0);
     });
@@ -389,14 +407,18 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
     it('R-SV-10: 幅か高さが 0 の画像は、「画像を読み込めませんでした」で投げる', async () => {
       decode = () => ({ width: 0, height: 0 });
 
-      await expect(compressImage(sourceFile('empty.svg', 'image/svg+xml'))).rejects.toThrow(new RegExp(`^${DECODE_FAILED}$`));
+      await expect(compressImage(sourceFile('empty.svg', 'image/svg+xml'))).rejects.toThrow(
+        new RegExp(`^${DECODE_FAILED}$`),
+      );
       expect(entries('toBlob')).toHaveLength(0);
     });
 
     it('R-SV-08: heic-convert が失敗したら、元のファイルを返さずに「画像を読み込めませんでした」で投げる', async () => {
       mockHeicConvert.mockRejectedValue(new Error('HEIF image not found'));
 
-      await expect(compressImage(sourceFile('IMG_0007.heic', 'image/heic'))).rejects.toThrow(new RegExp(`^${DECODE_FAILED}$`));
+      await expect(compressImage(sourceFile('IMG_0007.heic', 'image/heic'))).rejects.toThrow(
+        new RegExp(`^${DECODE_FAILED}$`),
+      );
       expect(mockHeicConvert).toHaveBeenCalledTimes(1);
       expect(entries('toBlob')).toHaveLength(0);
     });
@@ -405,7 +427,9 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
       mockHeicConvert.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
       decode = () => null;
 
-      await expect(compressImage(sourceFile('IMG_0004.heif', 'image/heif'))).rejects.toThrow(new RegExp(`^${DECODE_FAILED}$`));
+      await expect(compressImage(sourceFile('IMG_0004.heif', 'image/heif'))).rejects.toThrow(
+        new RegExp(`^${DECODE_FAILED}$`),
+      );
       expect(mockHeicConvert).toHaveBeenCalledTimes(1);
       expect(entries('toBlob')).toHaveLength(0);
     });
@@ -413,13 +437,17 @@ describe('compressImage: 上げる画像は描き直した JPEG だけ (R-SV-10)
     it('R-SV-10: Canvas が JPEG を書き出せなければ、「画像の処理に失敗しました」で投げる', async () => {
       toBlobFails = true;
 
-      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(new RegExp(`^${PROCESS_FAILED}$`));
+      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(
+        new RegExp(`^${PROCESS_FAILED}$`),
+      );
     });
 
     it('R-SV-10: Canvas の 2d が使えなければ、「画像の処理に失敗しました」で投げる', async () => {
       contextFails = true;
 
-      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(new RegExp(`^${PROCESS_FAILED}$`));
+      await expect(compressImage(sourceFile('photo.jpg', 'image/jpeg', 100 * 1024))).rejects.toThrow(
+        new RegExp(`^${PROCESS_FAILED}$`),
+      );
       expect(entries('toBlob')).toHaveLength(0);
     });
   });

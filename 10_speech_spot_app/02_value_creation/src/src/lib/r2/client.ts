@@ -74,7 +74,11 @@ export async function listSpotObjects(): Promise<StoredImageObject[]> {
     let response;
     try {
       response = await r2Client.send(
-        new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: SPOT_OBJECT_PREFIX, ContinuationToken: continuationToken }),
+        new ListObjectsV2Command({
+          Bucket: R2_BUCKET,
+          Prefix: SPOT_OBJECT_PREFIX,
+          ContinuationToken: continuationToken,
+        }),
         { abortSignal: AbortSignal.timeout(R2_CALL_TIMEOUT_MS) },
       );
     } catch (err) {

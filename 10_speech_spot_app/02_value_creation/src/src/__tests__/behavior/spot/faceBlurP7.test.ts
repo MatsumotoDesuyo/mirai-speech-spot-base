@@ -40,7 +40,11 @@ function makeImage(w: number, h: number, fn: (x: number, y: number) => [number, 
 /** 1px ごとの白黒の市松 (細かい模様。ぼかすと平均の 127.5 に寄る) */
 const checker = (x: number, y: number): [number, number, number] => ((x + y) % 2 === 0 ? [0, 0, 0] : [255, 255, 255]);
 /** 乱れの決まった模様 (同じ入力で同じ出力を見るため) */
-const noise = (x: number, y: number): [number, number, number] => [(x * 37 + y * 11) % 256, (x * 5 + y * 71) % 256, (x * 13 + y * 29) % 256];
+const noise = (x: number, y: number): [number, number, number] => [
+  (x * 37 + y * 11) % 256,
+  (x * 5 + y * 71) % 256,
+  (x * 13 + y * 29) % 256,
+];
 
 const face = (x0: number, y0: number, x1: number, y1: number): BlurRegion => ({ x0, y0, x1, y1, shape: 'ellipse' });
 
@@ -83,7 +87,9 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
     it('顔 (楕円) は箱の角をぼかさないが、角丸は箱の角の近くまでぼかす', () => {
       const corner = { x: 97, y: 97 }; // 箱の角の近く
       expect(p7MaskAlpha(corner.x, corner.y, face(0, 0, 100, 100))).toBe(0);
-      expect(p7MaskAlpha(corner.x, corner.y, { x0: 0, y0: 0, x1: 100, y1: 100, shape: 'roundedRect' })).toBeGreaterThan(0);
+      expect(p7MaskAlpha(corner.x, corner.y, { x0: 0, y0: 0, x1: 100, y1: 100, shape: 'roundedRect' })).toBeGreaterThan(
+        0,
+      );
     });
   });
 
@@ -100,49 +106,63 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
       expect(Math.abs(variance - sigma * sigma) / (sigma * sigma)).toBeLessThan(0.05);
     });
 
-    it.each([2, 6, 9.9, 10, 11, 22])('1 点の明かりは、縦横とも σ = %s の広がりのぼけになる (2 次の積率で σ の 5% の内。色の 3 つとも)', (sigma) => {
-      // 8 bit の画素では、σ の大きいぼけの頂が 0 に丸まるので、ぼかしの芯 (小数の RGBA) で見る
-      const N = Math.ceil(sigma * 12) | 1;
-      const c = (N - 1) / 2;
-      const buf = new Float32Array(N * N * 4);
-      for (let k = 0; k < 3; k++) buf[(c * N + c) * 4 + k] = 1;
-      buf[(c * N + c) * 4 + 3] = 0.5;
-      gaussianBlurRgba(buf, N, N, sigma);
-      for (let k = 0; k < 3; k++) {
-        let sum = 0, mx = 0, my = 0;
-        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-          const v = buf[(y * N + x) * 4 + k];
-          sum += v;
-          mx += v * (x - c) ** 2;
-          my += v * (y - c) ** 2;
+    it.each([2, 6, 9.9, 10, 11, 22])(
+      '1 点の明かりは、縦横とも σ = %s の広がりのぼけになる (2 次の積率で σ の 5% の内。色の 3 つとも)',
+      (sigma) => {
+        // 8 bit の画素では、σ の大きいぼけの頂が 0 に丸まるので、ぼかしの芯 (小数の RGBA) で見る
+        const N = Math.ceil(sigma * 12) | 1;
+        const c = (N - 1) / 2;
+        const buf = new Float32Array(N * N * 4);
+        for (let k = 0; k < 3; k++) buf[(c * N + c) * 4 + k] = 1;
+        buf[(c * N + c) * 4 + 3] = 0.5;
+        gaussianBlurRgba(buf, N, N, sigma);
+        for (let k = 0; k < 3; k++) {
+          let sum = 0,
+            mx = 0,
+            my = 0;
+          for (let y = 0; y < N; y++)
+            for (let x = 0; x < N; x++) {
+              const v = buf[(y * N + x) * 4 + k];
+              sum += v;
+              mx += v * (x - c) ** 2;
+              my += v * (y - c) ** 2;
+            }
+          expect(sum).toBeCloseTo(1, 4); // 明るさの総量は保つ
+          expect(Math.abs(Math.sqrt(mx / sum) - sigma) / sigma).toBeLessThan(0.05);
+          expect(Math.abs(Math.sqrt(my / sum) - sigma) / sigma).toBeLessThan(0.05);
         }
-        expect(sum).toBeCloseTo(1, 4); // 明るさの総量は保つ
-        expect(Math.abs(Math.sqrt(mx / sum) - sigma) / sigma).toBeLessThan(0.05);
-        expect(Math.abs(Math.sqrt(my / sum) - sigma) / sigma).toBeLessThan(0.05);
-      }
-      expect(buf[(c * N + c) * 4 + 3]).toBe(0.5); // alpha はぼかさない
-    });
+        expect(buf[(c * N + c) * 4 + 3]).toBe(0.5); // alpha はぼかさない
+      },
+    );
   });
 
   describe('画素への当て方', () => {
     it('範囲の芯の細かい模様は消える (市松が平均の色に寄る)', () => {
-      const W = 120, H = 120;
+      const W = 120,
+        H = 120;
       const px = makeImage(W, H, checker);
       applyP7(px, W, H, [face(20, 20, 100, 100)]);
-      for (const [x, y] of [[60, 60], [50, 60], [60, 70], [45, 45]]) {
+      for (const [x, y] of [
+        [60, 60],
+        [50, 60],
+        [60, 70],
+        [45, 45],
+      ]) {
         const i = (y * W + x) * 4;
         for (let c = 0; c < 3; c++) expect(Math.abs(px[i + c] - 127.5)).toBeLessThan(6);
       }
     });
 
     it('縁の帯の画素は、元の色とぼけた色の間になる (なじませ)', () => {
-      const W = 160, H = 160;
+      const W = 160,
+        H = 160;
       const before = makeImage(W, H, checker);
       const px = before.slice();
       const r = face(30, 30, 130, 130); // 中心 (80, 80)、広げた半径 57.5
       applyP7(px, W, H, [r]);
       // 中心から横に、広げた半径の 0.94 倍の所 (割合 0.5 の辺り)
-      const x = Math.floor(80 + 0.94 * 57.5), y = 80;
+      const x = Math.floor(80 + 0.94 * 57.5),
+        y = 80;
       const a = p7MaskAlpha(x + 0.5, y + 0.5, r);
       expect(a).toBeGreaterThan(0.3);
       expect(a).toBeLessThan(0.7);
@@ -153,30 +173,34 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
     });
 
     it('広げた範囲の外の画素は、1 つも変わらない', () => {
-      const W = 160, H = 120;
+      const W = 160,
+        H = 120;
       const before = makeImage(W, H, noise);
       const px = before.slice();
       const r = face(40, 30, 100, 90);
       applyP7(px, W, H, [r]);
       let changedInside = 0;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4;
-        const same = px[i] === before[i] && px[i + 1] === before[i + 1] && px[i + 2] === before[i + 2];
-        if (p7MaskAlpha(x + 0.5, y + 0.5, r) === 0) expect(same).toBe(true);
-        else if (!same) changedInside++;
-      }
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const same = px[i] === before[i] && px[i + 1] === before[i + 1] && px[i + 2] === before[i + 2];
+          if (p7MaskAlpha(x + 0.5, y + 0.5, r) === 0) expect(same).toBe(true);
+          else if (!same) changedInside++;
+        }
       expect(changedInside).toBeGreaterThan(1000); // 中はぼけた
     });
 
     it('alpha (透明) の値は変えない', () => {
-      const W = 80, H = 80;
+      const W = 80,
+        H = 80;
       const px = makeImage(W, H, noise);
       applyP7(px, W, H, [face(10, 10, 70, 70)]);
       for (let i = 3; i < px.length; i += 4) expect(px[i]).toBe(200);
     });
 
     it('画像の端にかかる範囲も、画像の中だけを塗る (誤りを投げない)', () => {
-      const W = 64, H = 48;
+      const W = 64,
+        H = 48;
       const px = makeImage(W, H, checker);
       expect(() => applyP7(px, W, H, [face(-30, -20, 30, 25), face(40, 30, 90, 80)])).not.toThrow();
       expect(px.length).toBe(W * H * 4);
@@ -185,7 +209,8 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
     });
 
     it('左の端・上の端をまたぐ範囲は、前の行の右の端や、画像の外 (前の並び) に書かない', () => {
-      const W = 60, H = 50;
+      const W = 60,
+        H = 50;
       const before = makeImage(W, H, noise);
       const px = before.slice();
       const r = face(-25, 10, 15, 40); // 左の端をまたぐ (広げた範囲は x < 0 まで)
@@ -202,7 +227,8 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
     });
 
     it('大きさの無い範囲・数でない範囲・画像の外の範囲は、何もしない', () => {
-      const W = 50, H = 40;
+      const W = 50,
+        H = 40;
       const before = makeImage(W, H, noise);
       const px = before.slice();
       applyP7(px, W, H, [
@@ -251,22 +277,37 @@ describe('R-SV-11: P7 のぼかし (モデルに頼らない純な関数)', () =
       ['大きい顔 (σ ≥ 10、箱ぼかしの道)', 320, 240, [face(60, 40, 220, 200)]],
       ['画像の全体 (σ が大きい)', 320, 240, [face(0, 0, 320, 240)]],
       ['左・上・右・下の端をまたぐ', 200, 150, [face(-30, -20, 40, 50), face(170, 110, 240, 190)]],
-      ['重なる範囲と角丸', 240, 180, [face(30, 30, 130, 130), { x0: 90, y0: 60, x1: 200, y1: 110, shape: 'roundedRect' }]],
-      ['縦長・横長の画像', 61, 300, [face(5, 100, 55, 160), { x0: -10, y0: 250, x1: 70, y1: 330, shape: 'roundedRect' }]],
+      [
+        '重なる範囲と角丸',
+        240,
+        180,
+        [face(30, 30, 130, 130), { x0: 90, y0: 60, x1: 200, y1: 110, shape: 'roundedRect' }],
+      ],
+      [
+        '縦長・横長の画像',
+        61,
+        300,
+        [face(5, 100, 55, 160), { x0: -10, y0: 250, x1: 70, y1: 330, shape: 'roundedRect' }],
+      ],
       ['手で囲む大きな範囲を 2 つ', 480, 360, [face(10, 20, 470, 200), face(100, 150, 400, 350)]],
     ];
-    it.each(cases)('applyP7: %s', (_name, w, h, regions) => {
-      const a = randomImage(w, h, w * 31 + h);
-      const b = a.slice();
-      applyP7(a, w, h, regions);
-      applyP7Reference(b, w, h, regions);
-      let firstDiff = -1;
-      for (let i = 0; i < a.length && firstDiff < 0; i++) if (a[i] !== b[i]) firstDiff = i;
-      expect(firstDiff).toBe(-1);
-    }, 60_000); // 前の実装は大きな範囲で遅い (速くする理由)
+    it.each(cases)(
+      'applyP7: %s',
+      (_name, w, h, regions) => {
+        const a = randomImage(w, h, w * 31 + h);
+        const b = a.slice();
+        applyP7(a, w, h, regions);
+        applyP7Reference(b, w, h, regions);
+        let firstDiff = -1;
+        for (let i = 0; i < a.length && firstDiff < 0; i++) if (a[i] !== b[i]) firstDiff = i;
+        expect(firstDiff).toBe(-1);
+      },
+      60_000,
+    ); // 前の実装は大きな範囲で遅い (速くする理由)
 
     it.each([0.6, 2, 6.5, 9.99, 10, 23.7, 80])('gaussianBlurRgba (小数の値): σ = %s で、すべての値が同じ', (sigma) => {
-      const w = 73, h = 59;
+      const w = 73,
+        h = 59;
       const r = rng(Math.round(sigma * 100));
       const a = new Float32Array(w * h * 4);
       for (let i = 0; i < a.length; i++) a[i] = r() * 255;

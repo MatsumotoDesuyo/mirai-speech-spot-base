@@ -27,7 +27,8 @@ const SPOT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const URL_RE = /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*\/spots\/\d{13}-[A-Za-z0-9._-]+$/;
 
 // MySQL 8.4 の既定の sql_mode (サーバーの設定によらず、字の読みを同じにする。to-mysql.mjs と同じ)
-const SQL_MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
+const SQL_MODE =
+  'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 /** spot ごとの並び ({spotId, oldImages, newImages}) を照らす。形が違えば投げる */
 export function validateItems(items) {
@@ -38,7 +39,12 @@ export function validateItems(items) {
     if (!SPOT_ID_RE.test(it.spotId)) throw new Error('spot の id の形が違う');
     if (ids.has(it.spotId)) throw new Error('同じ spot が 2 度ある');
     ids.add(it.spotId);
-    if (!Array.isArray(it.oldImages) || !Array.isArray(it.newImages) || it.oldImages.length === 0 || it.oldImages.length !== it.newImages.length) {
+    if (
+      !Array.isArray(it.oldImages) ||
+      !Array.isArray(it.newImages) ||
+      it.oldImages.length === 0 ||
+      it.oldImages.length !== it.newImages.length
+    ) {
       throw new Error('古い並びと新しい並びの長さが違う');
     }
     if (it.oldImages.length > MAX_IMAGE_INDEX) throw new Error('画像が上限より多い');
@@ -60,8 +66,8 @@ export function countSql(items) {
   const ids = inList(items.map((i) => i.spotId));
   const olds = inList(items.flatMap((i) => i.oldImages));
   const news = inList(items.flatMap((i) => i.newImages));
-  const imgs = 'JSON_TABLE(spots.images, \'$[*]\' COLUMNS (url TEXT PATH \'$\')) AS j';
-  const hist = 'JSON_TABLE(spot_history.snapshot, \'$.images[*]\' COLUMNS (url TEXT PATH \'$\')) AS j';
+  const imgs = "JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j";
+  const hist = "JSON_TABLE(spot_history.snapshot, '$.images[*]' COLUMNS (url TEXT PATH '$')) AS j";
   return {
     batchSpots: `SELECT COUNT(*) FROM spots WHERE id IN (${ids})`,
     batchImagesTotal: `SELECT COALESCE(SUM(JSON_LENGTH(images)), 0) FROM spots WHERE id IN (${ids})`,
@@ -87,20 +93,28 @@ export function countSql(items) {
 export function batchSql({ batch, items, reverse = false, header = '' }) {
   if (!/^[A-Za-z0-9-]{1,20}$/.test(batch)) throw new Error('回の名の形が違う');
   validateItems(items);
-  const its = reverse ? items.map((i) => ({ spotId: i.spotId, oldImages: i.newImages, newImages: i.oldImages })) : items;
+  const its = reverse
+    ? items.map((i) => ({ spotId: i.spotId, oldImages: i.newImages, newImages: i.oldImages }))
+    : items;
   const images = its.reduce((s, i) => s + i.oldImages.length, 0);
   const guardName = `n24-${batch}-${reverse ? 'rev' : 'fwd'}`;
   // 照らしが合わなかったときに読む無い表の名 (誤りの文言に出る。英数字と _ だけ)
   const guardTable = `n24_check_failed_rolled_back_${reverse ? 'rev' : 'fwd'}`;
   const out = [];
-  out.push(`-- #24・#26 既にある画像の URL の替え (${reverse ? '逆向き: 新しい URL を古い URL に戻す' : '前向き'})。回 ${batch}: spot ${its.length}、画像 ${images}`);
+  out.push(
+    `-- #24・#26 既にある画像の URL の替え (${reverse ? '逆向き: 新しい URL を古い URL に戻す' : '前向き'})。回 ${batch}: spot ${its.length}、画像 ${images}`,
+  );
   if (header) for (const l of header.split('\n')) out.push(`-- ${l}`);
-  out.push('-- 流し方 (README の段 5 の命令の全文): 標準入力で渡す。--force・source・対話の形を使わない。終了コードを見る');
+  out.push(
+    '-- 流し方 (README の段 5 の命令の全文): 標準入力で渡す。--force・source・対話の形を使わない。終了コードを見る',
+  );
   out.push('SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;');
   out.push('START TRANSACTION;');
   // 印 (@n24_run) は、字の読み・時刻・自動の確定を止める設定と同じ 1 つの文で立てる (印だけが立つ接続を作らない)
-  out.push(`SET SESSION sql_mode = '${SQL_MODE}', time_zone = '+00:00', collation_connection = 'utf8mb4_0900_bin', autocommit = 0, ` +
-    '@n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;');
+  out.push(
+    `SET SESSION sql_mode = '${SQL_MODE}', time_zone = '+00:00', collation_connection = 'utf8mb4_0900_bin', autocommit = 0, ` +
+      '@n24_run = 1, @n24_spots = 0, @n24_hist = 0, @n24_lock = NULL, @n24_ok = 0;',
+  );
   its.forEach((it, k) => {
     const id = q(it.spotId);
     const guard = `id = ${id} AND images = ${jsonArray(it.oldImages)} AND @n24_run = 1`;
@@ -108,12 +122,16 @@ export function batchSql({ batch, items, reverse = false, header = '' }) {
     out.push(`SELECT id FROM spots WHERE id = ${id} FOR UPDATE INTO @n24_lock;`);
     it.oldImages.forEach((oldUrl, i) => {
       for (let pos = 0; pos < MAX_IMAGE_INDEX; pos++) {
-        out.push(`UPDATE spot_history SET snapshot = JSON_SET(snapshot, '$.images[${pos}]', ${q(it.newImages[i])}) ` +
-          `WHERE spot_id = ${id} AND @n24_run = 1 AND JSON_EXTRACT(snapshot, '$.images[${pos}]') = ${jsonString(oldUrl)};`);
+        out.push(
+          `UPDATE spot_history SET snapshot = JSON_SET(snapshot, '$.images[${pos}]', ${q(it.newImages[i])}) ` +
+            `WHERE spot_id = ${id} AND @n24_run = 1 AND JSON_EXTRACT(snapshot, '$.images[${pos}]') = ${jsonString(oldUrl)};`,
+        );
       }
     });
     out.push('INSERT INTO spot_history (id, spot_id, snapshot, operation)');
-    out.push("  SELECT UUID(), id, JSON_OBJECT('id', id, 'title', title, 'description', description, 'rating', rating,");
+    out.push(
+      "  SELECT UUID(), id, JSON_OBJECT('id', id, 'title', title, 'description', description, 'rating', rating,",
+    );
     out.push("    'best_time', best_time, 'lat', lat, 'lng', lng, 'audience_attributes', audience_attributes,");
     out.push("    'car_accessibility', car_accessibility, 'images', images,");
     out.push("    'created_at', DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%f+00:00'),");
@@ -158,7 +176,7 @@ export function verifySql({ batch, items }) {
   if (!/^[A-Za-z0-9-]{1,20}$/.test(batch)) throw new Error('回の名の形が違う');
   validateItems(items);
   const c = countSql(items);
-  const imgs = 'JSON_TABLE(spots.images, \'$[*]\' COLUMNS (url TEXT PATH \'$\')) AS j';
+  const imgs = "JSON_TABLE(spots.images, '$[*]' COLUMNS (url TEXT PATH '$')) AS j";
   const rows = [
     ['batch_spots', c.batchSpots],
     ['batch_images_total', c.batchImagesTotal],
@@ -170,11 +188,16 @@ export function verifySql({ batch, items }) {
     ['old_in_history_all', c.oldInHistoryAll],
     ['new_in_history_all', c.newInHistoryAll],
     ['all_images_total', 'SELECT COALESCE(SUM(JSON_LENGTH(images)), 0) FROM spots'],
-    ['all_images_not_new_form', `SELECT COUNT(*) FROM spots, ${imgs} WHERE j.url NOT REGEXP '/spots/[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg$'`],
+    [
+      'all_images_not_new_form',
+      `SELECT COUNT(*) FROM spots, ${imgs} WHERE j.url NOT REGEXP '/spots/[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg$'`,
+    ],
   ];
-  return [
-    `-- #24・#26 回 ${batch} の照らし (読むだけ。数だけを出す)`,
-    'SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;',
-    rows.map(([k, s]) => `SELECT ${q(k)} AS k, (${s}) AS n`).join('\nUNION ALL ') + ';',
-  ].join('\n') + '\n';
+  return (
+    [
+      `-- #24・#26 回 ${batch} の照らし (読むだけ。数だけを出す)`,
+      'SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;',
+      rows.map(([k, s]) => `SELECT ${q(k)} AS k, (${s}) AS n`).join('\nUNION ALL ') + ';',
+    ].join('\n') + '\n'
+  );
 }

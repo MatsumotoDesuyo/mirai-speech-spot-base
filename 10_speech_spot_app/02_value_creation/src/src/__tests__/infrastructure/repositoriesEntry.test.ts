@@ -18,7 +18,11 @@ import { MySqlImageReferenceRepository } from '@/infrastructure/repositories/MyS
 const { createPool, fakePool, connectionHandlers } = vi.hoisted(() => {
   const connectionHandlers: Array<(c: unknown) => void> = [];
   const fakePool = {
-    pool: { on: vi.fn((event: string, handler: (c: unknown) => void) => { if (event === 'connection') connectionHandlers.push(handler); }) },
+    pool: {
+      on: vi.fn((event: string, handler: (c: unknown) => void) => {
+        if (event === 'connection') connectionHandlers.push(handler);
+      }),
+    },
     query: vi.fn(() => Promise.resolve([[], []])),
     execute: vi.fn(() => Promise.resolve([[], []])),
   };
@@ -54,14 +58,16 @@ describe('リポジトリの取り出し口', () => {
     entry.getImageReferenceRepository();
 
     expect(createPool).toHaveBeenCalledTimes(1);
-    expect(createPool).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'entry-test-db',
-      port: 3306,
-      user: 'entry-test-user',
-      password: 'entry-test-password',
-      database: 'entry_test',
-      connectionLimit: 5,
-    }));
+    expect(createPool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: 'entry-test-db',
+        port: 3306,
+        user: 'entry-test-user',
+        password: 'entry-test-password',
+        database: 'entry_test',
+        connectionLimit: 5,
+      }),
+    );
   });
 
   it('接続ごとの初めに、照合順序と時刻帯をそろえる。失敗したら、その接続を壊す', () => {
@@ -72,7 +78,10 @@ describe('リポジトリの取り出し口', () => {
     connectionHandlers[0](ok);
     connectionHandlers[0](ng);
 
-    expect(ok.query).toHaveBeenCalledWith("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin, time_zone = '+00:00'", expect.any(Function));
+    expect(ok.query).toHaveBeenCalledWith(
+      "SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin, time_zone = '+00:00'",
+      expect.any(Function),
+    );
     expect(ok.destroy).not.toHaveBeenCalled();
     expect(ng.destroy).toHaveBeenCalledTimes(1);
   });

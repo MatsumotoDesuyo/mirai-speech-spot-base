@@ -4,20 +4,8 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropzone } from 'react-dropzone';
 import { X, Upload, GripVertical, Camera, Loader2 } from 'lucide-react';
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from '@/components/ui/sheet';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -139,9 +127,12 @@ export default function SpotFormSheet({
       setKeepShield(false);
     }, KEEP_EDITING_SHIELD_MS);
   }, []);
-  useEffect(() => () => {
-    if (keepShieldTimer.current) clearTimeout(keepShieldTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (keepShieldTimer.current) clearTimeout(keepShieldTimer.current);
+    },
+    [],
+  );
   const onPhase = useCallback((next: IntakePhase) => {
     setPhase(next);
     if (next.kind !== 'manual') return;
@@ -154,7 +145,7 @@ export default function SpotFormSheet({
     setConfirmOpen(false);
   }, []);
   const [error, setError] = useState<string | null>(null);
-  
+
   // フォーム状態
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -218,7 +209,9 @@ export default function SpotFormSheet({
   // 前提: adjustedLocation が非 null に替わるのは、位置調整の確定 (MapView の handlePositionAdjustConfirm) のときだけで、
   // そのとき isReturningFromAdjustRef は true なので、上の effect はフォームを初期化しない。この前提が崩れる呼び出し元
   // (ref が false のまま、open が true になるのと同じ描画で adjustedLocation を渡すもの) を足すときは、反映の順を見直す。
-  const [prevAdjustedLocation, setPrevAdjustedLocation] = useState<{ lat: number; lng: number } | null | undefined>(null);
+  const [prevAdjustedLocation, setPrevAdjustedLocation] = useState<{ lat: number; lng: number } | null | undefined>(
+    null,
+  );
   if (adjustedLocation !== prevAdjustedLocation) {
     setPrevAdjustedLocation(adjustedLocation);
     if (adjustedLocation) {
@@ -229,26 +222,29 @@ export default function SpotFormSheet({
   // 選んだ画像・撮った写真を、1 枚ずつ描き直して (R-SV-10)、顔をぼかしてから (R-SV-11) 並びに足す。
   // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
   // (状態は、新しい中身の側が初期化する)
-  const addImages = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    setIsCompressing(true);
-    setError(null);
-    let result: IntakeResult | null = null;
-    try {
-      result = await imageIntake.add(files, onPhase);
-    } finally {
-      // 手でぼかした組の後は、しばらく覆いを残す。思わぬ誤りで終わったときも、覆いは必ず外れる (PR #127 のレビュー 3 回目の任意 2)
-      releaseShieldLater();
-    }
-    if (!result) return;
-    if (result.added.length > 0) {
-      const added: ImagePreview[] = result.added.map((file) => ({ file, preview: URL.createObjectURL(file) }));
-      setImages((prev) => [...prev, ...added]);
-    }
-    if (result.failures.length > 0) setError(formatFailures(result.failures, files.length));
-    setPhase(null);
-    setIsCompressing(false);
-  }, [onPhase, releaseShieldLater]);
+  const addImages = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setIsCompressing(true);
+      setError(null);
+      let result: IntakeResult | null = null;
+      try {
+        result = await imageIntake.add(files, onPhase);
+      } finally {
+        // 手でぼかした組の後は、しばらく覆いを残す。思わぬ誤りで終わったときも、覆いは必ず外れる (PR #127 のレビュー 3 回目の任意 2)
+        releaseShieldLater();
+      }
+      if (!result) return;
+      if (result.added.length > 0) {
+        const added: ImagePreview[] = result.added.map((file) => ({ file, preview: URL.createObjectURL(file) }));
+        setImages((prev) => [...prev, ...added]);
+      }
+      if (result.failures.length > 0) setError(formatFailures(result.failures, files.length));
+      setPhase(null);
+      setIsCompressing(false);
+    },
+    [onPhase, releaseShieldLater],
+  );
 
   // 画像ドロップゾーン
   const onDrop = useCallback((acceptedFiles: File[]) => addImages(acceptedFiles), [addImages]);
@@ -305,16 +301,12 @@ export default function SpotFormSheet({
 
   // 時間帯トグル
   const handleTimeToggle = (timeId: number) => {
-    setBestTime((prev) =>
-      prev.includes(timeId) ? prev.filter((id) => id !== timeId) : [...prev, timeId]
-    );
+    setBestTime((prev) => (prev.includes(timeId) ? prev.filter((id) => id !== timeId) : [...prev, timeId]));
   };
 
   // 聴衆属性トグル
   const handleAudienceToggle = (attr: string) => {
-    setAudienceAttributes((prev) =>
-      prev.includes(attr) ? prev.filter((a) => a !== attr) : [...prev, attr]
-    );
+    setAudienceAttributes((prev) => (prev.includes(attr) ? prev.filter((a) => a !== attr) : [...prev, attr]));
   };
 
   // フォームリセット
@@ -378,8 +370,7 @@ export default function SpotFormSheet({
   const handleAdjustPosition = () => {
     // 送信の間は離れない (送信は裏で続き、済むと位置の調整のまま残るため。PR #132 のレビュー 1 回目の推奨 1)
     if (isSubmitting) return;
-    const currentLoc = locationOverride
-      ?? (isEditMode ? { lat: editSpot!.lat, lng: editSpot!.lng } : initialLocation);
+    const currentLoc = locationOverride ?? (isEditMode ? { lat: editSpot!.lat, lng: editSpot!.lng } : initialLocation);
     if (currentLoc && onRequestPositionAdjust) {
       isReturningFromAdjustRef.current = true;
       onRequestPositionAdjust(currentLoc);
@@ -389,10 +380,9 @@ export default function SpotFormSheet({
   // 送信
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     // 位置情報の取得（調整済み位置を優先）
-    const location = locationOverride
-      ?? (isEditMode ? { lat: editSpot.lat, lng: editSpot.lng } : initialLocation);
+    const location = locationOverride ?? (isEditMode ? { lat: editSpot.lat, lng: editSpot.lng } : initialLocation);
 
     // バリデーション（表示順に実行）
     if (!location) {
@@ -463,15 +453,13 @@ export default function SpotFormSheet({
       formData.append('audienceAttributes', JSON.stringify(audienceAttributes));
       formData.append('carAccessibility', carAccessibility);
       formData.append('passcode', passcode);
-      
+
       if (isEditMode) {
         // 編集モード
         formData.append('spotId', editSpot.id);
-        
+
         // 既存画像のURLリスト
-        const existingImageUrls = images
-          .filter(isExistingImage)
-          .map(img => img.url);
+        const existingImageUrls = images.filter(isExistingImage).map((img) => img.url);
         formData.append('existingImages', JSON.stringify(existingImageUrls));
         formData.append('imageUrls', JSON.stringify(newImageUrls));
 
@@ -508,15 +496,18 @@ export default function SpotFormSheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={(isOpen) => {
-      // 外の押し・Esc・✕ は、ここに false で来る。すぐ閉じずに分ける (#130)
-      if (!isOpen) {
-        requestClose();
-        return;
-      }
-      if (editSpot) initializeForm();
-      onOpenChange(true);
-    }}>
+    <Sheet
+      open={open}
+      onOpenChange={(isOpen) => {
+        // 外の押し・Esc・✕ は、ここに false で来る。すぐ閉じずに分ける (#130)
+        if (!isOpen) {
+          requestClose();
+          return;
+        }
+        if (editSpot) initializeForm();
+        onOpenChange(true);
+      }}
+    >
       <SheetContent
         ref={sheetContentRef}
         side="bottom"
@@ -552,8 +543,12 @@ export default function SpotFormSheet({
               以下の2点が明確になるよう、写真や説明文で情報を入力してください：
             </p>
             <ul className="list-disc list-inside text-sm text-amber-700 space-y-1">
-              <li><strong>候補者がどこに立って演説できるか</strong></li>
-              <li><strong>選挙カーをどこに停めるか</strong></li>
+              <li>
+                <strong>候補者がどこに立って演説できるか</strong>
+              </li>
+              <li>
+                <strong>選挙カーをどこに停めるか</strong>
+              </li>
             </ul>
             <p className="text-xs text-amber-600 mt-2">
               ※ 写真がなくても登録可能ですが、上記が伝わるよう説明文を詳しく記載してください。
@@ -579,13 +574,15 @@ export default function SpotFormSheet({
             <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 mb-2">
               <p className="font-medium mb-1">📸 撮影のポイント</p>
               <ul className="list-disc list-inside space-y-0.5">
-                <li>なるべく<strong>引きで撮影</strong>して、設営場所がわかるように</li>
+                <li>
+                  なるべく<strong>引きで撮影</strong>して、設営場所がわかるように
+                </li>
                 <li>演説中なら、演説者・選挙カー・背後の建物が入るように</li>
                 <li>周辺環境（人通り、道路状況など）が伝わる構図が理想</li>
                 <li>トラブル防止のため、ネットメディアや他党の支持者によって撮影られた画像の使用は避けてください🙏</li>
               </ul>
             </div>
-            
+
             {/* カメラ撮影ボタン（モバイル向け） */}
             <div className="flex gap-2 mb-2">
               <label className="flex-1">
@@ -597,7 +594,9 @@ export default function SpotFormSheet({
                   className="hidden"
                   disabled={isCompressing}
                 />
-                <div className={`flex items-center justify-center gap-2 rounded-lg border-2 border-blue-500 bg-blue-50 p-3 cursor-pointer hover:bg-blue-100 transition-colors ${isCompressing ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                <div
+                  className={`flex items-center justify-center gap-2 rounded-lg border-2 border-blue-500 bg-blue-50 p-3 cursor-pointer hover:bg-blue-100 transition-colors ${isCompressing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                >
                   {isCompressing ? (
                     <Loader2 className="h-5 w-5 text-blue-600 animate-spin" />
                   ) : (
@@ -618,8 +617,8 @@ export default function SpotFormSheet({
                   {phase?.kind === 'loading'
                     ? '顔をぼかす準備をしています...'
                     : phase?.kind === 'manual'
-                    ? `手でぼかしています...${phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`
-                    : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
+                      ? `手でぼかしています...${phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`
+                      : `顔をぼかしています...${phase && phase.total > 1 ? ` (${phase.current}/${phase.total})` : ''}`}
                 </span>
                 {/* 読み込みを待つ間だけ、待たずにやめられる (その画像は付けず、画面は使える。#23。PR #116 のレビュー 2 回目) */}
                 {phase?.kind === 'loading' && (
@@ -639,9 +638,7 @@ export default function SpotFormSheet({
             >
               <input {...getInputProps()} />
               <Upload className="mx-auto mb-2 h-8 w-8 text-zinc-400" />
-              <p className="text-sm text-zinc-600">
-                {isDragActive ? '画像をドロップ' : 'ファイルから選択'}
-              </p>
+              <p className="text-sm text-zinc-600">{isDragActive ? '画像をドロップ' : 'ファイルから選択'}</p>
             </div>
 
             {/* 画像プレビュー */}
@@ -651,18 +648,11 @@ export default function SpotFormSheet({
                   const isExisting = isExistingImage(img);
                   const previewUrl = isExisting ? img.url : img.preview;
                   const fileName = isExisting ? img.url.split('/').pop() || '既存画像' : img.file.name;
-                  
+
                   return (
-                    <div
-                      key={previewUrl}
-                      className="flex items-center gap-2 rounded-lg border bg-zinc-50 p-2"
-                    >
+                    <div key={previewUrl} className="flex items-center gap-2 rounded-lg border bg-zinc-50 p-2">
                       <GripVertical className="h-4 w-4 text-zinc-400" />
-                      <img
-                        src={previewUrl}
-                        alt={`Preview ${index + 1}`}
-                        className="h-12 w-12 rounded object-cover"
-                      />
+                      <img src={previewUrl} alt={`Preview ${index + 1}`} className="h-12 w-12 rounded object-cover" />
                       <span className="flex-1 truncate text-sm">
                         {isExisting && <span className="text-blue-500 mr-1">[保存済]</span>}
                         {fileName}
@@ -686,12 +676,7 @@ export default function SpotFormSheet({
                         >
                           ↓
                         </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemoveImage(index)}
-                        >
+                        <Button type="button" variant="ghost" size="sm" onClick={() => handleRemoveImage(index)}>
                           <X className="h-4 w-4" />
                         </Button>
                       </div>
@@ -783,7 +768,8 @@ export default function SpotFormSheet({
           {(initialLocation || editSpot) && (
             <div className="flex items-center justify-between rounded-lg bg-zinc-50 p-3">
               <span className="text-xs text-zinc-500">
-                📍 {(locationOverride?.lat ?? editSpot?.lat ?? initialLocation?.lat ?? 0).toFixed(6)}, {(locationOverride?.lng ?? editSpot?.lng ?? initialLocation?.lng ?? 0).toFixed(6)}
+                📍 {(locationOverride?.lat ?? editSpot?.lat ?? initialLocation?.lat ?? 0).toFixed(6)},{' '}
+                {(locationOverride?.lng ?? editSpot?.lng ?? initialLocation?.lng ?? 0).toFixed(6)}
                 {locationOverride && <span className="ml-1 font-medium text-green-600">(調整済み)</span>}
               </span>
               {onRequestPositionAdjust && (
@@ -815,30 +801,31 @@ export default function SpotFormSheet({
           </div>
 
           {/* エラー表示 */}
-          {error && (
-            <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
-              {error}
-            </div>
-          )}
+          {error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
 
           {/* 送信ボタン - セーフエリア対応 */}
           <div className="pb-[env(safe-area-inset-bottom,0px)]">
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={isSubmitting || isCompressing}
-            >
-              {isSubmitting 
-                ? (isEditMode ? '更新中...' : '投稿中...') 
+            <Button type="submit" className="w-full" disabled={isSubmitting || isCompressing}>
+              {isSubmitting
+                ? isEditMode
+                  ? '更新中...'
+                  : '投稿中...'
                 : isCompressing
-                ? '画像処理中...'
-                : (isEditMode ? 'このスポットを更新' : 'このスポットを登録')}
+                  ? '画像処理中...'
+                  : isEditMode
+                    ? 'このスポットを更新'
+                    : 'このスポットを登録'}
             </Button>
           </div>
         </form>
         {/* 閉じる前の問い (書いた中身があるとき。#130)。確かめの問いの形: 外の押しでは閉じない、Esc は「続ける」、
             初めの focus は「続ける」(Enter でも中身が残る)、Esc の押し続けは受けない */}
-        <Dialog open={confirmOpen} onOpenChange={(isOpen) => { if (!isOpen) setConfirmOpen(false); }}>
+        <Dialog
+          open={confirmOpen}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setConfirmOpen(false);
+          }}
+        >
           <DialogContent
             role="alertdialog"
             showCloseButton={false}

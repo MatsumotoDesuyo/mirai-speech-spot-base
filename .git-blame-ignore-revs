@@ -1,0 +1,6 @@
+# git blame で飛ばす commit (書き方を整えただけで、中身を変えない commit)。GitHub の blame はこのファイルを読む。
+# 手元では一度だけ: git config blame.ignoreRevsFile .git-blame-ignore-revs (docs/setup.md の Step 6)
+# 足すときは、その commit の sha (40 字) と、何の commit かを 1 行のコメントで書く。整えた commit は merge commit で入れる (squash すると sha が変わる)。
+
+# #10 の PR-2: アプリのフォルダを Prettier 3.10.3 で整えた
+6ff53ce0d6d271851a97d0982040117707b2c638

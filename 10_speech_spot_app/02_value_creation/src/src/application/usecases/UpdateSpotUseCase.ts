@@ -82,7 +82,9 @@ export class UpdateSpotUseCase {
       throw new SpotNotFoundError('このスポットは削除されたため、保存できませんでした');
     }
     if (result === 'images-changed') {
-      throw new SpotImagesChangedError('ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。');
+      throw new SpotImagesChangedError(
+        'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。',
+      );
     }
     return result;
   }

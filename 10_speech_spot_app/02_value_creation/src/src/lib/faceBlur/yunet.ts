@@ -95,7 +95,14 @@ export function decodeYunet(
     const bbox = outputs[`bbox_${st}`]?.data;
     const cols = inputWidth / st;
     const rows = inputHeight / st;
-    if (!cls || !obj || !bbox || cls.length !== cols * rows || obj.length !== cols * rows || bbox.length !== cols * rows * 4) {
+    if (
+      !cls ||
+      !obj ||
+      !bbox ||
+      cls.length !== cols * rows ||
+      obj.length !== cols * rows ||
+      bbox.length !== cols * rows * 4
+    ) {
       throw new Error(`YuNet の出力 (stride ${st}) の形が合わない`);
     }
     for (let r = 0; r < rows; r++) {

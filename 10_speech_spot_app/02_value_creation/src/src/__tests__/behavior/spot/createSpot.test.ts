@@ -8,15 +8,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
-import {
-  buildSpotFormData,
-  VALID_SPOT_DATA,
-} from '../../helpers/formDataHelper';
+import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
 
 // --- Mocks ---
 // リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 vi.stubEnv('PASSCODE', 'test-passcode');
 vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
@@ -76,7 +74,10 @@ describe('CreateSpot', () => {
 
       expect(result.success).toBe(true);
       const insertCall = repos.spot.inserted[0];
-      expect(insertCall.images).toEqual(['https://r2.example.com/spots/image1.jpg', 'https://r2.example.com/spots/image2.jpg']);
+      expect(insertCall.images).toEqual([
+        'https://r2.example.com/spots/image1.jpg',
+        'https://r2.example.com/spots/image2.jpg',
+      ]);
     });
 
     it('UC-CS-03: 任意項目なしでSpotが作成される', async () => {
@@ -206,7 +207,12 @@ describe('CreateSpot', () => {
     });
 
     it('R-SV-09: 画像の URL の並びが配列でなければ、同じ文言で拒否される', async () => {
-      for (const value of ['"https://r2.example.com/spots/a.jpg"', '{"0":"https://r2.example.com/spots/a.jpg","length":1}', 'null', '1']) {
+      for (const value of [
+        '"https://r2.example.com/spots/a.jpg"',
+        '{"0":"https://r2.example.com/spots/a.jpg","length":1}',
+        'null',
+        '1',
+      ]) {
         const formData = buildSpotFormData(VALID_SPOT_DATA);
         formData.set('imageUrls', value);
         const result = await createSpot(formData);
@@ -220,10 +226,12 @@ describe('CreateSpot', () => {
     it('R-SV-09: 画像の公開の URL が無いか URL でないときは、画像つきの投稿を拒否する', async () => {
       for (const publicUrl of ['', 'not a url', 'ftp://r2.example.com']) {
         vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', publicUrl);
-        const result = await createSpot(buildSpotFormData({
-          ...VALID_SPOT_DATA,
-          imageUrls: ['https://r2.example.com/spots/image1.jpg'],
-        }));
+        const result = await createSpot(
+          buildSpotFormData({
+            ...VALID_SPOT_DATA,
+            imageUrls: ['https://r2.example.com/spots/image1.jpg'],
+          }),
+        );
 
         expect(result.success).toBe(false);
         expect(result.error).toBe('画像の URL が正しくありません');

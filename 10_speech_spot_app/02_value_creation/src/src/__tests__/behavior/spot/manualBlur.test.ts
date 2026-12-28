@@ -81,7 +81,13 @@ describe('R-SV-11: 手でぼかす画面', () => {
       expect(a).toEqual({ x0: 300, y0: 200, x1: 900, y1: 500, shape: 'ellipse' });
       expect(b).toEqual(a);
       expect(dragRegion(100, 100, 110, 300, IMG, 'ellipse')).toBeNull(); // 幅 10px < 短辺の 1% (14.4px)
-      expect(dragRegion(100, 100, 120, 120, IMG, 'roundedRect')).toEqual({ x0: 100, y0: 100, x1: 120, y1: 120, shape: 'roundedRect' });
+      expect(dragRegion(100, 100, 120, 120, IMG, 'roundedRect')).toEqual({
+        x0: 100,
+        y0: 100,
+        x1: 120,
+        y1: 120,
+        shape: 'roundedRect',
+      });
     });
 
     it('画像の外だけの範囲は置かない (端にかかる範囲は置く)', () => {
@@ -103,7 +109,13 @@ describe('R-SV-11: 手でぼかす画面', () => {
     it('画面の座標を、表示の大きさによらず画像の座標に写す。見本の倍率に写す', () => {
       const rect = { left: 10, top: 20, width: 480, height: 360 };
       expect(toImagePoint(10 + 240, 20 + 90, rect, IMG)).toEqual({ x: 960, y: 360 });
-      expect(scaleRegion({ x0: 100, y0: 200, x1: 300, y1: 400, shape: 'roundedRect' }, 0.5)).toEqual({ x0: 50, y0: 100, x1: 150, y1: 200, shape: 'roundedRect' });
+      expect(scaleRegion({ x0: 100, y0: 200, x1: 300, y1: 400, shape: 'roundedRect' }, 0.5)).toEqual({
+        x0: 50,
+        y0: 100,
+        x1: 150,
+        y1: 200,
+        shape: 'roundedRect',
+      });
     });
 
     it('置く・選ぶ・選んだのを消す・1 つ戻す・初めに戻す', () => {
@@ -120,7 +132,9 @@ describe('R-SV-11: 手でぼかす画面', () => {
       expect(regionsReducer(s, { type: 'deleteSelected' })).toBe(s); // 選んでいなければ何もしない
       s = regionsReducer(s, { type: 'undo' });
       expect(s.regions).toEqual([]);
-      expect(regionsReducer(regionsReducer(EMPTY_REGIONS, { type: 'add', region: r1 }), { type: 'reset' })).toEqual(EMPTY_REGIONS);
+      expect(regionsReducer(regionsReducer(EMPTY_REGIONS, { type: 'add', region: r1 }), { type: 'reset' })).toEqual(
+        EMPTY_REGIONS,
+      );
     });
   });
 
@@ -203,7 +217,9 @@ describe('R-SV-11: 手でぼかす画面', () => {
       const empty: ManualBlurAnswer = { kind: 'apply', regions: [] };
       const marked: ManualBlurAnswer = { kind: 'apply', regions: [{ x0: 0, y0: 0, x1: 2, y1: 2, shape: 'ellipse' }] };
       expect(answerGuardMs(empty)).toBe(MANUAL_EMPTY_ANSWER_GUARD_MS);
-      expect([answerGuardMs(marked), answerGuardMs({ kind: 'skip' }), answerGuardMs({ kind: 'skipRest' })]).toEqual([600, 600, 600]);
+      expect([answerGuardMs(marked), answerGuardMs({ kind: 'skip' }), answerGuardMs({ kind: 'skipRest' })]).toEqual([
+        600, 600, 600,
+      ]);
       const c = createManualBlurController();
       const p = c.request(image, 1, 1);
       const id = c.current()!.id;
@@ -246,16 +262,18 @@ describe('R-SV-11: 手でぼかす画面', () => {
   });
 
   describe('手でぼかすための beforeEncode (確定した所だけを、元の大きさでぼかす)', () => {
-    const W = 64, H = 48;
+    const W = 64,
+      H = 48;
     /** 1px ごとの白黒の市松 (ぼけると平均に寄る) */
     function checkerCtx() {
       const data = new Uint8ClampedArray(W * H * 4);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const v = (x + y) % 2 ? 255 : 0;
-        const i = (y * W + x) * 4;
-        data[i] = data[i + 1] = data[i + 2] = v;
-        data[i + 3] = 255;
-      }
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const v = (x + y) % 2 ? 255 : 0;
+          const i = (y * W + x) * 4;
+          data[i] = data[i + 1] = data[i + 2] = v;
+          data[i + 3] = 255;
+        }
       const puts: Uint8ClampedArray[] = [];
       const ctx = {
         getImageData: () => ({ data, width: W, height: H }),
@@ -272,7 +290,10 @@ describe('R-SV-11: 手でぼかす画面', () => {
         if (closed) throw new Error('closed');
       };
       const p = createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), guard)(t.ctx, W, H);
-      const done = Promise.resolve(p).then(() => null, (e: unknown) => e);
+      const done = Promise.resolve(p).then(
+        () => null,
+        (e: unknown) => e,
+      );
       await Promise.resolve();
       if (guardAfter) closed = true;
       if (answer === 'cancel') c.cancelAll();
@@ -291,12 +312,13 @@ describe('R-SV-11: 手でぼかす画面', () => {
       expect(puts).toHaveLength(1);
       const out = puts[0];
       let changedInside = 0;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4;
-        const same = out[i] === original[i];
-        if (p7MaskAlpha(x + 0.5, y + 0.5, region) === 0) expect(same).toBe(true);
-        else if (!same) changedInside++;
-      }
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const same = out[i] === original[i];
+          if (p7MaskAlpha(x + 0.5, y + 0.5, region) === 0) expect(same).toBe(true);
+          else if (!same) changedInside++;
+        }
       expect(changedInside).toBeGreaterThan(300);
     });
 
@@ -330,9 +352,15 @@ describe('R-SV-11: 手でぼかす画面', () => {
     it('頼む前に画面が閉じていたら、頼まずに投げる', async () => {
       const c = createManualBlurController();
       const t = checkerCtx();
-      const err = await Promise.resolve(createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), () => {
-        throw new Error('closed');
-      })(t.ctx, W, H)).catch((e: unknown) => e);
+      const err = await Promise.resolve(
+        createManualBeforeEncode(
+          c,
+          () => ({ index: 1, total: 1 }),
+          () => {
+            throw new Error('closed');
+          },
+        )(t.ctx, W, H),
+      ).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(Error);
       expect(c.current()).toBeNull();
     });
@@ -343,10 +371,23 @@ describe('R-SV-11: 手でぼかす画面', () => {
         const c = createManualBlurController();
         const t = checkerCtx();
         const ctx = {
-          getImageData: broken === 'get' ? () => { throw new RangeError('Array buffer allocation failed'); } : t.ctx.getImageData,
-          putImageData: () => { throw new Error('injected failure'); },
+          getImageData:
+            broken === 'get'
+              ? () => {
+                  throw new RangeError('Array buffer allocation failed');
+                }
+              : t.ctx.getImageData,
+          putImageData: () => {
+            throw new Error('injected failure');
+          },
         } as unknown as CanvasRenderingContext2D;
-        const done = Promise.resolve(createManualBeforeEncode(c, () => ({ index: 1, total: 1 }), () => {})(ctx, W, H)).then(
+        const done = Promise.resolve(
+          createManualBeforeEncode(
+            c,
+            () => ({ index: 1, total: 1 }),
+            () => {},
+          )(ctx, W, H),
+        ).then(
           () => null,
           (e: unknown) => e,
         );
@@ -371,7 +412,14 @@ describe('R-SV-11: 手でぼかす画面', () => {
     it('押して離すと触れる (押した所)。少し動いても (どちらかの向きが 12 CSS px より短ければ) 触れる (任意 1)', () => {
       // 9 px 動いた触れ (レビュー 1 回目の任意 1 の形) も、斜めに 11 px も触れる
       expect(BOX_MIN_CSS_PX).toBe(12);
-      for (const [dx, dy] of [[0, 0], [9, 0], [9, 9], [11, -11], [3, 30], [BOX_MIN_CSS_PX - 1, 80]]) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [9, 0],
+        [9, 9],
+        [11, -11],
+        [3, 30],
+        [BOX_MIN_CSS_PX - 1, 80],
+      ]) {
         let s: GestureState = gestureDown(GESTURE_IDLE, pt(1, 100, 100));
         s = gestureMove(s, pt(1, 100 + dx, 100 + dy));
         const r = gestureUp(s, pt(1, 100 + dx, 100 + dy));
@@ -385,7 +433,13 @@ describe('R-SV-11: 手でぼかす画面', () => {
       s = gestureMove(s, pt(1, 120, 130));
       expect(s.drag).toMatchObject({ ax: 500, ay: 500, bx: 600, by: 650 });
       const r = gestureUp(s, pt(1, 100 - BOX_MIN_CSS_PX, 100 + BOX_MIN_CSS_PX));
-      expect(r.result).toEqual({ kind: 'box', ax: 500, ay: 500, bx: (100 - BOX_MIN_CSS_PX) * 5, by: (100 + BOX_MIN_CSS_PX) * 5 });
+      expect(r.result).toEqual({
+        kind: 'box',
+        ax: 500,
+        ay: 500,
+        bx: (100 - BOX_MIN_CSS_PX) * 5,
+        by: (100 + BOX_MIN_CSS_PX) * 5,
+      });
     });
 
     it('推奨 4: 指 2 本 (つまんで広げる・1 本を置いたままもう 1 本で触れる) では、何も置かない。すべて離れた後は、また 1 本で置ける', () => {

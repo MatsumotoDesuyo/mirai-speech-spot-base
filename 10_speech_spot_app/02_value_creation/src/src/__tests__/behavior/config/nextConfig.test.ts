@@ -51,7 +51,9 @@ async function headersFor(pathname: string) {
   return rules
     .filter((rule) => {
       if (rule.has || rule.missing) {
-        throw new Error(`headers() の規則 ${rule.source} に has・missing がある。この照らしは path だけを見るので、照らし方を足すこと`);
+        throw new Error(
+          `headers() の規則 ${rule.source} に has・missing がある。この照らしは path だけを見るので、照らし方を足すこと`,
+        );
       }
       const match = getPathMatch(rule.source, {
         strict: true,
@@ -94,9 +96,7 @@ describe('next.config の images.remotePatterns', () => {
     it('IMG-01: 許すのは、値の protocol・host・port の 1 件だけ', async () => {
       const { patterns } = await load('https://images.example.com');
 
-      expect(patterns).toEqual([
-        { protocol: 'https', hostname: 'images.example.com', port: '', pathname: '/**' },
-      ]);
+      expect(patterns).toEqual([{ protocol: 'https', hostname: 'images.example.com', port: '', pathname: '/**' }]);
     });
   });
 
@@ -155,10 +155,7 @@ describe('next.config の headers (画像の最適化の応答の検索の除外
     ['/api/health'],
     ['/_next/static/chunks/x.js'],
     ['/_next/images'],
-  ])(
-    'IMG-04: %s には見出しを付けない',
-    async (pathname) => {
-      expect(await headersFor(pathname)).toEqual([]);
-    }
-  );
+  ])('IMG-04: %s には見出しを付けない', async (pathname) => {
+    expect(await headersFor(pathname)).toEqual([]);
+  });
 });

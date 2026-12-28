@@ -21,7 +21,13 @@ export class ApiKeyValue {
     return createHash('sha256').update(rawKey).digest('hex');
   }
 
-  get rawKey(): string { return this._rawKey; }
-  get hash(): string { return this._hash; }
-  get prefix(): string { return this._prefix; }
+  get rawKey(): string {
+    return this._rawKey;
+  }
+  get hash(): string {
+    return this._hash;
+  }
+  get prefix(): string {
+    return this._prefix;
+  }
 }

@@ -58,9 +58,7 @@ export interface ManualBlurRequest extends ManualBlurNumber {
 }
 
 export type ManualBlurAnswer =
-  | { kind: 'apply'; regions: readonly BlurRegion[] }
-  | { kind: 'skip' }
-  | { kind: 'skipRest' };
+  { kind: 'apply'; regions: readonly BlurRegion[] } | { kind: 'skip' } | { kind: 'skipRest' };
 
 /** 画面が閉じた・新しい中身になったので、頼みを止めた (画面には出さない) */
 export class ManualBlurCancelled extends Error {

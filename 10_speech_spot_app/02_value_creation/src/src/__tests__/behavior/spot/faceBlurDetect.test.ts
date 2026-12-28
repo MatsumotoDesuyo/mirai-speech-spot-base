@@ -29,7 +29,11 @@ const APP_ROOT = path.resolve(__dirname, '../../../..');
 const PUBLIC_DIR = path.join(APP_ROOT, 'public');
 
 /** 入力 inW×inH の YuNet の出力を作る。hits は [stride, row, col, cls, obj, [dx, dy, lw, lh]] */
-function makeOutputs(inW: number, inH: number, hits: [number, number, number, number, number, number[]][]): YunetOutputs {
+function makeOutputs(
+  inW: number,
+  inH: number,
+  hits: [number, number, number, number, number, number[]][],
+): YunetOutputs {
   const out: Record<string, { data: Float32Array }> = {};
   for (const st of [8, 16, 32]) {
     const n = (inW / st) * (inH / st);
@@ -59,7 +63,8 @@ describe('R-SV-11: 顔の検出 (YuNet)', () => {
 
   describe('入力 (画素 → モデルの入力)', () => {
     it('縦横を 32 の倍数に詰め、BGR の順の面に並べ、値は 0〜255 のまま、詰めた所は 0', () => {
-      const W = 33, H = 20;
+      const W = 33,
+        H = 20;
       const px = new Uint8ClampedArray(W * H * 4);
       for (let i = 0; i < W * H; i++) {
         px[i * 4] = 10; // R
@@ -105,7 +110,9 @@ describe('R-SV-11: 顔の検出 (YuNet)', () => {
       const faces = decodeYunet(out, 64, 64).sort((a, b) => a.x0 - b.x0);
       expect(faces).toHaveLength(2);
       // stride 32 の (1, 0): 中心 (16, 48)、96×96
-      expect([faces[0].x0, faces[0].y0, faces[0].x1, faces[0].y1].map((v) => Math.round(v) + 0)).toEqual([-32, 0, 64, 96]);
+      expect([faces[0].x0, faces[0].y0, faces[0].x1, faces[0].y1].map((v) => Math.round(v) + 0)).toEqual([
+        -32, 0, 64, 96,
+      ]);
       // stride 16 の (1, 2): 中心 (32, 16)、16×16
       expect([faces[1].x0, faces[1].y0, faces[1].x1, faces[1].y1].map((v) => Math.round(v))).toEqual([24, 8, 40, 24]);
     });
@@ -190,12 +197,17 @@ describe('R-SV-11: 顔の検出 (YuNet)', () => {
       ort.env.logLevel = 'error';
       const session = await ort.InferenceSession.create(readFileSync(modelFile));
       expect(session.inputNames).toEqual(['input']);
-      const W = 96, H = 70; // 詰めて 96×96
+      const W = 96,
+        H = 70; // 詰めて 96×96
       const px = new Uint8ClampedArray(W * H * 4);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4;
-        px[i] = 90 + (x % 7); px[i + 1] = 120; px[i + 2] = 150 + (y % 5); px[i + 3] = 255; // なだらかな模様
-      }
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          px[i] = 90 + (x % 7);
+          px[i + 1] = 120;
+          px[i + 2] = 150 + (y % 5);
+          px[i + 3] = 255; // なだらかな模様
+        }
       const inp = toYunetInput(px, W, H);
       const out = await session.run({ input: new ort.Tensor('float32', inp.data, [1, 3, inp.height, inp.width]) });
       for (const st of [8, 16, 32]) {

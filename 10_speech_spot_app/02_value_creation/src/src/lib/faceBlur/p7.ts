@@ -101,14 +101,22 @@ function boxHorizontal(src: Float32Array, dst: Float32Array, width: number, heig
 }
 
 /** 縦の箱ぼかし (半径 r。色の 3 つ)。行ごとに進み、列ごと・色ごとの足しの値を acc (幅 × 3) に持つ */
-function boxVertical(src: Float32Array, dst: Float32Array, width: number, height: number, r: number, acc: Float64Array): void {
+function boxVertical(
+  src: Float32Array,
+  dst: Float32Array,
+  width: number,
+  height: number,
+  r: number,
+  acc: Float64Array,
+): void {
   const inv = 1 / (2 * r + 1);
   const rowStride = width * 4;
   acc.fill(0);
   for (let i = -r - 1; i < r; i++) {
     const row = clampIndex(i, height) * rowStride;
     for (let x = 0; x < width; x++) {
-      const s = row + x * 4, a = x * 3;
+      const s = row + x * 4,
+        a = x * 3;
       acc[a] += src[s];
       acc[a + 1] += src[s + 1];
       acc[a + 2] += src[s + 2];
@@ -119,7 +127,8 @@ function boxVertical(src: Float32Array, dst: Float32Array, width: number, height
     const rb = clampIndex(y - r - 1, height) * rowStride;
     const out = y * rowStride;
     for (let x = 0; x < width; x++) {
-      const k = x * 4, a = x * 3;
+      const k = x * 4,
+        a = x * 3;
       acc[a] += src[ra + k] - src[rb + k];
       dst[out + k] = acc[a] * inv;
       acc[a + 1] += src[ra + k + 1] - src[rb + k + 1];
@@ -131,7 +140,13 @@ function boxVertical(src: Float32Array, dst: Float32Array, width: number, height
 }
 
 /** 横のガウスの重みの畳み込み (色の 3 つ)。前の kernelLine と同じ順で足す */
-function kernelHorizontal(src: Float32Array, dst: Float32Array, width: number, height: number, kernel: Float32Array): void {
+function kernelHorizontal(
+  src: Float32Array,
+  dst: Float32Array,
+  width: number,
+  height: number,
+  kernel: Float32Array,
+): void {
   const r = (kernel.length - 1) / 2;
   for (let y = 0; y < height; y++) {
     for (let c = 0; c < 3; c++) {
@@ -146,7 +161,14 @@ function kernelHorizontal(src: Float32Array, dst: Float32Array, width: number, h
 }
 
 /** 縦のガウスの重みの畳み込み (色の 3 つ)。行ごとに、重みの順 (k の小さい方から) で、列ごとの足しの値を acc に持つ */
-function kernelVertical(src: Float32Array, dst: Float32Array, width: number, height: number, kernel: Float32Array, acc: Float64Array): void {
+function kernelVertical(
+  src: Float32Array,
+  dst: Float32Array,
+  width: number,
+  height: number,
+  kernel: Float32Array,
+  acc: Float64Array,
+): void {
   const r = (kernel.length - 1) / 2;
   const rowStride = width * 4;
   for (let y = 0; y < height; y++) {
@@ -155,7 +177,8 @@ function kernelVertical(src: Float32Array, dst: Float32Array, width: number, hei
       const w = kernel[k + r];
       const row = clampIndex(y + k, height) * rowStride;
       for (let x = 0; x < width; x++) {
-        const s = row + x * 4, a = x * 3;
+        const s = row + x * 4,
+          a = x * 3;
         acc[a] += w * src[s];
         acc[a + 1] += w * src[s + 1];
         acc[a + 2] += w * src[s + 2];
@@ -163,7 +186,8 @@ function kernelVertical(src: Float32Array, dst: Float32Array, width: number, hei
     }
     const out = y * rowStride;
     for (let x = 0; x < width; x++) {
-      const k = out + x * 4, a = x * 3;
+      const k = out + x * 4,
+        a = x * 3;
       dst[k] = acc[a];
       dst[k + 1] = acc[a + 1];
       dst[k + 2] = acc[a + 2];
@@ -207,7 +231,12 @@ export function gaussianBlurRgba(buf: Float32Array, width: number, height: numbe
  * 画素 (RGBA、幅 width、高さ height) の上の各範囲に P7 を当てる (その場で書き換える)。
  * 大きさの無い範囲・数でない範囲・画像の外の範囲は飛ばす。画像の端にかかる範囲は、画像の中だけを塗る
  */
-export function applyP7(pixels: Uint8ClampedArray, width: number, height: number, regions: readonly BlurRegion[]): void {
+export function applyP7(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  regions: readonly BlurRegion[],
+): void {
   for (const r of regions) {
     if (!isUsable(r)) continue;
     const { grow } = shapeOf(r);

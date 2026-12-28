@@ -18,5 +18,9 @@ export interface IApiAccessLogRepository {
    * 同じ鍵の呼び出しは 1 本ずつに並べる。同時に呼ばれても、今日の 200 の記録は limit を超えない。
    * 記録を書けなかったときは、何も残さず (取引を取り消して) AccessLogWriteError を投げる。記録の無い success は返さない (#119)。
    */
-  recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome>;
+  recordWithinDailyLimit(data: {
+    apiKeyId: string;
+    ipAddress: string | null;
+    limit: number;
+  }): Promise<DailyLimitOutcome>;
 }

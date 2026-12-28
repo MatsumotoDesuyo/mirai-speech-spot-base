@@ -10,7 +10,8 @@ export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 /** 公開の URL の key の形 (今ある画像の key は、英数字と . _ - だけ。ImagePublicUrl.ts の注) */
 export const OLD_KEY_RE = /^spots\/\d{13}-[A-Za-z0-9._-]+$/;
 /** 新しい key の形 (新しく上がる画像と同じ: spots/<時刻>-<乱数の名>.jpg。乱数の名は compressImage が付ける) */
-export const NEW_KEY_RE = /^spots\/\d{13}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\.jpg$/;
+export const NEW_KEY_RE =
+  /^spots\/\d{13}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\.jpg$/;
 
 /** 公開の一覧 (/api/spots の応答) から、1 枚に 1 行の台帳を作る。並びは spot の id の順、spot の中は画像の並びの順 */
 export function buildManifest(spots) {

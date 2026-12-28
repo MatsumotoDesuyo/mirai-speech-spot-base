@@ -1,10 +1,7 @@
-import path from "node:path";
-import type { NextConfig } from "next";
+import path from 'node:path';
+import type { NextConfig } from 'next';
 
-type RemotePattern = Exclude<
-  NonNullable<NonNullable<NextConfig["images"]>["remotePatterns"]>[number],
-  URL
->;
+type RemotePattern = Exclude<NonNullable<NonNullable<NextConfig['images']>['remotePatterns']>[number], URL>;
 
 // 画像の最適化 (next/image の /_next/image) が取りに行ってよい host を、画像の公開の URL
 // (NEXT_PUBLIC_R2_PUBLIC_URL。上がる画像の URL も src/lib/r2/client.ts の getPublicUrl がこの値で作る) の 1 つだけにする (#61)。
@@ -14,7 +11,7 @@ type RemotePattern = Exclude<
 //   new URL() は host の * などを通すため (値が https://** だと、どの host も許してしまう)。
 // - path では絞らない (値に path や末尾の / があっても、getPublicUrl の出す URL が当たる)。
 function imageRemotePatterns(publicUrl: string | undefined): RemotePattern[] {
-  const name = "NEXT_PUBLIC_R2_PUBLIC_URL";
+  const name = 'NEXT_PUBLIC_R2_PUBLIC_URL';
   if (!publicUrl) {
     throw new Error(`${name} (画像の公開の URL) が設定されていません。例: https://images.example.com`);
   }
@@ -24,14 +21,14 @@ function imageRemotePatterns(publicUrl: string | undefined): RemotePattern[] {
   } catch {
     throw new Error(`${name} (画像の公開の URL) が URL の形ではありません。例: https://images.example.com`);
   }
-  const protocol = url.protocol.replace(/:$/, "");
-  if (protocol !== "http" && protocol !== "https") {
+  const protocol = url.protocol.replace(/:$/, '');
+  if (protocol !== 'http' && protocol !== 'https') {
     throw new Error(`${name} (画像の公開の URL) は http か https の URL にしてください。`);
   }
   if (/[*?[\]{}()!@+|^,\\]/.test(url.hostname)) {
     throw new Error(`${name} (画像の公開の URL) の host に、使えない字 (* などの glob の字) があります。`);
   }
-  return [{ protocol, hostname: url.hostname, port: url.port, pathname: "/**" }];
+  return [{ protocol, hostname: url.hostname, port: url.port, pathname: '/**' }];
 }
 
 const nextConfig: NextConfig = {

@@ -38,24 +38,33 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
   });
 
   it('投稿 → 地図の一覧 → 編集 → 削除 → もう一度の削除は拒む。履歴は INSERT・UPDATE・DELETE の 3 行', async () => {
-    const created = await createSpot(buildSpotFormData({
-      ...VALID_SPOT_DATA,
-      imageUrls: ['https://r2.example.com/spots/1764400000000-a.jpg'],
-    }));
+    const created = await createSpot(
+      buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        imageUrls: ['https://r2.example.com/spots/1764400000000-a.jpg'],
+      }),
+    );
     expect(created.success).toBe(true);
     const id = created.data!.id;
 
     const listed = await (await mapRoute.GET()).json();
     expect(listed).toHaveLength(1);
-    expect(listed[0]).toMatchObject({ id, title: 'テスト演説スポット', best_time: [8, 10, 14], audience_attributes: ['主婦', '学生', 'ファミリー'] });
+    expect(listed[0]).toMatchObject({
+      id,
+      title: 'テスト演説スポット',
+      best_time: [8, 10, 14],
+      audience_attributes: ['主婦', '学生', 'ファミリー'],
+    });
 
-    const updated = await updateSpot(buildSpotFormData({
-      ...VALID_SPOT_DATA,
-      spotId: id,
-      title: '更新後',
-      existingImages: ['https://r2.example.com/spots/1764400000000-a.jpg'],
-      imageUrls: ['https://r2.example.com/spots/1764400000001-b.jpg'],
-    }));
+    const updated = await updateSpot(
+      buildSpotFormData({
+        ...VALID_SPOT_DATA,
+        spotId: id,
+        title: '更新後',
+        existingImages: ['https://r2.example.com/spots/1764400000000-a.jpg'],
+        imageUrls: ['https://r2.example.com/spots/1764400000001-b.jpg'],
+      }),
+    );
     expect(updated).toEqual({ success: true, data: { id } });
     const afterUpdate = await (await mapRoute.GET()).json();
     expect(afterUpdate[0].title).toBe('更新後');
@@ -65,7 +74,10 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
     expect(await (await mapRoute.GET()).json()).toEqual([]);
     // もう消した id は、見つからないとして拒む。DB は変わらない (UC-DS-E02。#107)
-    expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: false, error: '指定されたスポットが見つかりません' });
+    expect(await deleteSpot(id, 'test-admin-password')).toEqual({
+      success: false,
+      error: '指定されたスポットが見つかりません',
+    });
 
     const history = await rows<RowDataPacket>('SELECT operation FROM spot_history ORDER BY created_at, operation');
     expect(history.map((r) => r.operation).sort()).toEqual(['DELETE', 'INSERT', 'UPDATE']);
@@ -80,7 +92,9 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
       const id = created.data!.id;
       expect(await deleteSpot(id, 'test-admin-password')).toEqual({ success: true });
 
-      const updated = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '更新後', existingImages: [image] }));
+      const updated = await updateSpot(
+        buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '更新後', existingImages: [image] }),
+      );
 
       expect(updated).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
       expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
@@ -101,12 +115,16 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
       const id = created.data!.id;
 
       // 1 人目が b を外して保存する
-      expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '1 人目', existingImages: [a] }))).toEqual({
+      expect(
+        await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '1 人目', existingImages: [a] })),
+      ).toEqual({
         success: true,
         data: { id },
       });
       // 2 人目は、b が外される前に開いた画面のまま保存する
-      const stale = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [a, b] }));
+      const stale = await updateSpot(
+        buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [a, b] }),
+      );
 
       expect(stale).toEqual({
         success: false,
@@ -122,7 +140,11 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
       // その一覧の行で開く。編集の画面の初めの値 (initialFormValues) の画像を今ある画像として送ると、保存できる (#123 のレビュー 1 回目の必須 1)
       const reopened = initialFormValues(listed.find((s: Spot) => s.id === id));
       expect(reopened.images).toEqual([a]);
-      expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [...reopened.images] }))).toEqual({
+      expect(
+        await updateSpot(
+          buildSpotFormData({ ...VALID_SPOT_DATA, spotId: id, title: '2 人目', existingImages: [...reopened.images] }),
+        ),
+      ).toEqual({
         success: true,
         data: { id },
       });
@@ -133,7 +155,9 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
   });
 
   it('画像の公開の URL の下に無い画像は、DB に届かずに拒まれる (R-SV-09)', async () => {
-    const result = await createSpot(buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://images.example.org/x.jpg'] }));
+    const result = await createSpot(
+      buildSpotFormData({ ...VALID_SPOT_DATA, imageUrls: ['https://images.example.org/x.jpg'] }),
+    );
 
     expect(result).toEqual({ success: false, error: '画像の URL が正しくありません' });
     expect(await rows<RowDataPacket>('SELECT id FROM spots')).toHaveLength(0);
@@ -146,9 +170,11 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(created.success).toBe(true);
     const rawKey = created.data!.api_key;
 
-    const ok = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', {
-      headers: { 'X-API-Key': rawKey, 'X-Forwarded-For': '203.0.113.7, 10.0.0.1' },
-    }));
+    const ok = await apiRoute.GET(
+      new NextRequest('http://localhost/api/v1/spots', {
+        headers: { 'X-API-Key': rawKey, 'X-Forwarded-For': '203.0.113.7, 10.0.0.1' },
+      }),
+    );
     expect(ok.status).toBe(200);
     const body = await ok.json();
     expect(body.type).toBe('FeatureCollection');
@@ -163,10 +189,14 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(listed.data![0]).toMatchObject({ app_name: '外のアプリ', is_active: true, today_access_count: 1 });
 
     expect(await toggleApiKey(listed.data![0].id, false, 'test-api-admin-passcode')).toEqual({ success: true });
-    const disabled = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': rawKey } }));
+    const disabled = await apiRoute.GET(
+      new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': rawKey } }),
+    );
     expect(disabled.status).toBe(403);
 
-    const unknown = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': 'mssb_unknown' } }));
+    const unknown = await apiRoute.GET(
+      new NextRequest('http://localhost/api/v1/spots', { headers: { 'X-API-Key': 'mssb_unknown' } }),
+    );
     expect(unknown.status).toBe(401);
   });
 
@@ -193,19 +223,29 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
     expect(older.success && newer.success).toBe(true);
 
     const created = await createApiKey('外のアプリ', 'test-api-admin-passcode');
-    const response = await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', {
-      headers: { 'X-API-Key': created.data!.api_key },
-    }));
+    const response = await apiRoute.GET(
+      new NextRequest('http://localhost/api/v1/spots', {
+        headers: { 'X-API-Key': created.data!.api_key },
+      }),
+    );
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual([older.data!.id, newer.data!.id]);
+    expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual([
+      older.data!.id,
+      newer.data!.id,
+    ]);
     expect(body.metadata.total_count).toBe(2);
-    expect(body.features[0].properties).toMatchObject({ best_time: [8, 10, 14], audience_attributes: ['主婦', '学生', 'ファミリー'] });
+    expect(body.features[0].properties).toMatchObject({
+      best_time: [8, 10, 14],
+      audience_attributes: ['主婦', '学生', 'ファミリー'],
+    });
 
     const logs = await rows<RowDataPacket>('SELECT response_status FROM api_access_logs');
     expect(logs).toEqual([expect.objectContaining({ response_status: 200 })]);
 
-    const lines = consoleError.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('api-v1-spots-invalid-rows'));
+    const lines = consoleError.mock.calls
+      .map((call) => call.join(' '))
+      .filter((line) => line.includes('api-v1-spots-invalid-rows'));
     expect(lines).toEqual([
       '[GET /api/v1/spots] 保存の検査に通らない行を飛ばした (api-v1-spots-invalid-rows): 3 件 / 全 5 件。' +
         `規則: R-SV-04=1, R-SV-05=1, R-SV-06=1。id: ${invalid.map((spot) => spot.id).join(', ')}`,
@@ -223,7 +263,12 @@ describe.skipIf(!hasTestDb)('Server Action と route (結合、MySQL)', () => {
       expect((await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers }))).status).toBe(200);
     }
     expect((await apiRoute.GET(new NextRequest('http://localhost/api/v1/spots', { headers }))).status).toBe(429);
-    const counts = await rows<RowDataPacket>('SELECT response_status AS s, COUNT(*) AS n FROM api_access_logs GROUP BY response_status ORDER BY s');
-    expect(counts.map((r) => [r.s, Number(r.n)])).toEqual([[200, 10], [429, 1]]);
+    const counts = await rows<RowDataPacket>(
+      'SELECT response_status AS s, COUNT(*) AS n FROM api_access_logs GROUP BY response_status ORDER BY s',
+    );
+    expect(counts.map((r) => [r.s, Number(r.n)])).toEqual([
+      [200, 10],
+      [429, 1],
+    ]);
   });
 });

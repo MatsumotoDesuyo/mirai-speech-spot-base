@@ -11,9 +11,34 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { inputFile, loadState, manifestPath, readManifest, recordRegionsSha, regionsFromBoxes, regionsSha } from '../../tools/existing-images/lib/ledger.mjs';
-import { approvalDigest, classifySpots, compareRuns, itemsFor, keyDetailDigest, planBatch, publicBase, recordsDigest } from './lib/batch.mjs';
-import { cleanMessage, clientFromEnv, deleteVerified, headObject, md5Hex, objectMatches, putVerified } from './lib/r2.mjs';
+import {
+  inputFile,
+  loadState,
+  manifestPath,
+  readManifest,
+  recordRegionsSha,
+  regionsFromBoxes,
+  regionsSha,
+} from '../../tools/existing-images/lib/ledger.mjs';
+import {
+  approvalDigest,
+  classifySpots,
+  compareRuns,
+  itemsFor,
+  keyDetailDigest,
+  planBatch,
+  publicBase,
+  recordsDigest,
+} from './lib/batch.mjs';
+import {
+  cleanMessage,
+  clientFromEnv,
+  deleteVerified,
+  headObject,
+  md5Hex,
+  objectMatches,
+  putVerified,
+} from './lib/r2.mjs';
 import { batchSql, verifySql } from './lib/sql.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -46,7 +71,10 @@ function writeAtomic(file, data) {
 
 function append(work, stage, record) {
   mkdirSync(path.join(work, 'state'), { recursive: true });
-  appendFileSync(path.join(work, 'state', `${stage}.jsonl`), JSON.stringify({ ...record, at: new Date().toISOString() }) + '\n');
+  appendFileSync(
+    path.join(work, 'state', `${stage}.jsonl`),
+    JSON.stringify({ ...record, at: new Date().toISOString() }) + '\n',
+  );
 }
 
 const manifestSha = (work) => sha256(readFileSync(manifestPath(work)));
@@ -73,7 +101,13 @@ function gate(work, ns) {
   if (manifestSha(work) !== cmp.manifestSha256) throw new Error('照らしの後に台帳が変わった (compare をやり直す)');
   const rows = readManifest(work);
   const records = loadState(work, 'process');
-  if (recordsDigest(records, rows.map((r) => r.n)) !== cmp.recordsDigest) throw new Error('照らしの後に記録が変わった (compare をやり直す)');
+  if (
+    recordsDigest(
+      records,
+      rows.map((r) => r.n),
+    ) !== cmp.recordsDigest
+  )
+    throw new Error('照らしの後に記録が変わった (compare をやり直す)');
   for (const n of ns) {
     const rec = records.get(n);
     const out = path.join(work, 'out', `${n}.jpg`);
@@ -102,7 +136,10 @@ function batchKeys(work, batch, records) {
 /** 公開の一覧を 1 回 GET して、回の spot を見分ける (値は出さない) */
 async function readPublic(work, batch, records, origin) {
   if (!/^https?:\/\/[^/]+\/?$/.test(origin)) throw new Error('--origin はアプリの origin (http(s)://ホスト) の形');
-  const res = await fetch(new URL('/api/spots', origin), { headers: { Accept: 'application/json' }, redirect: 'error' });
+  const res = await fetch(new URL('/api/spots', origin), {
+    headers: { Accept: 'application/json' },
+    redirect: 'error',
+  });
   if (!res.ok) throw new Error(`公開の一覧の GET が ${res.status}`);
   const spots = await res.json();
   const items = itemsFor(readManifest(work), records, batch.spotIds);
@@ -122,7 +159,8 @@ function cmdCompare(opts) {
   const reviewed = path.resolve(need(opts, 'reviewed'));
   const commit = need(opts, 'commit');
   const rows = readManifest(work);
-  if (readFileSync(manifestPath(work), 'utf8') !== readFileSync(manifestPath(reviewed), 'utf8')) throw new Error('台帳が違う');
+  if (readFileSync(manifestPath(work), 'utf8') !== readFileSync(manifestPath(reviewed), 'utf8'))
+    throw new Error('台帳が違う');
   const rebuilt = loadState(work, 'process');
   const r = compareRuns({ rows, reviewed: loadState(reviewed, 'process'), rebuilt, commit });
   let filesSame = 0;
@@ -133,9 +171,22 @@ function cmdCompare(opts) {
   }
   const ok = r.ok && filesSame === rows.length;
   const out = {
-    ok, commit, compared: r.compared, sameBytes: r.sameBytes, filesSame, missing: r.missing.length, differ: r.differ.length,
-    keyDiff: r.keyDiff.length, manualDiff: r.manualDiff.length, versionBad: r.versionBad.length,
-    recordsDigest: recordsDigest(rebuilt, rows.map((x) => x.n)), manifestSha256: manifestSha(work), at: new Date().toISOString(),
+    ok,
+    commit,
+    compared: r.compared,
+    sameBytes: r.sameBytes,
+    filesSame,
+    missing: r.missing.length,
+    differ: r.differ.length,
+    keyDiff: r.keyDiff.length,
+    manualDiff: r.manualDiff.length,
+    versionBad: r.versionBad.length,
+    recordsDigest: recordsDigest(
+      rebuilt,
+      rows.map((x) => x.n),
+    ),
+    manifestSha256: manifestSha(work),
+    at: new Date().toISOString(),
   };
   writeAtomic(path.join(work, 'state', 'compare.json'), JSON.stringify(out, null, 1));
   console.log(JSON.stringify(out, null, 1));
@@ -154,11 +205,15 @@ function cmdPlan(opts) {
   let spotIds;
   if (opts['spots-file']) {
     // 止まった回の一部の spot だけをやり直すとき (diff が書く並び)。ほかの回に入っている spot は --redo のときだけ受ける
-    const list = readFileSync(path.resolve(opts['spots-file']), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
+    const list = readFileSync(path.resolve(opts['spots-file']), 'utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
     const known = new Set(rows.map((r) => r.spotId));
     for (const id of list) {
       if (!SPOT_ID_RE.test(id) || !known.has(id)) throw new Error('spot の並びに、台帳に無い spot か形の違う行がある');
-      if (taken.includes(id) && opts.redo !== true) throw new Error('ほかの回に入っている spot がある (やり直すなら --redo)');
+      if (taken.includes(id) && opts.redo !== true)
+        throw new Error('ほかの回に入っている spot がある (やり直すなら --redo)');
     }
     spotIds = [...new Set(list)];
   } else {
@@ -166,9 +221,27 @@ function cmdPlan(opts) {
   }
   if (spotIds.length === 0) throw new Error('回に入る spot が無い (どの spot も、もうほかの回にある)');
   const set = new Set(spotIds);
-  const ns = rows.filter((r) => set.has(r.spotId)).map((r) => r.n).sort((a, b) => a - b);
+  const ns = rows
+    .filter((r) => set.has(r.spotId))
+    .map((r) => r.n)
+    .sort((a, b) => a - b);
   gate(work, ns);
-  writeAtomic(path.join(work, 'batches', `${name}.json`), JSON.stringify({ batch: name, spotIds, ns, spots: spotIds.length, images: ns.length, redo: opts.redo === true, at: new Date().toISOString() }, null, 1));
+  writeAtomic(
+    path.join(work, 'batches', `${name}.json`),
+    JSON.stringify(
+      {
+        batch: name,
+        spotIds,
+        ns,
+        spots: spotIds.length,
+        images: ns.length,
+        redo: opts.redo === true,
+        at: new Date().toISOString(),
+      },
+      null,
+      1,
+    ),
+  );
   writeAtomic(path.join(work, 'batches', 'index.txt'), [...names, name].join('\n') + '\n');
   log(`回 ${name}: spot ${spotIds.length}、画像 ${ns.length}`);
 }
@@ -192,8 +265,27 @@ function cmdSql(opts) {
     writeAtomic(f, text);
     out.files[k] = { file: path.basename(f), bytes: Buffer.byteLength(text), sha256: sha256(text) };
   }
-  out.expectBefore = { batch_spots: fwd.spots, batch_images_total: fwd.images, batch_images_new: 0, batch_images_old: fwd.images, old_in_spots: fwd.images, new_in_history: 0, new_in_history_all: 0, old_in_history_all: 'old_in_history と同じ (多ければ PM に返す)' };
-  out.expectAfter = { batch_spots: fwd.spots, batch_images_total: fwd.images, batch_images_new: fwd.images, batch_images_old: 0, old_in_spots: 0, old_in_history: fwd.images, new_in_history: 'old_in_history の流す前の数', old_in_history_all: 'old_in_history と同じ (多ければ PM に返す)', new_in_history_all: 'new_in_history と同じ' };
+  out.expectBefore = {
+    batch_spots: fwd.spots,
+    batch_images_total: fwd.images,
+    batch_images_new: 0,
+    batch_images_old: fwd.images,
+    old_in_spots: fwd.images,
+    new_in_history: 0,
+    new_in_history_all: 0,
+    old_in_history_all: 'old_in_history と同じ (多ければ PM に返す)',
+  };
+  out.expectAfter = {
+    batch_spots: fwd.spots,
+    batch_images_total: fwd.images,
+    batch_images_new: fwd.images,
+    batch_images_old: 0,
+    old_in_spots: 0,
+    old_in_history: fwd.images,
+    new_in_history: 'old_in_history の流す前の数',
+    old_in_history_all: 'old_in_history と同じ (多ければ PM に返す)',
+    new_in_history_all: 'new_in_history と同じ',
+  };
   writeAtomic(path.join(outDir, `${name}.summary.json`), JSON.stringify(out, null, 1));
   console.log(JSON.stringify(out, null, 1));
 }
@@ -238,7 +330,10 @@ async function cmdCheckPublic(opts) {
       if (res.status !== 200) r.wrongStatus++;
       else if (type !== 'image/jpeg') r.wrongType++;
       else if (sha256(body) !== records.get(n).sha256) r.wrongHash++;
-      else { r.ok++; continue; }
+      else {
+        r.ok++;
+        continue;
+      }
     } catch {
       r.wrongStatus++;
     }
@@ -255,9 +350,22 @@ async function cmdDiff(opts) {
   const { records } = gate(work, batch.ns);
   const p = await readPublic(work, batch, records, need(opts, 'origin'));
   for (const [k, list] of Object.entries(p.state)) {
-    writeAtomic(path.join(work, 'batches', `${batch.batch}.diff.${k}.txt`), list.join('\n') + (list.length ? '\n' : ''));
+    writeAtomic(
+      path.join(work, 'batches', `${batch.batch}.diff.${k}.txt`),
+      list.join('\n') + (list.length ? '\n' : ''),
+    );
   }
-  console.log(JSON.stringify({ batch: batch.batch, new: p.state.new.length, old: p.state.old.length, other: p.state.other.length, missing: p.state.missing.length, oldRefs: p.oldRefs, newRefs: p.newRefs }));
+  console.log(
+    JSON.stringify({
+      batch: batch.batch,
+      new: p.state.new.length,
+      old: p.state.old.length,
+      other: p.state.other.length,
+      missing: p.state.missing.length,
+      oldRefs: p.oldRefs,
+      newRefs: p.newRefs,
+    }),
+  );
 }
 
 // --- keys: 回の古い key・新しい key の並びを作業のフォルダに書き、数・大きさの和・承認の照合の hash (confirm) を出す。
@@ -288,11 +396,18 @@ function cmdKeys(opts) {
     const outBuf = existsSync(outPath) ? readFileSync(outPath) : null;
     if (!outBuf || outBuf.length !== rec.size || sha256(outBuf) !== rec.sha256) outBad++;
   }
-  if (inBad || outBad) throw new Error(`元の画像か出力のファイルが、記録と違う (元の画像 ${inBad} 枚・出力 ${outBad} 枚)。どのファイルも書かない`);
+  if (inBad || outBad)
+    throw new Error(
+      `元の画像か出力のファイルが、記録と違う (元の画像 ${inBad} 枚・出力 ${outBad} 枚)。どのファイルも書かない`,
+    );
   // 先に両方の detail を作る (記録の欠けがあれば、どのファイルも書かずに止まる)
   const detail = {
-    old: keyDetailDigest(k.rows.map((r) => ({ key: r.oldKey, size: fetched.get(r.n)?.size, sha256: fetched.get(r.n)?.sha256 }))),
-    new: keyDetailDigest(k.rows.map((r) => ({ key: records.get(r.n).key, size: records.get(r.n).size, sha256: records.get(r.n).sha256 }))),
+    old: keyDetailDigest(
+      k.rows.map((r) => ({ key: r.oldKey, size: fetched.get(r.n)?.size, sha256: fetched.get(r.n)?.sha256 })),
+    ),
+    new: keyDetailDigest(
+      k.rows.map((r) => ({ key: records.get(r.n).key, size: records.get(r.n).size, sha256: records.get(r.n).sha256 })),
+    ),
   };
   const out = { batch: batch.batch };
   for (const kind of ['old', 'new']) {
@@ -300,7 +415,14 @@ function cmdKeys(opts) {
     const f = path.join(work, 'batches', `${batch.batch}.${kind}-keys.txt`);
     writeAtomic(f, d.text);
     writeAtomic(path.join(work, 'batches', `${batch.batch}.${kind}-keys.detail.tsv`), detail[kind].text);
-    out[kind] = { count: d.count, bytes: bytes[kind], keysSha256: d.keysSha256, manifestSha256: d.manifestSha256, confirm: d.confirm, detailSha256: detail[kind].sha256 };
+    out[kind] = {
+      count: d.count,
+      bytes: bytes[kind],
+      keysSha256: d.keysSha256,
+      manifestSha256: d.manifestSha256,
+      confirm: d.confirm,
+      detailSha256: detail[kind].sha256,
+    };
   }
   console.log(JSON.stringify(out, null, 1));
 }
@@ -308,7 +430,16 @@ function cmdKeys(opts) {
 /** 消す・上げ直すの前の照合。--confirm が承認された hash と違えば、置き場に何も送らずに止まる (dry-run の印を出す) */
 function confirmOrStop(opts, d, what) {
   if (opts.confirm !== d.confirm) {
-    console.log(JSON.stringify({ dryRun: true, what, kind: d.kind, count: d.count, confirm: d.confirm, note: '動かすには --confirm <この confirm>' }));
+    console.log(
+      JSON.stringify({
+        dryRun: true,
+        what,
+        kind: d.kind,
+        count: d.count,
+        confirm: d.confirm,
+        note: '動かすには --confirm <この confirm>',
+      }),
+    );
     if (opts.confirm) process.exitCode = 3;
     return false;
   }
@@ -326,7 +457,9 @@ async function cmdDelete(opts) {
   // 直前の読み 1: 公開の一覧で、回の spot が全部新しい並びで、古い URL を指す画像が 0
   const p = await readPublic(work, batch, records, origin);
   if (p.oldRefs !== 0 || p.state.new.length !== batch.spotIds.length) {
-    throw new Error(`公開の一覧が、まだ新しい並びになっていない (古い URL ${p.oldRefs}、新しい並びの spot ${p.state.new.length}/${batch.spotIds.length})。消さない`);
+    throw new Error(
+      `公開の一覧が、まだ新しい並びになっていない (古い URL ${p.oldRefs}、新しい並びの spot ${p.state.new.length}/${batch.spotIds.length})。消さない`,
+    );
   }
   // 直前の読み 2: 新しい object が全部あり、大きさと md5 が出力と同じ
   const r2 = openR2();
@@ -392,7 +525,10 @@ async function cmdDeleteNew(opts) {
   if (!confirmOrStop(opts, k.new, 'delete-new')) return;
   const p = await readPublic(work, batch, records, origin);
   // 回の spot が一覧に全部ある (空の一覧・違う origin・欠けた一覧で、「新しい URL を指さない」を通さない)
-  if (p.state.missing.length !== 0) throw new Error(`公開の一覧に、回の spot が全部は無い (無い spot ${p.state.missing.length}/${batch.spotIds.length})。消さない`);
+  if (p.state.missing.length !== 0)
+    throw new Error(
+      `公開の一覧に、回の spot が全部は無い (無い spot ${p.state.missing.length}/${batch.spotIds.length})。消さない`,
+    );
   if (p.newRefs !== 0) throw new Error(`公開の一覧が、回の新しい URL を指している (${p.newRefs})。消さない`);
   const r2 = openR2();
   const count = { deleted: 0, gone: 0, failed: 0 };
@@ -414,7 +550,9 @@ function cmdStatus(opts) {
   const work = path.resolve(need(opts, 'work'));
   const up = loadState(work, 'upload');
   const del = loadState(work, 'delete');
-  const cmp = existsSync(path.join(work, 'state', 'compare.json')) ? JSON.parse(readFileSync(path.join(work, 'state', 'compare.json'), 'utf8')) : null;
+  const cmp = existsSync(path.join(work, 'state', 'compare.json'))
+    ? JSON.parse(readFileSync(path.join(work, 'state', 'compare.json'), 'utf8'))
+    : null;
   const byDest = (m, ns) => {
     const o = {};
     for (const n of ns) {
@@ -423,18 +561,39 @@ function cmdStatus(opts) {
     }
     return o;
   };
-  console.log(JSON.stringify({
-    compare: cmp ? { ok: cmp.ok, commit: cmp.commit.slice(0, 12), compared: cmp.compared } : null,
-    batches: batchNames(work).map((n) => {
-      const b = readBatch(work, n);
-      return { batch: n, spots: b.spots, images: b.images, uploadedByDest: byDest(up, b.ns), deletedByDest: byDest(del, b.ns) };
-    }),
-  }, null, 1));
+  console.log(
+    JSON.stringify(
+      {
+        compare: cmp ? { ok: cmp.ok, commit: cmp.commit.slice(0, 12), compared: cmp.compared } : null,
+        batches: batchNames(work).map((n) => {
+          const b = readBatch(work, n);
+          return {
+            batch: n,
+            spots: b.spots,
+            images: b.images,
+            uploadedByDest: byDest(up, b.ns),
+            deletedByDest: byDest(del, b.ns),
+          };
+        }),
+      },
+      null,
+      1,
+    ),
+  );
 }
 
 const COMMANDS = {
-  compare: cmdCompare, plan: cmdPlan, sql: cmdSql, upload: cmdUpload, 'check-public': cmdCheckPublic, diff: cmdDiff, keys: cmdKeys,
-  delete: cmdDelete, 'restore-old': cmdRestoreOld, 'delete-new': cmdDeleteNew, status: cmdStatus,
+  compare: cmdCompare,
+  plan: cmdPlan,
+  sql: cmdSql,
+  upload: cmdUpload,
+  'check-public': cmdCheckPublic,
+  diff: cmdDiff,
+  keys: cmdKeys,
+  delete: cmdDelete,
+  'restore-old': cmdRestoreOld,
+  'delete-new': cmdDeleteNew,
+  status: cmdStatus,
 };
 
 const { cmd, opts } = parseArgs(process.argv.slice(2));

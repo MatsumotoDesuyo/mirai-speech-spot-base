@@ -42,9 +42,7 @@ export interface GestureState {
 }
 
 export type GestureResult =
-  | { kind: 'tap'; x: number; y: number }
-  | { kind: 'box'; ax: number; ay: number; bx: number; by: number }
-  | null;
+  { kind: 'tap'; x: number; y: number } | { kind: 'box'; ax: number; ay: number; bx: number; by: number } | null;
 
 export const GESTURE_IDLE: GestureState = { down: [], drag: null, multi: false };
 
@@ -65,7 +63,9 @@ export function gestureUp(s: GestureState, p: GesturePoint): { state: GestureSta
   if (!s.drag || s.drag.id !== p.id) return { state: { ...s, down }, result: null };
   const d = s.drag;
   const boxed = Math.abs(p.cx - d.sx) >= BOX_MIN_CSS_PX && Math.abs(p.cy - d.sy) >= BOX_MIN_CSS_PX;
-  const result: GestureResult = boxed ? { kind: 'box', ax: d.ax, ay: d.ay, bx: p.x, by: p.y } : { kind: 'tap', x: d.ax, y: d.ay };
+  const result: GestureResult = boxed
+    ? { kind: 'box', ax: d.ax, ay: d.ay, bx: p.x, by: p.y }
+    : { kind: 'tap', x: d.ax, y: d.ay };
   return { state: { down, drag: null, multi: false }, result };
 }
 

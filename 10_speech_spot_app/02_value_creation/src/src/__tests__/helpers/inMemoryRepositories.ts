@@ -141,11 +141,20 @@ export class InMemoryApiAccessLogRepository implements IApiAccessLogRepository {
     this.inserted.push(data);
   }
 
-  async recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome> {
+  async recordWithinDailyLimit(data: {
+    apiKeyId: string;
+    ipAddress: string | null;
+    limit: number;
+  }): Promise<DailyLimitOutcome> {
     if (this.failing || this.failingRecount) throw new Error('An internal error occurred.');
-    const outcome: DailyLimitOutcome = (this.recountedCount ?? this.todayCount) < data.limit ? 'success' : 'rate_limited';
+    const outcome: DailyLimitOutcome =
+      (this.recountedCount ?? this.todayCount) < data.limit ? 'success' : 'rate_limited';
     if (this.failingWrite) throw new AccessLogWriteError('利用の記録を書けなかった');
-    this.inserted.push({ apiKeyId: data.apiKeyId, responseStatus: outcome === 'success' ? 200 : 429, ipAddress: data.ipAddress });
+    this.inserted.push({
+      apiKeyId: data.apiKeyId,
+      responseStatus: outcome === 'success' ? 200 : 429,
+      ipAddress: data.ipAddress,
+    });
     return outcome;
   }
 }

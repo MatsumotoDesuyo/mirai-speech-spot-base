@@ -9,7 +9,12 @@
  * カルーセルの scroll の listener) は、ここでは確かめられない (本物のブラウザで確かめた。#57・#58・#59 の PR の本文)。
  */
 import { describe, it, expect } from 'vitest';
-import { containedImageRect, isLightboxBackgroundTap, LIGHTBOX_OPEN_GRACE_MS, type Rect } from '@/lib/lightboxBackground';
+import {
+  containedImageRect,
+  isLightboxBackgroundTap,
+  LIGHTBOX_OPEN_GRACE_MS,
+  type Rect,
+} from '@/lib/lightboxBackground';
 
 /** 縦長の画面 (390×844) いっぱいの箱 */
 const PORTRAIT_SCREEN: Rect = { left: 0, top: 0, width: 390, height: 844 };

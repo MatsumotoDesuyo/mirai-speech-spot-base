@@ -5,11 +5,13 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 /** 公開の URL の頭 (…/spots/ の前まで)。台帳の全部の行で 1 種類であること */
 export function publicBase(rows) {
-  const bases = new Set(rows.map((r) => {
-    const i = r.oldUrl.indexOf('/spots/');
-    if (i <= 0) throw new Error('古い URL の形が違う');
-    return r.oldUrl.slice(0, i);
-  }));
+  const bases = new Set(
+    rows.map((r) => {
+      const i = r.oldUrl.indexOf('/spots/');
+      if (i <= 0) throw new Error('古い URL の形が違う');
+      return r.oldUrl.slice(0, i);
+    }),
+  );
   if (bases.size !== 1) throw new Error('公開の URL の頭が 1 種類でない');
   return [...bases][0];
 }
@@ -85,15 +87,26 @@ export function compareRuns({ rows, reviewed, rebuilt, commit }) {
   for (const row of rows) {
     const a = reviewed.get(row.n);
     const b = rebuilt.get(row.n);
-    if (!a || !b) { r.missing.push(row.n); continue; }
+    if (!a || !b) {
+      r.missing.push(row.n);
+      continue;
+    }
     r.compared++;
-    if (a.sha256 === b.sha256) r.sameBytes++; else r.differ.push(row.n);
+    if (a.sha256 === b.sha256) r.sameBytes++;
+    else r.differ.push(row.n);
     if (a.key !== b.key) r.keyDiff.push(row.n);
     if (JSON.stringify(a.manual ?? []) !== JSON.stringify(b.manual ?? [])) r.manualDiff.push(row.n);
     if (!b.version || b.version.commit !== commit || b.version.dirty !== false) r.versionBad.push(row.n);
   }
-  const ok = r.compared === rows.length && r.sameBytes === rows.length && !r.missing.length && !r.differ.length &&
-    !r.keyDiff.length && !r.manualDiff.length && !r.versionBad.length && /^[0-9a-f]{40}$/.test(commit);
+  const ok =
+    r.compared === rows.length &&
+    r.sameBytes === rows.length &&
+    !r.missing.length &&
+    !r.differ.length &&
+    !r.keyDiff.length &&
+    !r.manualDiff.length &&
+    !r.versionBad.length &&
+    /^[0-9a-f]{40}$/.test(commit);
   return { ok, ...r };
 }
 
@@ -118,7 +131,8 @@ export function keyDetailDigest(entries) {
   for (const e of entries) {
     if (typeof e.key !== 'string' || !/^[^\t\r\n]+$/.test(e.key)) throw new Error('key の形が違う');
     if (!Number.isInteger(e.size) || e.size < 0) throw new Error('大きさの記録が無いか、形が違う');
-    if (typeof e.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.sha256)) throw new Error('sha256 の記録が無いか、形が違う');
+    if (typeof e.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.sha256))
+      throw new Error('sha256 の記録が無いか、形が違う');
   }
   const sorted = [...entries].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const text = sorted.map((e) => `${e.key}\t${e.size}\t${e.sha256}`).join('\n') + '\n';
@@ -132,7 +146,14 @@ export function keyDetailDigest(entries) {
 export function approvalDigest({ kind, keys, manifestSha256 }) {
   if (kind !== 'old' && kind !== 'new') throw new Error('並びの種類が違う');
   const list = keyListDigest(keys);
-  return { kind, count: list.count, keysSha256: list.sha256, manifestSha256, confirm: sha256(`${kind}\n${list.sha256}\n${manifestSha256}\n`), text: list.text };
+  return {
+    kind,
+    count: list.count,
+    keysSha256: list.sha256,
+    manifestSha256,
+    confirm: sha256(`${kind}\n${list.sha256}\n${manifestSha256}\n`),
+    text: list.text,
+  };
 }
 
 /**
@@ -147,7 +168,10 @@ export function classifySpots(publicSpots, items) {
   const state = { new: [], old: [], other: [], missing: [] };
   for (const it of items) {
     const s = byId.get(it.spotId);
-    if (!s) { state.missing.push(it.spotId); continue; }
+    if (!s) {
+      state.missing.push(it.spotId);
+      continue;
+    }
     const imgs = JSON.stringify(s.images ?? []);
     if (imgs === JSON.stringify(it.newImages)) state.new.push(it.spotId);
     else if (imgs === JSON.stringify(it.oldImages)) state.old.push(it.spotId);

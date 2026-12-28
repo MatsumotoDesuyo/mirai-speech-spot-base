@@ -22,7 +22,8 @@ import { repos, resetRepositories } from '../helpers/inMemoryRepositories';
 import { buildSpotFormData, VALID_SPOT_DATA } from '../helpers/formDataHelper';
 
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 /** 走る時に作る秘密の字 (名の後に、毎回違う 12 字) */
 function secret(label: string): string {
@@ -63,7 +64,9 @@ let envelopes: Envelope[] = [];
 /** envelope の中身 (item) のうち、type の合うもの */
 function sentItems(type: string): unknown[] {
   return envelopes.flatMap((envelope) =>
-    (envelope[1] as [{ type: string }, unknown][]).filter(([header]) => header.type === type).map(([, payload]) => payload),
+    (envelope[1] as [{ type: string }, unknown][])
+      .filter(([header]) => header.type === type)
+      .map(([, payload]) => payload),
   );
 }
 
@@ -174,7 +177,10 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
     expect(events).toHaveLength(1);
     expect(events[0].tags).toEqual({ kind: 'spot-create' });
     expect(events[0].fingerprint).toBeUndefined();
-    expect(events[0].exception?.values?.[0]).toMatchObject({ type: 'BrokenInputError', value: 'BrokenInputError (code: なし)' });
+    expect(events[0].exception?.values?.[0]).toMatchObject({
+      type: 'BrokenInputError',
+      value: 'BrokenInputError (code: なし)',
+    });
     const json = JSON.stringify(envelopes.map((envelope) => envelope[1]));
     for (const [name, value] of Object.entries(S)) {
       expect(json, name).not.toContain(value);
@@ -213,7 +219,12 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
 
     const response = await getSpotsApi(
       new NextRequest(`https://speech.example/api/v1/spots?q=${S.query}`, {
-        headers: { 'X-API-Key': apiKey, 'x-forwarded-for': S.ip, cookie: `session=${S.cookie}`, 'user-agent': S.userAgent },
+        headers: {
+          'X-API-Key': apiKey,
+          'x-forwarded-for': S.ip,
+          cookie: `session=${S.cookie}`,
+          'user-agent': S.userAgent,
+        },
       }),
     );
     await Sentry.flush(2000);
@@ -254,7 +265,12 @@ describe('送る前の event (本物の SDK と、記録するだけの transpor
     let offset = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => T0 + offset);
     const request = { path: '/', method: 'POST', headers: {} };
-    const context = { routerKind: 'App Router', routePath: '/', routeType: 'action', revalidateReason: undefined } as const;
+    const context = {
+      routerKind: 'App Router',
+      routePath: '/',
+      routeType: 'action',
+      revalidateReason: undefined,
+    } as const;
 
     // 合言葉を知らない外の者が、1 分おきに、起こせるものを全部起こし続ける (60 回 = 1 時間)
     for (let i = 0; i < 60; i += 1) {

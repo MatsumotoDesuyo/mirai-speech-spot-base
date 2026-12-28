@@ -3,13 +3,7 @@
 import { useState, useRef, useEffect, useCallback, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import Image from 'next/image';
 import { Clock, Users, ChevronLeft, ChevronRight, Car, Edit, MapPin, ExternalLink, Share2, Check } from 'lucide-react';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Spot } from '@/types/spot';
@@ -50,7 +44,14 @@ function tabbablesIn(root: HTMLElement): HTMLElement[] {
   return found;
 }
 
-export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, editPending = false, layout = 'sheet' }: SpotDetailSheetProps) {
+export default function SpotDetailSheet({
+  spot,
+  open,
+  onOpenChange,
+  onEdit,
+  editPending = false,
+  layout = 'sheet',
+}: SpotDetailSheetProps) {
   const isSidebar = layout === 'sidebar';
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -92,11 +93,14 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   // シートの ESC は Radix が document の capture で受け、拡大表示の window の listener より先に走る。
   // Radix はこの handler を呼んだ後に defaultPrevented を見て、立っていればシートを閉じない。
   // 拡大表示を開いていないときは何もしない (今までどおりシートが閉じる)
-  const handleSheetEscapeKeyDown = useCallback((event: KeyboardEvent) => {
-    if (!lightboxOpen) return;
-    event.preventDefault();
-    setLightboxOpen(false);
-  }, [lightboxOpen]);
+  const handleSheetEscapeKeyDown = useCallback(
+    (event: KeyboardEvent) => {
+      if (!lightboxOpen) return;
+      event.preventDefault();
+      setLightboxOpen(false);
+    },
+    [lightboxOpen],
+  );
 
   // 左の帯の間は、Tab で帯の外 (地図の頁) へ出られるようにする (#43 の PR のレビュー 1 回目の任意 1)。
   // Radix の Dialog は modal={false} でも焦点の囲み (FocusScope) を loop で持ち、帯の端から帯の頭へ戻す。
@@ -104,20 +108,23 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   // (Tab なら地図の頁の頭、Shift+Tab なら頁の終わり) へ自分で動かす。この handler は FocusScope の handler より先に走り
   // (Radix の Slot は子の handler を先に呼ぶ)、FocusScope は動かした後の焦点を見て何もしない。
   // 下からのシート (modal) と、画像の拡大を開いている間は、今のまま中を回す
-  const handleSidebarKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!isSidebar || lightboxOpen) return;
-    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const panel = event.currentTarget;
-    const inside = tabbablesIn(panel);
-    if (inside.length === 0) return;
-    const edge = event.shiftKey ? inside[0] : inside[inside.length - 1];
-    if (document.activeElement !== edge) return;
-    const outside = tabbablesIn(document.body).filter((el) => !panel.contains(el));
-    const target = event.shiftKey ? outside[outside.length - 1] : outside[0];
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-  }, [isSidebar, lightboxOpen]);
+  const handleSidebarKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (!isSidebar || lightboxOpen) return;
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const panel = event.currentTarget;
+      const inside = tabbablesIn(panel);
+      if (inside.length === 0) return;
+      const edge = event.shiftKey ? inside[0] : inside[inside.length - 1];
+      if (document.activeElement !== edge) return;
+      const outside = tabbablesIn(document.body).filter((el) => !panel.contains(el));
+      const target = event.shiftKey ? outside[outside.length - 1] : outside[0];
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    },
+    [isSidebar, lightboxOpen],
+  );
 
   // カルーセルのスクロール位置を先頭に戻す (DOM の操作なので effect に残す)
   useEffect(() => {
@@ -157,12 +164,12 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   // Preload adjacent images
   useEffect(() => {
     if (images.length <= 1) return;
-    
+
     const preloadIndices = [
       (currentImageIndex - 1 + images.length) % images.length,
       (currentImageIndex + 1) % images.length,
     ];
-    
+
     preloadIndices.forEach((index) => {
       const img = new window.Image();
       img.src = images[index];
@@ -190,11 +197,11 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   // Handle scroll events to update current index
   const handleScroll = useCallback(() => {
     if (!carouselRef.current || isScrolling) return;
-    
+
     const scrollLeft = carouselRef.current.scrollLeft;
     const scrollWidth = carouselRef.current.clientWidth;
     const newIndex = Math.round(scrollLeft / scrollWidth);
-    
+
     if (newIndex !== currentImageIndex && newIndex >= 0 && newIndex < images.length) {
       setCurrentImageIndex(newIndex);
     }
@@ -203,11 +210,11 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
   // Snap to nearest image after scroll ends
   const handleScrollEnd = useCallback(() => {
     if (!carouselRef.current) return;
-    
+
     const scrollLeft = carouselRef.current.scrollLeft;
     const scrollWidth = carouselRef.current.clientWidth;
     const newIndex = Math.round(scrollLeft / scrollWidth);
-    
+
     setCurrentImageIndex(newIndex);
     setIsScrolling(false);
   }, []);
@@ -218,17 +225,17 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
     if (!carousel) return;
 
     let scrollTimeout: NodeJS.Timeout;
-    
+
     const onScroll = () => {
       setIsScrolling(true);
       handleScroll();
-      
+
       clearTimeout(scrollTimeout);
       scrollTimeout = setTimeout(handleScrollEnd, 150);
     };
 
     carousel.addEventListener('scroll', onScroll, { passive: true });
-    
+
     return () => {
       carousel.removeEventListener('scroll', onScroll);
       clearTimeout(scrollTimeout);
@@ -287,9 +294,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
         <SheetHeader className={cn('text-left', isSidebar && 'pr-12')}>
           <div className="flex items-center justify-between">
             <SheetTitle className="text-xl">{spot.title}</SheetTitle>
-            <Badge className={`${getRatingBadgeColor(spot.rating)} text-white`}>
-              Lv {spot.rating}
-            </Badge>
+            <Badge className={`${getRatingBadgeColor(spot.rating)} text-white`}>Lv {spot.rating}</Badge>
           </div>
           <SheetDescription className="text-sm text-zinc-500">{getRatingLabel(spot.rating)}</SheetDescription>
         </SheetHeader>
@@ -299,9 +304,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
           <div className="flex items-center gap-2">
             <Car size={16} className="text-zinc-500" />
             <span className="text-sm text-zinc-600">選挙カー:</span>
-            <Badge variant="outline">
-              {getCarAccessibilityLabel(spot.car_accessibility)}
-            </Badge>
+            <Badge variant="outline">{getCarAccessibilityLabel(spot.car_accessibility)}</Badge>
           </div>
 
           {/* 聴衆属性 */}
@@ -367,7 +370,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
                   </div>
                 ))}
               </div>
-              
+
               {hasMultipleImages && (
                 <>
                   <Button
@@ -416,12 +419,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
                 <ExternalLink size={12} className="ml-1" />
               </Button>
             </a>
-            <a
-              href={getGoogleMapsUrl(spot.lat, spot.lng)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex-1"
-            >
+            <a href={getGoogleMapsUrl(spot.lat, spot.lng)} target="_blank" rel="noopener noreferrer" className="flex-1">
               <Button variant="outline" className="w-full text-sm">
                 <MapPin size={14} className="mr-1.5" />
                 Google Maps
@@ -431,11 +429,7 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
           </div>
 
           {/* 共有ボタン */}
-          <Button
-            variant="outline"
-            className="w-full"
-            onClick={handleShare}
-          >
+          <Button variant="outline" className="w-full" onClick={handleShare}>
             {copied ? (
               <>
                 <Check size={16} className="mr-2 text-green-500" />
@@ -451,20 +445,19 @@ export default function SpotDetailSheet({ spot, open, onOpenChange, onEdit, edit
 
           {/* メタ情報 */}
           <div className="border-t pt-4 text-xs text-zinc-400 space-y-1">
-            <p>ID: <span className="font-mono select-all">{spot.id}</span></p>
+            <p>
+              ID: <span className="font-mono select-all">{spot.id}</span>
+            </p>
             <p>登録日: {new Date(spot.created_at).toLocaleDateString('ja-JP')}</p>
-            <p>座標: {spot.lat.toFixed(6)}, {spot.lng.toFixed(6)}</p>
+            <p>
+              座標: {spot.lat.toFixed(6)}, {spot.lng.toFixed(6)}
+            </p>
           </div>
 
           {/* 編集ボタン */}
           {onEdit && (
             <div className="border-t pt-4">
-              <Button
-                variant="outline"
-                className="w-full"
-                disabled={editPending}
-                onClick={() => onEdit(spot)}
-              >
+              <Button variant="outline" className="w-full" disabled={editPending} onClick={() => onEdit(spot)}>
                 <Edit size={16} className="mr-2" />
                 編集する
               </Button>

@@ -9,7 +9,16 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
     });
 
     it('無い値・URL でない値・http と https 以外・制御文字や \\ を含む値は null', () => {
-      for (const value of [undefined, null, '', 'not a url', 'ftp://r2.example.com', 'data:image/png;base64,AAAA', 'https://r2.exa\tmple.com', 'https://r2.example.com\\x']) {
+      for (const value of [
+        undefined,
+        null,
+        '',
+        'not a url',
+        'ftp://r2.example.com',
+        'data:image/png;base64,AAAA',
+        'https://r2.exa\tmple.com',
+        'https://r2.example.com\\x',
+      ]) {
         expect(ImagePublicUrl.parse(value)).toBeNull();
       }
     });
@@ -118,7 +127,14 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
     });
 
     it('字でない値 (入れ子の配列・数・null・オブジェクト)', () => {
-      for (const value of [['https://r2.example.com/spots/a.jpg', 'https://evil.example/x.png'], ['https://r2.example.com/spots/a.jpg'], 1, null, undefined, { toString: () => 'https://r2.example.com/spots/a.jpg' }]) {
+      for (const value of [
+        ['https://r2.example.com/spots/a.jpg', 'https://evil.example/x.png'],
+        ['https://r2.example.com/spots/a.jpg'],
+        1,
+        null,
+        undefined,
+        { toString: () => 'https://r2.example.com/spots/a.jpg' },
+      ]) {
         expect(base.contains(value)).toBe(false);
       }
     });
@@ -130,8 +146,16 @@ describe('ImagePublicUrl Value Object (R-SV-09)', () => {
       expect(base.keyOf('https://r2.example.com/spots/1766400000000-a.jpg')).toBe('spots/1766400000000-a.jpg');
       expect(base.keyOf('https://r2.example.com/spots/写真 テスト%20.jpg')).toBe('spots/写真 テスト%20.jpg');
       expect(base.keyOf('https://r2.example.com//spots/a.jpg')).toBe('/spots/a.jpg');
-      expect(ImagePublicUrl.parse('https://cdn.example.com/images')!.keyOf('https://cdn.example.com/images/spots/a.jpg')).toBe('spots/a.jpg');
-      for (const value of ['https://images.example.org/spots/a.jpg', 'https://r2.example.com', 'https://r2.example.com/', 1, null]) {
+      expect(
+        ImagePublicUrl.parse('https://cdn.example.com/images')!.keyOf('https://cdn.example.com/images/spots/a.jpg'),
+      ).toBe('spots/a.jpg');
+      for (const value of [
+        'https://images.example.org/spots/a.jpg',
+        'https://r2.example.com',
+        'https://r2.example.com/',
+        1,
+        null,
+      ]) {
         expect(base.keyOf(value)).toBeNull();
       }
     });

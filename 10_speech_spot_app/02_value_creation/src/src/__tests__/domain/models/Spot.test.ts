@@ -74,15 +74,22 @@ describe('Spot Entity', () => {
       expect(record).toHaveProperty('car_accessibility', 'allowed');
       expect(record).toHaveProperty('best_time');
       expect(record).toHaveProperty('audience_attributes');
-      expect((record.best_time as number[])).toEqual([8, 10, 12]);
+      expect(record.best_time as number[]).toEqual([8, 10, 12]);
     });
   });
 
   describe('toUpdateRecord', () => {
     it('updated_atを含むレコードを生成する', () => {
       const spot = Spot.forUpdate('id', {
-        title: 'T', description: null, rating: 1, lat: 0, lng: 0,
-        carAccessibility: 'allowed', bestTime: [], audienceAttributes: [], images: [],
+        title: 'T',
+        description: null,
+        rating: 1,
+        lat: 0,
+        lng: 0,
+        carAccessibility: 'allowed',
+        bestTime: [],
+        audienceAttributes: [],
+        images: [],
       });
       const record = spot.toUpdateRecord();
       expect(record).toHaveProperty('updated_at');

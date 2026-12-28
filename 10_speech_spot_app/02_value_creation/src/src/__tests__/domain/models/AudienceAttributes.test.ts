@@ -32,7 +32,9 @@ describe('AudienceAttributes Value Object', () => {
 
     it('valuesは不変', () => {
       const aa = AudienceAttributes.create(['学生']);
-      expect(() => { (aa.values as string[])[0] = '改ざん'; }).toThrow();
+      expect(() => {
+        (aa.values as string[])[0] = '改ざん';
+      }).toThrow();
     });
   });
 

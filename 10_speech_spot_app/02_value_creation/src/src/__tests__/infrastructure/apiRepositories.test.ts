@@ -121,26 +121,40 @@ describe('MySqlApiKeyRepository の誤りの扱い (#119)', () => {
 
   it.each([
     ['接続できない', dbError('ECONNREFUSED'), 'ApiKeyLookupError (code: ECONNREFUSED)'],
-    ['値の数の誤り (道具が送る前に投げる RangeError)', new RangeError('Too many bind parameters'), 'ApiKeyLookupError (code: なし)'],
-  ])('findByHash: 照らせない (%s) ときは、null にせず ApiKeyLookupError で投げる。元の誤りは cause に残る (UC-GA-E05)', async (_, original, described) => {
-    const db = new FakeDb();
-    db.failOn = { pattern: /api_key_hash/, error: original };
-    const repo = new MySqlApiKeyRepository(db.pool());
+    [
+      '値の数の誤り (道具が送る前に投げる RangeError)',
+      new RangeError('Too many bind parameters'),
+      'ApiKeyLookupError (code: なし)',
+    ],
+  ])(
+    'findByHash: 照らせない (%s) ときは、null にせず ApiKeyLookupError で投げる。元の誤りは cause に残る (UC-GA-E05)',
+    async (_, original, described) => {
+      const db = new FakeDb();
+      db.failOn = { pattern: /api_key_hash/, error: original };
+      const repo = new MySqlApiKeyRepository(db.pool());
 
-    const err = await repo.findByHash('a'.repeat(64)).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(err).toBeInstanceOf(ApiKeyLookupError);
-    expect((err as Error).cause).toBe(original);
-    // stdout と Sentry に出るのは、名前と code だけ (文言の接続先は出ない)
-    expect(describeError(err)).toBe(described);
-  });
+      const err = await repo.findByHash('a'.repeat(64)).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(ApiKeyLookupError);
+      expect((err as Error).cause).toBe(original);
+      // stdout と Sentry に出るのは、名前と code だけ (文言の接続先は出ない)
+      expect(describeError(err)).toBe(described);
+    },
+  );
 });
 
 describe('本物の DB の接続の道具 (mysql2) で、DB に届かないとき (#119)', () => {
   it('閉じた口 (127.0.0.1 の 1 番) への pool: findByHash は ApiKeyLookupError (code: ECONNREFUSED)、記録は AccessLogWriteError を投げる', async () => {
-    const pool = mysql.createPool({ host: '127.0.0.1', port: 1, user: 'u', password: 'x', database: 'd', connectionLimit: 1 });
+    const pool = mysql.createPool({
+      host: '127.0.0.1',
+      port: 1,
+      user: 'u',
+      password: 'x',
+      database: 'd',
+      connectionLimit: 1,
+    });
     try {
       const keyErr = await new MySqlApiKeyRepository(pool).findByHash('a'.repeat(64)).then(
         () => undefined,
@@ -182,70 +196,81 @@ describe('MySqlApiAccessLogRepository の誤りの扱い (#119)', () => {
   it.each([
     ['上限の内', 9, 'success', 200],
     ['上限に達した', 10, 'rate_limited', 429],
-  ] as const)('recordWithinDailyLimit: %s なら、錠 → 数え → 記録 (%s) → COMMIT の順で、接続を返す', async (_, count, outcome, status) => {
-    const db = new FakeDb();
-    db.todayCount = count;
-    const repo = new MySqlApiAccessLogRepository(db.pool());
+  ] as const)(
+    'recordWithinDailyLimit: %s なら、錠 → 数え → 記録 (%s) → COMMIT の順で、接続を返す',
+    async (_, count, outcome, status) => {
+      const db = new FakeDb();
+      db.todayCount = count;
+      const repo = new MySqlApiAccessLogRepository(db.pool());
 
-    expect(await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: '203.0.113.7', limit: 10 })).toBe(outcome);
-    expect(db.events).toEqual([
-      'begin',
-      'execute: SELECT id FROM',
-      'execute: SELECT COUNT(*) AS',
-      'execute: INSERT INTO api_access_logs',
-      'commit',
-      'release',
-    ]);
-    const insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO api_access_logs'))!;
-    expect(insert.values.slice(1)).toEqual([KEY_ID, status, '203.0.113.7']);
-  });
+      expect(await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: '203.0.113.7', limit: 10 })).toBe(
+        outcome,
+      );
+      expect(db.events).toEqual([
+        'begin',
+        'execute: SELECT id FROM',
+        'execute: SELECT COUNT(*) AS',
+        'execute: INSERT INTO api_access_logs',
+        'commit',
+        'release',
+      ]);
+      const insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO api_access_logs'))!;
+      expect(insert.values.slice(1)).toEqual([KEY_ID, status, '203.0.113.7']);
+    },
+  );
 
   it.each([
     ['上限の内 (200 の記録)', 9],
     ['上限に達した (429 の記録)', 10],
-  ])('recordWithinDailyLimit: %s を書けないときは、COMMIT せずに ROLLBACK し、AccessLogWriteError を包み直さずに投げる。接続は返す (UC-GA-E06)', async (_, count) => {
-    const db = new FakeDb();
-    db.todayCount = count;
-    const original = Object.assign(new Error('Data too long for column'), { code: 'ER_DATA_TOO_LONG' });
-    db.failOn = { pattern: /^INSERT INTO api_access_logs/, error: original };
-    const repo = new MySqlApiAccessLogRepository(db.pool());
+  ])(
+    'recordWithinDailyLimit: %s を書けないときは、COMMIT せずに ROLLBACK し、AccessLogWriteError を包み直さずに投げる。接続は返す (UC-GA-E06)',
+    async (_, count) => {
+      const db = new FakeDb();
+      db.todayCount = count;
+      const original = Object.assign(new Error('Data too long for column'), { code: 'ER_DATA_TOO_LONG' });
+      db.failOn = { pattern: /^INSERT INTO api_access_logs/, error: original };
+      const repo = new MySqlApiAccessLogRepository(db.pool());
 
-    const err = await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 }).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(err).toBeInstanceOf(AccessLogWriteError);
-    expect((err as Error).cause).toBe(original);
-    expect(describeError(err)).toBe('AccessLogWriteError (code: ER_DATA_TOO_LONG)');
-    expect(db.events).toEqual([
-      'begin',
-      'execute: SELECT id FROM',
-      'execute: SELECT COUNT(*) AS',
-      'execute: INSERT INTO api_access_logs',
-      'rollback',
-      'release',
-    ]);
-  });
+      const err = await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AccessLogWriteError);
+      expect((err as Error).cause).toBe(original);
+      expect(describeError(err)).toBe('AccessLogWriteError (code: ER_DATA_TOO_LONG)');
+      expect(db.events).toEqual([
+        'begin',
+        'execute: SELECT id FROM',
+        'execute: SELECT COUNT(*) AS',
+        'execute: INSERT INTO api_access_logs',
+        'rollback',
+        'release',
+      ]);
+    },
+  );
 
   it.each([
     ['錠', /FOR UPDATE/],
     ['数え', /^SELECT COUNT/],
-  ])('recordWithinDailyLimit: %s の失敗は、今のまま決まった文言の Error で包んで投げ、ROLLBACK する', async (_, pattern) => {
-    const db = new FakeDb();
-    db.failOn = { pattern, error: dbError('ER_LOCK_WAIT_TIMEOUT') };
-    const repo = new MySqlApiAccessLogRepository(db.pool());
+  ])(
+    'recordWithinDailyLimit: %s の失敗は、今のまま決まった文言の Error で包んで投げ、ROLLBACK する',
+    async (_, pattern) => {
+      const db = new FakeDb();
+      db.failOn = { pattern, error: dbError('ER_LOCK_WAIT_TIMEOUT') };
+      const repo = new MySqlApiAccessLogRepository(db.pool());
 
-    const err = await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 }).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(err).toBeInstanceOf(Error);
-    expect(err).not.toBeInstanceOf(AccessLogWriteError);
-    expect((err as Error).message).toBe('An internal error occurred.');
-    expect(db.events).toContain('rollback');
-    expect(db.events).not.toContain('commit');
-    expect(db.events.at(-1)).toBe('release');
-  });
+      const err = await repo.recordWithinDailyLimit({ apiKeyId: KEY_ID, ipAddress: null, limit: 10 }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(AccessLogWriteError);
+      expect((err as Error).message).toBe('An internal error occurred.');
+      expect(db.events).toContain('rollback');
+      expect(db.events).not.toContain('commit');
+      expect(db.events.at(-1)).toBe('release');
+    },
+  );
 
   it('recordWithinDailyLimit: COMMIT の失敗は、決まった文言の Error で包んで投げ、ROLLBACK して接続を返す', async () => {
     const db = new FakeDb();

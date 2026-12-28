@@ -35,13 +35,24 @@ const records = [
   { table: 'spots', row: spot },
   {
     table: 'spot_history',
-    row: { id: '22222222-2222-4222-8222-222222222222', spot_id: SPOT_ID, snapshot: spot, operation: 'INSERT', created_at: '2026-04-05T10:20:30.12+00:00' },
+    row: {
+      id: '22222222-2222-4222-8222-222222222222',
+      spot_id: SPOT_ID,
+      snapshot: spot,
+      operation: 'INSERT',
+      created_at: '2026-04-05T10:20:30.12+00:00',
+    },
   },
   {
     table: 'api_keys',
     row: {
-      id: '33333333-3333-4333-8333-333333333333', app_name: `外の${LINE_SEPARATOR}アプリ`, api_key_hash: 'a'.repeat(64),
-      api_key_prefix: 'mssb_aaaaaaaa', is_active: true, created_at: '2026-04-01T01:02:03+00:00', updated_at: '2026-04-01T01:02:03+00:00',
+      id: '33333333-3333-4333-8333-333333333333',
+      app_name: `外の${LINE_SEPARATOR}アプリ`,
+      api_key_hash: 'a'.repeat(64),
+      api_key_prefix: 'mssb_aaaaaaaa',
+      is_active: true,
+      created_at: '2026-04-01T01:02:03+00:00',
+      updated_at: '2026-04-01T01:02:03+00:00',
     },
   },
   { table: '_counts', name: 'spots', count: 1 },
@@ -96,7 +107,11 @@ describe('切り替えの道具の、書き出しの読み方', { timeout: CHILD
 
   it('照らし (compare-with-mysql.mjs) は、U+2028・U+2029 を含む書き出しを読み終え、届かない DB で止まる', () => {
     const result = run('compare-with-mysql.mjs', [writeExport('export-compare.jsonl', '\n')], {
-      DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'convert-test', DB_PASSWORD: 'convert-test', DB_NAME: 'convert_test',
+      DB_HOST: '127.0.0.1',
+      DB_PORT: '1',
+      DB_USER: 'convert-test',
+      DB_PASSWORD: 'convert-test',
+      DB_NAME: 'convert_test',
     });
 
     expect(result.stderr).not.toContain('JSON でない');

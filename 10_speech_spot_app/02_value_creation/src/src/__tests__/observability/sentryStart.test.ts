@@ -117,7 +117,9 @@ describe('startSentry', () => {
     const { api, asApi } = fakeApi();
     api.init.mockReturnValue(undefined as never);
     const log = vi.fn();
-    expect(await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log })).toBe(false);
+    expect(
+      await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log }),
+    ).toBe(false);
     expect(sentry.isSentryEnabled()).toBe(false);
   });
 
@@ -142,7 +144,11 @@ describe('reportToSentry (catch の中の想定外の誤り)', () => {
 
   it('alert=p2 の種類は、tag と固定の fingerprint を付けて送る', async () => {
     const { api, asApi } = fakeApi();
-    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+    await sentry.startSentry({
+      env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' },
+      load: async () => asApi,
+      log: vi.fn(),
+    });
     const err = new Error('x');
 
     expect(sentry.reportToSentry('spot-create', err, { alertP2: true }, T0)).toBe('send');
@@ -156,7 +162,11 @@ describe('reportToSentry (catch の中の想定外の誤り)', () => {
 
   it('alert=p2 でない種類は、tag kind だけを付ける (まとめ方は SDK の既定)', async () => {
     const { api, asApi } = fakeApi();
-    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+    await sentry.startSentry({
+      env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' },
+      load: async () => asApi,
+      log: vi.fn(),
+    });
     const err = new Error('x');
 
     sentry.reportToSentry('apikey-list', err, { alertP2: false }, T0);
@@ -166,7 +176,11 @@ describe('reportToSentry (catch の中の想定外の誤り)', () => {
 
   it('同じ種類を 60 秒の内に続けて送らない', async () => {
     const { api, asApi } = fakeApi();
-    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+    await sentry.startSentry({
+      env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' },
+      load: async () => asApi,
+      log: vi.fn(),
+    });
 
     expect(sentry.reportToSentry('spot-create', new Error('1'), { alertP2: true }, T0)).toBe('send');
     expect(sentry.reportToSentry('spot-create', new Error('2'), { alertP2: true }, T0 + 1000)).toBe('interval');
@@ -177,7 +191,12 @@ describe('reportToSentry (catch の中の想定外の誤り)', () => {
 
 describe('onRequestError (catch の外の誤り)', () => {
   const request = { path: '/', method: 'GET', headers: {} };
-  const context = { routerKind: 'App Router', routePath: '/', routeType: 'render', revalidateReason: undefined } as const;
+  const context = {
+    routerKind: 'App Router',
+    routePath: '/',
+    routeType: 'render',
+    revalidateReason: undefined,
+  } as const;
 
   it('初期化していなければ何もしない', async () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
@@ -187,7 +206,11 @@ describe('onRequestError (catch の外の誤り)', () => {
   it('初期化していれば tag kind=request-error を付けて送る (alert=p2 は付けない)', async () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     const { api, scope, asApi } = fakeApi();
-    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+    await sentry.startSentry({
+      env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' },
+      load: async () => asApi,
+      log: vi.fn(),
+    });
     const err = new Error('x');
 
     await onRequestError(err, request, context);
@@ -200,7 +223,11 @@ describe('onRequestError (catch の外の誤り)', () => {
   it('外の者が起こせるので、60 秒に 1 件まで (外の者の側の枠で数える)', async () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     const { api, asApi } = fakeApi();
-    await sentry.startSentry({ env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' }, load: async () => asApi, log: vi.fn() });
+    await sentry.startSentry({
+      env: { SENTRY_DSN: 'http://fakekey@127.0.0.1:9/1' },
+      load: async () => asApi,
+      log: vi.fn(),
+    });
 
     for (let i = 0; i < 5; i += 1) await onRequestError(new Error(`x${i}`), request, context);
 
@@ -241,7 +268,9 @@ describe('makeBeforeSend (SDK が自分で捕まえた誤りも、送る数の�
     const limiter = createReportLimiterState();
     const beforeSend = sentry.makeBeforeSend(limiter, () => T0);
     for (let i = 0; i < 3; i += 1) {
-      expect(beforeSend(event({ kind: 'spot-create', alert: 'p2' }), { originalException: new Error('x') })?.tags).toEqual({
+      expect(
+        beforeSend(event({ kind: 'spot-create', alert: 'p2' }), { originalException: new Error('x') })?.tags,
+      ).toEqual({
         kind: 'spot-create',
         alert: 'p2',
       });

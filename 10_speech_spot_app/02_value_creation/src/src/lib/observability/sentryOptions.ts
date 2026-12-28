@@ -145,9 +145,7 @@ export function sanitizeEvent(event: ErrorEvent, hint: EventHint): ErrorEvent | 
         {
           type: safeName(thrown.type),
           value: describeError(hint.originalException ?? thrown.value),
-          mechanism: thrown.mechanism
-            ? { type: thrown.mechanism.type, handled: thrown.mechanism.handled }
-            : undefined,
+          mechanism: thrown.mechanism ? { type: thrown.mechanism.type, handled: thrown.mechanism.handled } : undefined,
           stacktrace: frames ? { frames } : undefined,
         },
       ],

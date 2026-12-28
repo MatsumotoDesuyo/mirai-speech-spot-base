@@ -33,7 +33,8 @@ export function buildSpotFormData(fields: SpotFormFields): FormData {
   if (fields.lat !== undefined) formData.set('lat', String(fields.lat));
   if (fields.lng !== undefined) formData.set('lng', String(fields.lng));
   if (fields.bestTime !== undefined) formData.set('bestTime', JSON.stringify(fields.bestTime));
-  if (fields.audienceAttributes !== undefined) formData.set('audienceAttributes', JSON.stringify(fields.audienceAttributes));
+  if (fields.audienceAttributes !== undefined)
+    formData.set('audienceAttributes', JSON.stringify(fields.audienceAttributes));
   if (fields.carAccessibility !== undefined) formData.set('carAccessibility', fields.carAccessibility);
   if (fields.spotId !== undefined) formData.set('spotId', fields.spotId);
   if (fields.existingImages !== undefined) formData.set('existingImages', JSON.stringify(fields.existingImages));

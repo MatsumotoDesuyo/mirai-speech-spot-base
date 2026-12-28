@@ -33,9 +33,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
 
 // client を作らない外への頼み (fetch) も、届かない網の形にする。待たずに投げる形も、呼ばれた数で HC-02 が落とす
 // (PR #65 のレビュー 1 回目の推奨 2)
-const fetchSpy = vi.fn(() =>
-  Promise.reject(new TypeError('fetch failed: health must not reach outside'))
-);
+const fetchSpy = vi.fn(() => Promise.reject(new TypeError('fetch failed: health must not reach outside')));
 vi.stubGlobal('fetch', fetchSpy);
 
 // 起動の時の設定が 1 つも無くても答える (DB の接続の 5 つ (#72) も無い)

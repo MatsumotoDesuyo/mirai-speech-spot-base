@@ -34,7 +34,8 @@ vi.stubEnv('PASSCODE', 'test-passcode');
 
 // リポジトリの取り出し口 (spot.ts で import される) は、メモリの上の偽物に差し替える (DB の道具によらない)
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 const { getUploadUrls } = await import('@/app/actions/spot');
 
@@ -51,10 +52,7 @@ describe('getUploadUrls', () => {
     it('UC-CS-04: 正しいパスコードでPresigned URLが取得できる', async () => {
       mockGetSignedUrl.mockResolvedValue('https://test-bucket.r2.cloudflarestorage.com/signed-url');
 
-      const result = await getUploadUrls(
-        'test-passcode',
-        [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }],
-      );
+      const result = await getUploadUrls('test-passcode', [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }]);
 
       expect(result.success).toBe(true);
       expect(result.data).toHaveLength(1);
@@ -68,14 +66,11 @@ describe('getUploadUrls', () => {
         .mockResolvedValueOnce('https://signed-url-2')
         .mockResolvedValueOnce('https://signed-url-3');
 
-      const result = await getUploadUrls(
-        'test-passcode',
-        [
-          { fileName: 'photo1.jpg', mimeType: 'image/jpeg' },
-          { fileName: 'photo2.png', mimeType: 'image/png' },
-          { fileName: 'photo3.webp', mimeType: 'image/webp' },
-        ],
-      );
+      const result = await getUploadUrls('test-passcode', [
+        { fileName: 'photo1.jpg', mimeType: 'image/jpeg' },
+        { fileName: 'photo2.png', mimeType: 'image/png' },
+        { fileName: 'photo3.webp', mimeType: 'image/webp' },
+      ]);
 
       expect(result.success).toBe(true);
       expect(result.data).toHaveLength(3);
@@ -85,10 +80,7 @@ describe('getUploadUrls', () => {
     it('UC-CS-04: ファイル名がサニタイズされてキーに使用される', async () => {
       mockGetSignedUrl.mockResolvedValue('https://signed-url');
 
-      const result = await getUploadUrls(
-        'test-passcode',
-        [{ fileName: '写真 テスト.jpg', mimeType: 'image/jpeg' }],
-      );
+      const result = await getUploadUrls('test-passcode', [{ fileName: '写真 テスト.jpg', mimeType: 'image/jpeg' }]);
 
       expect(result.success).toBe(true);
       // publicUrlにサニタイズされたファイル名が含まれる
@@ -103,10 +95,7 @@ describe('getUploadUrls', () => {
 
   describe('異常系', () => {
     it('UC-CS-E04: パスコードが不正な場合はPresigned URLの取得が拒否される', async () => {
-      const result = await getUploadUrls(
-        'wrong-passcode',
-        [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }],
-      );
+      const result = await getUploadUrls('wrong-passcode', [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }]);
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('パスコード');
@@ -136,10 +125,7 @@ describe('getUploadUrls', () => {
     it('Presigned URL生成が失敗した場合はエラーが返される', async () => {
       mockGetSignedUrl.mockRejectedValue(new Error('S3 signing error'));
 
-      const result = await getUploadUrls(
-        'test-passcode',
-        [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }],
-      );
+      const result = await getUploadUrls('test-passcode', [{ fileName: 'photo.jpg', mimeType: 'image/jpeg' }]);
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();

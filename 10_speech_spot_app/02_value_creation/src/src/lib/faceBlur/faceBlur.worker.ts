@@ -56,10 +56,14 @@ async function handle(req: FaceBlurRequest): Promise<void> {
     if (!s) throw new Error('model is not loaded');
     const pixels = new Uint8ClampedArray(req.pixels);
     // 手順は pipeline.ts (既にある画像を描き直す道具と同じ関数。#24)
-    const faces = await blurFacesInPixels(pixels, req.width, req.height, async (input) =>
-      (await s.run({
-        [s.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]),
-      })) as unknown as YunetOutputs,
+    const faces = await blurFacesInPixels(
+      pixels,
+      req.width,
+      req.height,
+      async (input) =>
+        (await s.run({
+          [s.inputNames[0]]: new ort.Tensor('float32', input.data, [1, 3, input.height, input.width]),
+        })) as unknown as YunetOutputs,
     );
     scope.postMessage({ type: 'done', id: req.id, pixels: pixels.buffer, faces: faces.length }, [pixels.buffer]);
   } catch (e) {

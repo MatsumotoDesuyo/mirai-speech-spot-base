@@ -40,7 +40,10 @@ export class MySqlApiAccessLogRepository implements IApiAccessLogRepository {
   /** R-RL-01・R-RL-02: 鍵ごとに、今日 (UTC の 0 時から) の成功 (200) の数 */
   async countTodaySuccessful(apiKeyId: string): Promise<number> {
     try {
-      const [rows] = await this.pool.execute<CountRow[]>(COUNT_TODAY_SUCCESSFUL, [apiKeyId, toDbDateTime(startOfTodayUtc())]);
+      const [rows] = await this.pool.execute<CountRow[]>(COUNT_TODAY_SUCCESSFUL, [
+        apiKeyId,
+        toDbDateTime(startOfTodayUtc()),
+      ]);
       return Number(rows[0]?.count ?? 0);
     } catch (err) {
       throw new Error('An internal error occurred.', { cause: err });
@@ -66,10 +69,16 @@ export class MySqlApiAccessLogRepository implements IApiAccessLogRepository {
    *   記録の無い success は返さない。200 の記録が上限の数えそのものなので、書けないまま 200 を返すと上限が外れる。
    *   429 の記録 (数えには入らない) も同じ 1 歩の中なので、同じく投げる。
    */
-  async recordWithinDailyLimit(data: { apiKeyId: string; ipAddress: string | null; limit: number }): Promise<DailyLimitOutcome> {
+  async recordWithinDailyLimit(data: {
+    apiKeyId: string;
+    ipAddress: string | null;
+    limit: number;
+  }): Promise<DailyLimitOutcome> {
     try {
       return await inTransaction(this.pool, async (connection) => {
-        const [keys] = await connection.execute<RowDataPacket[]>('SELECT id FROM api_keys WHERE id = ? FOR UPDATE', [data.apiKeyId]);
+        const [keys] = await connection.execute<RowDataPacket[]>('SELECT id FROM api_keys WHERE id = ? FOR UPDATE', [
+          data.apiKeyId,
+        ]);
         if (keys.length === 0) throw new Error('鍵の行が無い');
         const [rows] = await connection.execute<CountRow[]>(COUNT_TODAY_SUCCESSFUL, [
           data.apiKeyId,

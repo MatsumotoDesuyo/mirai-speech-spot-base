@@ -3,13 +3,7 @@
 // ===========================================
 
 // 聴衆属性の選択肢
-export const AUDIENCE_ATTRIBUTES = [
-  '主婦',
-  '学生',
-  '社会人',
-  '高齢者',
-  'ファミリー',
-] as const;
+export const AUDIENCE_ATTRIBUTES = ['主婦', '学生', '社会人', '高齢者', 'ファミリー'] as const;
 
 // 選挙カー利用可否の選択肢
 export const CAR_ACCESSIBILITY_OPTIONS = [
@@ -18,7 +12,7 @@ export const CAR_ACCESSIBILITY_OPTIONS = [
   { value: 'not_allowed', label: '不可' },
 ] as const;
 
-export type CarAccessibility = typeof CAR_ACCESSIBILITY_OPTIONS[number]['value'];
+export type CarAccessibility = (typeof CAR_ACCESSIBILITY_OPTIONS)[number]['value'];
 
 // 時間帯の選択肢（8:00〜19:00）
 // 公職選挙法により、マイクを使った演説は8時〜20時のみ許可（20時から開始はできない）
@@ -55,9 +49,9 @@ export const RATING_DESCRIPTIONS: Record<string, string> = {
 
 // ピンの色（推奨レベル別）
 export const PIN_COLORS = {
-  high: '#ef4444',    // Lv 8-10: 赤
-  medium: '#3b82f6',  // Lv 5-7: 青
-  low: '#9ca3af',     // Lv 1-4: グレー
+  high: '#ef4444', // Lv 8-10: 赤
+  medium: '#3b82f6', // Lv 5-7: 青
+  low: '#9ca3af', // Lv 1-4: グレー
 } as const;
 
 export function getPinColor(rating: number): string {

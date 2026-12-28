@@ -12,7 +12,13 @@
  * 1 枚の処理 (描き直し) は、門 (gate) を開けるまで待つ偽物にする。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createImageIntake, formatFailures, IntakeClosedError, INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
+import {
+  createImageIntake,
+  formatFailures,
+  IntakeClosedError,
+  INTAKE_CANCELLED_MESSAGE,
+  type IntakePhase,
+} from '@/lib/imageIntake';
 import { createFaceBlurrer, FACE_BLUR_FAILED_MESSAGE, type FaceBlurWorker } from '@/lib/faceBlur/faceBlur';
 import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
 
@@ -26,7 +32,8 @@ class FakeWorker implements FaceBlurWorker {
     this.posted.push(m);
     if (m.type === 'init') {
       if (this.initReply === 'hang') return;
-      const r: FaceBlurResponse = this.initReply === 'ready' ? { type: 'ready' } : { type: 'initError', message: 'offline' };
+      const r: FaceBlurResponse =
+        this.initReply === 'ready' ? { type: 'ready' } : { type: 'initError', message: 'offline' };
       queueMicrotask(() => this.onmessage?.({ data: r }));
       return;
     }
@@ -370,7 +377,15 @@ describe('R-SV-11: 画像を受け取る流れ (投稿の画面)', () => {
     });
     it('2 枚以上を選んだときは、文言ごとに枚数を付けて並べる (原因が混ざっても 1 つ目だけにしない)', () => {
       expect(formatFailures([{ message: 'X', count: 1 }], 3)).toBe('X（1 枚）');
-      expect(formatFailures([{ message: 'X', count: 2 }, { message: 'Y', count: 1 }], 3)).toBe('X（2 枚）／Y（1 枚）');
+      expect(
+        formatFailures(
+          [
+            { message: 'X', count: 2 },
+            { message: 'Y', count: 1 },
+          ],
+          3,
+        ),
+      ).toBe('X（2 枚）／Y（1 枚）');
     });
   });
 });

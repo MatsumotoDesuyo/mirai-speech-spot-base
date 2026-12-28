@@ -59,7 +59,10 @@ export async function resetSchema(): Promise<ResetSchemaResult> {
       'SELECT @@SESSION.sql_mode AS sessionSqlMode, @@GLOBAL.sql_mode AS globalSqlMode',
     );
     await connection.query('DROP TABLE IF EXISTS api_access_logs, api_keys, spot_history, spots, schema_migrations');
-    const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    const files = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
     for (const file of files) {
       await connection.query(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
     }

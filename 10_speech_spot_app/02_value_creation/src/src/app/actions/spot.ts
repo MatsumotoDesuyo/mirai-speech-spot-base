@@ -7,7 +7,11 @@ import {
   InvalidImageUrlError,
 } from '@/application/usecases/CreateSpotUseCase';
 import { UpdateSpotUseCase, SpotImagesChangedError } from '@/application/usecases/UpdateSpotUseCase';
-import { DeleteSpotUseCase, AdminAuthenticationError, SpotNotFoundError } from '@/application/usecases/DeleteSpotUseCase';
+import {
+  DeleteSpotUseCase,
+  AdminAuthenticationError,
+  SpotNotFoundError,
+} from '@/application/usecases/DeleteSpotUseCase';
 import { INVALID_ARGUMENTS_MESSAGE, ValidationError } from '@/domain/models/ValidationError';
 import { getSpotRepository } from '@/infrastructure/repositories';
 import { generatePresignedUploadUrl } from '@/lib/r2/client';
@@ -96,10 +100,7 @@ export async function getUploadUrls(
 
     const results = await Promise.all(
       files.map(async (file) => {
-        const { uploadUrl, publicUrl } = await generatePresignedUploadUrl(
-          file.fileName,
-          file.mimeType,
-        );
+        const { uploadUrl, publicUrl } = await generatePresignedUploadUrl(file.fileName, file.mimeType);
         return { uploadUrl, publicUrl };
       }),
     );
@@ -137,8 +138,16 @@ export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: 
       process.env.NEXT_PUBLIC_R2_PUBLIC_URL,
     );
     const result = await useCase.execute({
-      passcode, title, description, rating, lat, lng,
-      bestTime, audienceAttributes, carAccessibility, imageUrls,
+      passcode,
+      title,
+      description,
+      rating,
+      lat,
+      lng,
+      bestTime,
+      audienceAttributes,
+      carAccessibility,
+      imageUrls,
     });
 
     return { success: true, data: result };
@@ -151,10 +160,7 @@ export async function createSpot(formData: FormData): Promise<ApiResponse<{ id: 
   }
 }
 
-export async function deleteSpot(
-  spotId: string,
-  adminPassword: string
-): Promise<ApiResponse> {
+export async function deleteSpot(spotId: string, adminPassword: string): Promise<ApiResponse> {
   try {
     assertArguments(typeof spotId === 'string' && typeof adminPassword === 'string');
     const useCase = new DeleteSpotUseCase(getSpotRepository(), process.env.ADMIN_PASSWORD!);
@@ -193,8 +199,18 @@ export async function updateSpot(formData: FormData): Promise<ApiResponse<{ id: 
       process.env.NEXT_PUBLIC_R2_PUBLIC_URL,
     );
     const result = await useCase.execute({
-      passcode, spotId, title, description, rating, lat, lng,
-      bestTime, audienceAttributes, carAccessibility, existingImages, newImageUrls: imageUrls,
+      passcode,
+      spotId,
+      title,
+      description,
+      rating,
+      lat,
+      lng,
+      bestTime,
+      audienceAttributes,
+      carAccessibility,
+      existingImages,
+      newImageUrls: imageUrls,
     });
 
     return { success: true, data: result };

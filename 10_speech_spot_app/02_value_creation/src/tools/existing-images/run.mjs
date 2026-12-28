@@ -62,13 +62,16 @@ function codeVersion() {
   let commit = null;
   let dirty = null;
   try {
-    const git = (...a) => execFileSync('git', ['-C', APP_ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const git = (...a) =>
+      execFileSync('git', ['-C', APP_ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     commit = git('rev-parse', 'HEAD');
     dirty = git('status', '--porcelain', '--', 'src/lib', 'tools/existing-images', 'public/models').length > 0;
   } catch {
     // git の外で走らせたとき
   }
-  const lines = CODE_FILES.map((f) => `${f}\0${existsSync(path.join(APP_ROOT, f)) ? sha256(readFileSync(path.join(APP_ROOT, f))) : 'missing'}`);
+  const lines = CODE_FILES.map(
+    (f) => `${f}\0${existsSync(path.join(APP_ROOT, f)) ? sha256(readFileSync(path.join(APP_ROOT, f))) : 'missing'}`,
+  );
   return { commit, dirty, code: sha256(lines.join('\n')) };
 }
 
@@ -154,7 +157,8 @@ function cmdManifest(opts) {
   const text = rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
   if (existsSync(manifestPath(work))) {
     const now = readFileSync(manifestPath(work), 'utf8');
-    if (now !== text) throw new Error('台帳が既にあり、一覧から作り直したものと違う (作り直すなら、別の作業のフォルダで)');
+    if (now !== text)
+      throw new Error('台帳が既にあり、一覧から作り直したものと違う (作り直すなら、別の作業のフォルダで)');
     log(`台帳は同じ: ${rows.length} 枚`);
     return;
   }
@@ -226,7 +230,8 @@ async function cmdProcess(opts) {
     const manual = manualRegionsOf(work, r.n);
     const f = outputFile(work, r.n);
     const outputSha = existsSync(f) ? sha256(readFileSync(f)) : null;
-    if (needsProcess({ fetched: fetched.has(r.n), record: done.get(r.n), outputSha, regions: manual })) todo.push({ r, manual });
+    if (needsProcess({ fetched: fetched.has(r.n), record: done.get(r.n), outputSha, regions: manual }))
+      todo.push({ r, manual });
   }
   log(`描き直す: ${todo.length} 枚 (取っていない ${rows.filter((r) => !fetched.has(r.n)).length})`);
   if (todo.length === 0) return;
@@ -280,9 +285,28 @@ function cmdCheck(opts) {
   const rows = readManifest(work);
   const fetched = loadState(work, 'fetch');
   const done = loadState(work, 'process');
-  const r = { manifest: rows.length, fetched: 0, processed: 0, outputMissing: 0, outputHashMismatch: 0, metadata: 0, metadataKinds: {},
-    keyBadForm: 0, keyDuplicate: 0, keyEqualsOld: 0, withAutoFaces: 0, autoFaces: 0, withManual: 0, manualRegions: 0,
-    manualStale: 0, manualStaleNs: [], boxErrors: 0, boxErrorNs: [], versions: {}, withoutVersion: 0 };
+  const r = {
+    manifest: rows.length,
+    fetched: 0,
+    processed: 0,
+    outputMissing: 0,
+    outputHashMismatch: 0,
+    metadata: 0,
+    metadataKinds: {},
+    keyBadForm: 0,
+    keyDuplicate: 0,
+    keyEqualsOld: 0,
+    withAutoFaces: 0,
+    autoFaces: 0,
+    withManual: 0,
+    manualRegions: 0,
+    manualStale: 0,
+    manualStaleNs: [],
+    boxErrors: 0,
+    boxErrorNs: [],
+    versions: {},
+    withoutVersion: 0,
+  };
   const keySeen = new Set();
   const oldKeys = new Set(rows.map((x) => x.oldKey));
   for (const row of rows) {
@@ -309,21 +333,41 @@ function cmdCheck(opts) {
       r.withoutVersion++;
     }
     const f = outputFile(work, row.n);
-    if (!existsSync(f)) { r.outputMissing++; continue; }
+    if (!existsSync(f)) {
+      r.outputMissing++;
+      continue;
+    }
     const buf = readFileSync(f);
     if (sha256(buf) !== d.sha256) r.outputHashMismatch++;
     const meta = metadataSegments(buf);
-    if (meta.length) { r.metadata++; for (const m of meta) r.metadataKinds[m] = (r.metadataKinds[m] || 0) + 1; }
+    if (meta.length) {
+      r.metadata++;
+      for (const m of meta) r.metadataKinds[m] = (r.metadataKinds[m] || 0) + 1;
+    }
     if (!NEW_KEY_RE.test(d.key)) r.keyBadForm++;
     if (keySeen.has(d.key)) r.keyDuplicate++;
     keySeen.add(d.key);
     if (oldKeys.has(d.key)) r.keyEqualsOld++;
-    if (d.faces.length) { r.withAutoFaces++; r.autoFaces += d.faces.length; }
-    if (d.manual.length) { r.withManual++; r.manualRegions += d.manual.length; }
+    if (d.faces.length) {
+      r.withAutoFaces++;
+      r.autoFaces += d.faces.length;
+    }
+    if (d.manual.length) {
+      r.withManual++;
+      r.manualRegions += d.manual.length;
+    }
   }
   writeAtomic(path.join(work, 'check.json'), JSON.stringify(r, null, 1));
   console.log(JSON.stringify(r, null, 1));
-  const bad = r.outputMissing + r.outputHashMismatch + r.metadata + r.keyBadForm + r.keyDuplicate + r.keyEqualsOld + r.manualStale + r.boxErrors;
+  const bad =
+    r.outputMissing +
+    r.outputHashMismatch +
+    r.metadata +
+    r.keyBadForm +
+    r.keyDuplicate +
+    r.keyEqualsOld +
+    r.manualStale +
+    r.boxErrors;
   if (bad || r.processed !== r.manifest) process.exitCode = 3;
 }
 
@@ -335,7 +379,11 @@ async function cmdServe(opts) {
   let queue = Promise.resolve();
   const ctl = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
-    if (url.pathname !== '/view') { res.writeHead(404); res.end(); return; }
+    if (url.pathname !== '/view') {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const src = url.searchParams.get('src') === 'in' ? 'in' : 'out';
     const n = Number(url.searchParams.get('n'));
     const rect = url.searchParams.get('rect') ? url.searchParams.get('rect').split(',').map(Number) : null;
@@ -345,23 +393,38 @@ async function cmdServe(opts) {
       const f = path.join(work, 'review', 'boxes', `${n}.json`);
       if (existsSync(f)) {
         const j = JSON.parse(readFileSync(f, 'utf8'));
-        const col = (list, color, dashed) => (list ?? []).map((it) => ({ b: Array.isArray(it) ? it : it.b, color, dashed }));
+        const col = (list, color, dashed) =>
+          (list ?? []).map((it) => ({ b: Array.isArray(it) ? it : it.b, color, dashed }));
         boxes = [...col(j.faces, '#ff0000'), ...col(j.plates, '#0060ff'), ...col(j.crowds, '#ff8800', true)];
       }
     }
-    const run = queue.then(() => tool.page.ev(`window.__n24.view(${JSON.stringify(src)}, ${n}, ${JSON.stringify(rect)}, ${outW}, ${JSON.stringify(boxes)})`));
+    const run = queue.then(() =>
+      tool.page.ev(
+        `window.__n24.view(${JSON.stringify(src)}, ${n}, ${JSON.stringify(rect)}, ${outW}, ${JSON.stringify(boxes)})`,
+      ),
+    );
     queue = run.catch(() => undefined);
     run.then(
       (v) => {
-        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'X-View': JSON.stringify({ W: v.W, H: v.H, crop: v.crop, scale: v.scale, step: v.step }) });
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'X-View': JSON.stringify({ W: v.W, H: v.H, crop: v.crop, scale: v.scale, step: v.step }),
+        });
         res.end(Buffer.from(v.jpeg, 'base64'));
       },
-      (e) => { res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end(String(e.message)); },
+      (e) => {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end(String(e.message));
+      },
     );
   });
   await new Promise((resolve) => ctl.listen(port, '127.0.0.1', resolve));
   log(`絵の server: http://127.0.0.1:${port}/view?n=<番号>[&rect=x,y,w,h][&outW=][&boxes=1] (止めるまで動く)`);
-  const stop = async () => { ctl.close(); await tool.close(); process.exit(0); };
+  const stop = async () => {
+    ctl.close();
+    await tool.close();
+    process.exit(0);
+  };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }
@@ -406,8 +469,10 @@ function cmdSample(opts) {
   }
   doubts.sort((a, b) => a.n - b.n);
   writeAtomic(samplePath, JSON.stringify({ random: sample, doubts: doubts.map((d) => d.n) }, null, 1));
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const card = (n, note) => `<figure id="n${n}"><figcaption>${n} 番${note ? ` — ${esc(note)}` : ''}</figcaption>` +
+  const esc = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const card = (n, note) =>
+    `<figure id="n${n}"><figcaption>${n} 番${note ? ` — ${esc(note)}` : ''}</figcaption>` +
     `<a href="../out/${n}.jpg" target="_blank"><img src="../out/${n}.jpg" loading="lazy" alt="${n} 番の出力"></a></figure>`;
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>#24 の抜き取り (手元だけ)</title>
 <style>body{font-family:sans-serif;margin:16px;background:#222;color:#eee}figure{margin:0 0 28px}img{max-width:100%;height:auto;border:1px solid #555}
@@ -418,7 +483,9 @@ figcaption{margin:4px 0;font-size:14px}h2{border-bottom:1px solid #666}</style><
 <h2>AI が決めかねた画像 (${doubts.length} 枚)</h2>${doubts.map((d) => card(d.n, d.note)).join('\n') || '<p>なし</p>'}
 </body></html>`;
   writeAtomic(path.join(work, 'review', 'index.html'), html);
-  log(`抜き取りの頁: ${path.join(work, 'review', 'index.html')} (無作為 ${sample.length}、決めかねた ${doubts.length})`);
+  log(
+    `抜き取りの頁: ${path.join(work, 'review', 'index.html')} (無作為 ${sample.length}、決めかねた ${doubts.length})`,
+  );
 }
 
 // --- parity: 投稿の画面 (手元の production build の確かめ用の頁) の出力と、道具の出力を比べる ---
@@ -440,24 +507,42 @@ async function cmdParity(opts) {
       if (!row || !d) throw new Error(`${n} 番は描き直していない`);
       if (d.manual.length) throw new Error(`${n} 番は手で足した範囲がある (比べは自動だけの出力で)`);
       await app.navigate(harness);
-      if (!(await app.waitFor('typeof window.__n24h?.openNew === "function"', 30000))) throw new Error('確かめ用の頁が開かない');
+      if (!(await app.waitFor('typeof window.__n24h?.openNew === "function"', 30000)))
+        throw new Error('確かめ用の頁が開かない');
       await app.ev('window.__n24h.openNew()');
-      if (!(await app.waitFor('!!document.querySelector("input[type=file]:not([capture])")', 15000))) throw new Error('投稿の画面が開かない');
+      if (!(await app.waitFor('!!document.querySelector("input[type=file]:not([capture])")', 15000)))
+        throw new Error('投稿の画面が開かない');
       const { root } = await tool.edge.send('DOM.getDocument', {}, app.sessionId);
-      const { nodeId } = await tool.edge.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]:not([capture])' }, app.sessionId);
-      await tool.edge.send('DOM.setFileInputFiles', { nodeId, files: [path.resolve(inputFile(work, row))] }, app.sessionId);
+      const { nodeId } = await tool.edge.send(
+        'DOM.querySelector',
+        { nodeId: root.nodeId, selector: 'input[type=file]:not([capture])' },
+        app.sessionId,
+      );
+      await tool.edge.send(
+        'DOM.setFileInputFiles',
+        { nodeId, files: [path.resolve(inputFile(work, row))] },
+        app.sessionId,
+      );
       const attached = await app.waitFor('document.querySelectorAll("img[src^=\\"blob:\\"]").length === 1', 120000);
       if (!attached) {
         const text = await app.ev('document.body.innerText.slice(0, 300)');
         results.push({ n, attached: false, text });
         continue;
       }
-      const b64 = await app.ev(`(async () => { const img = document.querySelector('img[src^="blob:"]'); const b = await (await fetch(img.src)).blob();
+      const b64 =
+        await app.ev(`(async () => { const img = document.querySelector('img[src^="blob:"]'); const b = await (await fetch(img.src)).blob();
         return await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, '')); r.readAsDataURL(b); }); })()`);
       const appBuf = Buffer.from(b64, 'base64');
       const cmp = await tool.page.ev(`window.__n24.compare(${n}, ${JSON.stringify(b64)})`);
       const toolBuf = readFileSync(outputFile(work, n));
-      results.push({ n, attached: true, sameBytes: appBuf.equals(toolBuf), appMeta: metadataSegments(appBuf), autoFaces: d.faces.length, ...cmp });
+      results.push({
+        n,
+        attached: true,
+        sameBytes: appBuf.equals(toolBuf),
+        appMeta: metadataSegments(appBuf),
+        autoFaces: d.faces.length,
+        ...cmp,
+      });
       log(n, JSON.stringify(results.at(-1)));
     }
   } finally {
@@ -485,15 +570,17 @@ function cmdStatus(opts) {
   const lines = (s) => readJsonl(path.join(work, 'state', `${s}.jsonl`));
   const fetchFailing = currentFailures(lines('fetch'), lines('fetch-error'));
   const processFailing = currentFailures(lines('process'), lines('process-error'));
-  console.log(JSON.stringify({
-    manifest: rows.length,
-    fetched: loadState(work, 'fetch').size,
-    fetchFailingNow: fetchFailing.length,
-    fetchErrorRecords: lines('fetch-error').length,
-    processed: loadState(work, 'process').size,
-    processFailingNow: processFailing.length,
-    processErrorRecords: lines('process-error').length,
-  }));
+  console.log(
+    JSON.stringify({
+      manifest: rows.length,
+      fetched: loadState(work, 'fetch').size,
+      fetchFailingNow: fetchFailing.length,
+      fetchErrorRecords: lines('fetch-error').length,
+      processed: loadState(work, 'process').size,
+      processFailingNow: processFailing.length,
+      processErrorRecords: lines('process-error').length,
+    }),
+  );
 }
 
 // --- selftest: 頁の側の自己の試し (人の写らない作り物の画像。台帳は読まない)。--work は Edge の profile の置き場だけに使う ---
@@ -502,8 +589,14 @@ async function cmdSelftest(opts) {
   const tool = await openToolPage(work, { withImages: false });
   try {
     const r = await tool.page.ev('window.__n24.selftest()');
-    const ok = r.type === 'image/jpeg' && r.size[0] === 1200 && r.size[1] === 800 && r.decoded[0] === 1200 && r.decoded[1] === 800
-      && r.insideDiff > 20 && r.outsideDiff < 1;
+    const ok =
+      r.type === 'image/jpeg' &&
+      r.size[0] === 1200 &&
+      r.size[1] === 800 &&
+      r.decoded[0] === 1200 &&
+      r.decoded[1] === 800 &&
+      r.insideDiff > 20 &&
+      r.outsideDiff < 1;
     console.log(JSON.stringify({ ok, ...r }));
     if (!ok) process.exitCode = 3;
   } finally {
@@ -511,7 +604,19 @@ async function cmdSelftest(opts) {
   }
 }
 
-const COMMANDS = { list: cmdList, manifest: cmdManifest, fetch: cmdFetch, process: cmdProcess, check: cmdCheck, serve: cmdServe, view: cmdView, sample: cmdSample, parity: cmdParity, status: cmdStatus, selftest: cmdSelftest };
+const COMMANDS = {
+  list: cmdList,
+  manifest: cmdManifest,
+  fetch: cmdFetch,
+  process: cmdProcess,
+  check: cmdCheck,
+  serve: cmdServe,
+  view: cmdView,
+  sample: cmdSample,
+  parity: cmdParity,
+  status: cmdStatus,
+  selftest: cmdSelftest,
+};
 
 const { cmd, opts } = parseArgs(process.argv.slice(2));
 if (!COMMANDS[cmd]) {

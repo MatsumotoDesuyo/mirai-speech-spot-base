@@ -93,7 +93,14 @@ function boxLine(src: Float32Array, dst: Float32Array, start: number, step: numb
 }
 
 /** 1 本の並びを、ガウスの重み (半径 ceil(3σ)、和を 1 に) で畳んで dst に書く。端の外は端の値を延ばす */
-function kernelLine(src: Float32Array, dst: Float32Array, start: number, step: number, len: number, kernel: Float32Array): void {
+function kernelLine(
+  src: Float32Array,
+  dst: Float32Array,
+  start: number,
+  step: number,
+  len: number,
+  kernel: Float32Array,
+): void {
   const r = (kernel.length - 1) / 2;
   for (let i = 0; i < len; i++) {
     let acc = 0;
@@ -120,22 +127,32 @@ function gaussKernel(sigma: number): Float32Array {
  */
 export function gaussianBlurRgbaReference(buf: Float32Array, width: number, height: number, sigma: number): void {
   const tmp = new Float32Array(buf.length);
-  const horizontal = (src: Float32Array, dst: Float32Array, line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void) => {
+  const horizontal = (
+    src: Float32Array,
+    dst: Float32Array,
+    line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void,
+  ) => {
     for (let y = 0; y < height; y++) for (let c = 0; c < 3; c++) line(src, dst, y * width * 4 + c, 4, width);
   };
-  const vertical = (src: Float32Array, dst: Float32Array, line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void) => {
+  const vertical = (
+    src: Float32Array,
+    dst: Float32Array,
+    line: (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => void,
+  ) => {
     for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) line(src, dst, x * 4 + c, width * 4, height);
   };
   if (sigma >= P7_PARAMS.boxBlurMinSigma) {
     for (const size of gaussBoxSizes(sigma)) {
       const r = (size - 1) / 2;
-      const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => boxLine(s, d, start, step, len, r);
+      const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) =>
+        boxLine(s, d, start, step, len, r);
       horizontal(buf, tmp, line);
       vertical(tmp, buf, line);
     }
   } else {
     const kernel = gaussKernel(sigma);
-    const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) => kernelLine(s, d, start, step, len, kernel);
+    const line = (s: Float32Array, d: Float32Array, start: number, step: number, len: number) =>
+      kernelLine(s, d, start, step, len, kernel);
     horizontal(buf, tmp, line);
     vertical(tmp, buf, line);
   }
@@ -145,7 +162,12 @@ export function gaussianBlurRgbaReference(buf: Float32Array, width: number, heig
  * 画素 (RGBA、幅 width、高さ height) の上の各範囲に P7 を当てる (その場で書き換える)。
  * 大きさの無い範囲・数でない範囲・画像の外の範囲は飛ばす。画像の端にかかる範囲は、画像の中だけを塗る
  */
-export function applyP7Reference(pixels: Uint8ClampedArray, width: number, height: number, regions: readonly BlurRegion[]): void {
+export function applyP7Reference(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  regions: readonly BlurRegion[],
+): void {
   for (const r of regions) {
     if (!isUsable(r)) continue;
     const { grow } = shapeOf(r);

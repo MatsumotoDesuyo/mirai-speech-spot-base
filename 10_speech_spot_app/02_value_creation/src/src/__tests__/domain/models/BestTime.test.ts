@@ -30,7 +30,9 @@ describe('BestTime Value Object', () => {
 
     it('valuesは不変', () => {
       const bt = BestTime.create([8, 12]);
-      expect(() => { (bt.values as number[])[0] = 999; }).toThrow();
+      expect(() => {
+        (bt.values as number[])[0] = 999;
+      }).toThrow();
     });
   });
 

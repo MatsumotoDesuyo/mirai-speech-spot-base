@@ -14,7 +14,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { INTAKE_CANCELLED_MESSAGE, type IntakePhase } from '@/lib/imageIntake';
 import { createSpotImageIntake } from '@/lib/spotImageIntake';
-import { createFaceBlurrer, FACE_BLUR_FAILED_MESSAGE, type FaceBlurWorker, type FaceBlurrer } from '@/lib/faceBlur/faceBlur';
+import {
+  createFaceBlurrer,
+  FACE_BLUR_FAILED_MESSAGE,
+  type FaceBlurWorker,
+  type FaceBlurrer,
+} from '@/lib/faceBlur/faceBlur';
 import type { FaceBlurRequest, FaceBlurResponse } from '@/lib/faceBlur/protocol';
 import {
   createManualBlurController,
@@ -40,19 +45,23 @@ class FakeWorker implements FaceBlurWorker {
   postMessage(m: FaceBlurRequest) {
     if (m.type === 'init') {
       if (this.initReply === 'hang') return;
-      const r: FaceBlurResponse = this.initReply === 'ready' ? { type: 'ready' } : { type: 'initError', message: 'offline' };
+      const r: FaceBlurResponse =
+        this.initReply === 'ready' ? { type: 'ready' } : { type: 'initError', message: 'offline' };
       queueMicrotask(() => this.onmessage?.({ data: r }));
       return;
     }
     this.log.push('blur');
     const r: FaceBlurResponse =
-      this.blurReply() === 'done' ? { type: 'done', id: m.id, pixels: m.pixels, faces: 0 } : { type: 'error', id: m.id, message: 'oom' };
+      this.blurReply() === 'done'
+        ? { type: 'done', id: m.id, pixels: m.pixels, faces: 0 }
+        : { type: 'error', id: m.id, message: 'oom' };
     queueMicrotask(() => this.onmessage?.({ data: r }));
   }
   terminate() {}
 }
 
-const W = 8, H = 6;
+const W = 8,
+  H = 6;
 function makeCtx(putFails = false) {
   const data = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < data.length; i++) data[i] = (i * 37) % 256;
@@ -89,7 +98,11 @@ function setup(opts: Setup = {}) {
   const gates: (() => void)[] = [];
   const blurrer = createFaceBlurrer({
     createWorker: () =>
-      new FakeWorker(opts.initReply ?? 'ready', () => ((opts.failBlurAt ?? []).includes(blurCount++) ? 'error' : 'done'), log),
+      new FakeWorker(
+        opts.initReply ?? 'ready',
+        () => ((opts.failBlurAt ?? []).includes(blurCount++) ? 'error' : 'done'),
+        log,
+      ),
     modelUrl: () => 'http://localhost/models/yunet/face_detection_yunet_2026may.onnx',
   });
   const controller: ManualBlurController = createManualBlurController();

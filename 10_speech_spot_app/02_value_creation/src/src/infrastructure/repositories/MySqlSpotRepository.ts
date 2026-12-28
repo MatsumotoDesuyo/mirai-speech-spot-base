@@ -62,7 +62,8 @@ function toListItem(row: SpotRow): SpotListItem {
   };
 }
 
-const jsonOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : JSON.stringify(value));
+const jsonOrNull = (value: unknown): string | null =>
+  value === null || value === undefined ? null : JSON.stringify(value);
 
 /** Spot.toInsertRecord() / toUpdateRecord() の、DB に保存する列の形 */
 interface SpotRecord {
@@ -175,7 +176,9 @@ export class MySqlSpotRepository implements ISpotRepository {
 
   /** transaction の中で 1 行を押さえて読む (無ければ null) */
   private async lockRow(connection: PoolConnection, id: string): Promise<SpotListItem | null> {
-    const [rows] = await connection.execute<SpotRow[]>(`SELECT ${SPOT_COLUMNS} FROM spots WHERE id = ? FOR UPDATE`, [id]);
+    const [rows] = await connection.execute<SpotRow[]>(`SELECT ${SPOT_COLUMNS} FROM spots WHERE id = ? FOR UPDATE`, [
+      id,
+    ]);
     return rows[0] ? toListItem(rows[0]) : null;
   }
 

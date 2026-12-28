@@ -43,7 +43,10 @@ async function headersOf(respond: Responder): Promise<Record<string, string>> {
 
 /** Next の 404 と同じ形: writeHead に header を渡す */
 const notFoundWithHeaders: Responder = (res) => {
-  res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-cache, no-store, max-age=0, must-revalidate' });
+  res.writeHead(404, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'private, no-cache, no-store, max-age=0, must-revalidate',
+  });
   res.end('<html>not found</html>');
 };
 
@@ -77,7 +80,9 @@ const ownServerTimingInWriteHeadArray: Responder = (res) => {
 
 function leaked(headers: Record<string, string>): string[] {
   const text = JSON.stringify(headers);
-  return ['sentry-trace', 'baggage', 'fakekey', 'sentry-org_id', 'sentry-public_key', 'outside'].filter((s) => text.includes(s));
+  return ['sentry-trace', 'baggage', 'fakekey', 'sentry-org_id', 'sentry-public_key', 'outside'].filter((s) =>
+    text.includes(s),
+  );
 }
 
 afterEach(async () => {
@@ -109,7 +114,11 @@ describe('応答の Server-Timing (本物の SDK と、手元の HTTP サーバ�
 
   it('startSentry で初期化すると、404・動的な頁のどちらにも、trace の印も DSN の字も出ない', async () => {
     expect(
-      await startSentry({ env: { SENTRY_DSN: DSN, SENTRY_ENVIRONMENT: 'dev' }, extraOptions: { transport }, log: () => {} }),
+      await startSentry({
+        env: { SENTRY_DSN: DSN, SENTRY_ENVIRONMENT: 'dev' },
+        extraOptions: { transport },
+        log: () => {},
+      }),
     ).toBe(true);
 
     for (const respond of [notFoundWithHeaders, dynamicWithSetHeader]) {
