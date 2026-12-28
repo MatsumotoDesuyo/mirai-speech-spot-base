@@ -35,9 +35,18 @@ export function tapRegion(x: number, y: number, image: Size, size: TapSize, shap
 }
 
 /** 押した所 (ax, ay) から引いた所 (bx, by) までの矩形の範囲。小さすぎるときは null (触れたと同じに扱う) */
-export function dragRegion(ax: number, ay: number, bx: number, by: number, image: Size, shape: BlurShape): BlurRegion | null {
-  const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx);
-  const y0 = Math.min(ay, by), y1 = Math.max(ay, by);
+export function dragRegion(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  image: Size,
+  shape: BlurShape,
+): BlurRegion | null {
+  const x0 = Math.min(ax, bx),
+    x1 = Math.max(ax, bx);
+  const y0 = Math.min(ay, by),
+    y1 = Math.max(ay, by);
   const min = Math.max(MIN_REGION_PX, Math.min(image.width, image.height) * MIN_BOX_RATIO);
   if (x1 - x0 < min || y1 - y0 < min) return null;
   return { x0, y0, x1, y1, shape };
@@ -58,7 +67,12 @@ export function hitTest(regions: readonly BlurRegion[], x: number, y: number): n
 }
 
 /** 画面の座標 (clientX, clientY) を、表示の矩形 (CSS px) から画像の座標に写す */
-export function toImagePoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, image: Size): { x: number; y: number } {
+export function toImagePoint(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  image: Size,
+): { x: number; y: number } {
   return {
     x: ((clientX - rect.left) / rect.width) * image.width,
     y: ((clientY - rect.top) / rect.height) * image.height,
@@ -91,7 +105,11 @@ export function regionsReducer(state: RegionsState, action: RegionsAction): Regi
     case 'add':
       return { regions: [...state.regions, action.region], selected: null };
     case 'select':
-      return { ...state, selected: action.index !== null && action.index >= 0 && action.index < state.regions.length ? action.index : null };
+      return {
+        ...state,
+        selected:
+          action.index !== null && action.index >= 0 && action.index < state.regions.length ? action.index : null,
+      };
     case 'deleteSelected':
       if (state.selected === null) return state;
       return { regions: state.regions.filter((_, i) => i !== state.selected), selected: null };

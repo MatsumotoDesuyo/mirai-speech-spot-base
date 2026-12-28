@@ -105,7 +105,10 @@ export class GetSpotsApiUseCase {
 }
 
 function rateLimitExceeded(recordError?: AccessLogWriteError): RateLimitExceededError {
-  return new RateLimitExceededError(`Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`, recordError);
+  return new RateLimitExceededError(
+    `Daily API limit (${DAILY_RATE_LIMIT} requests) exceeded. Try again tomorrow.`,
+    recordError,
+  );
 }
 
 /**

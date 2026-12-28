@@ -45,7 +45,8 @@ function tempDir(prefix: string): string {
 }
 function put(file: string, data: string | Buffer): void {
   const parts: string[] = [];
-  for (let d = path.dirname(file); !made.dirs.includes(d) && d !== path.dirname(d); d = path.dirname(d)) parts.unshift(d);
+  for (let d = path.dirname(file); !made.dirs.includes(d) && d !== path.dirname(d); d = path.dirname(d))
+    parts.unshift(d);
   for (const d of parts) {
     mkdirSync(d, { recursive: true });
     if (!made.dirs.includes(d)) made.dirs.push(d);
@@ -55,10 +56,18 @@ function put(file: string, data: string | Buffer): void {
 }
 afterAll(() => {
   for (const f of made.files) {
-    try { unlinkSync(f); } catch { /* 既に無い */ }
+    try {
+      unlinkSync(f);
+    } catch {
+      /* 既に無い */
+    }
   }
   for (const d of [...made.dirs].sort((a, b) => b.length - a.length)) {
-    try { rmdirSync(d); } catch { /* 道具が作った中身が残る (state など) */ }
+    try {
+      rmdirSync(d);
+    } catch {
+      /* 道具が作った中身が残る (state など) */
+    }
   }
 });
 
@@ -85,9 +94,30 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
         { id: 'c', images: [] },
       ]);
       expect(rows).toEqual([
-        { n: 1, spotId: 'a', index: 0, oldUrl: `${BASE}/spots/1700000000003-x_y.jpeg`, oldKey: 'spots/1700000000003-x_y.jpeg', ext: 'jpeg' },
-        { n: 2, spotId: 'b', index: 0, oldUrl: `${BASE}/spots/1700000000001-IMG_1.JPG`, oldKey: 'spots/1700000000001-IMG_1.JPG', ext: 'jpg' },
-        { n: 3, spotId: 'b', index: 1, oldUrl: `${BASE}/spots/1700000000002-a.png`, oldKey: 'spots/1700000000002-a.png', ext: 'png' },
+        {
+          n: 1,
+          spotId: 'a',
+          index: 0,
+          oldUrl: `${BASE}/spots/1700000000003-x_y.jpeg`,
+          oldKey: 'spots/1700000000003-x_y.jpeg',
+          ext: 'jpeg',
+        },
+        {
+          n: 2,
+          spotId: 'b',
+          index: 0,
+          oldUrl: `${BASE}/spots/1700000000001-IMG_1.JPG`,
+          oldKey: 'spots/1700000000001-IMG_1.JPG',
+          ext: 'jpg',
+        },
+        {
+          n: 3,
+          spotId: 'b',
+          index: 1,
+          oldUrl: `${BASE}/spots/1700000000002-a.png`,
+          oldKey: 'spots/1700000000002-a.png',
+          ext: 'png',
+        },
       ]);
     });
 
@@ -99,7 +129,12 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
     it('同じ URL が 2 度あれば止める (2 つの spot が同じ object を指す形は、見込みの外)', () => {
       const u = `${BASE}/spots/1700000000001-a.jpg`;
-      expect(() => buildManifest([{ id: 'a', images: [u] }, { id: 'b', images: [u] }])).toThrow(/2 度/);
+      expect(() =>
+        buildManifest([
+          { id: 'a', images: [u] },
+          { id: 'b', images: [u] },
+        ]),
+      ).toThrow(/2 度/);
     });
 
     it('一覧の形が違えば止める', () => {
@@ -111,7 +146,9 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
   describe('新しい key', () => {
     it('spots/<13 桁の時刻>-<UUID か 32 桁の 16 進>.jpg (compressImage が付ける名と同じ形)', () => {
-      expect(newKeyOf(1798043003500, '12345678-1234-4123-8123-123456789abc.jpg')).toBe('spots/1798043003500-12345678-1234-4123-8123-123456789abc.jpg');
+      expect(newKeyOf(1798043003500, '12345678-1234-4123-8123-123456789abc.jpg')).toBe(
+        'spots/1798043003500-12345678-1234-4123-8123-123456789abc.jpg',
+      );
       expect(newKeyOf(1798043003500, '0123456789abcdef0123456789abcdef.jpg')).toMatch(NEW_KEY_RE);
       expect(() => newKeyOf(1798043003500, 'IMG_0001.jpg')).toThrow();
       expect(() => newKeyOf(1798043003500, '12345678-1234-4123-8123-123456789abc.png')).toThrow();
@@ -121,7 +158,11 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
   describe('メタ情報の区画 (metadataSegments)', () => {
     it('JFIF の APP0 と、sRGB の ICC の APP2 だけなら、無いとみなす (Chromium の Canvas の JPEG の形)', () => {
-      const b = jpeg([0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'], [0xe2, 'ICC_PROFILE\x00\x01\x01'], [0xdb, '\x00'.repeat(65)]);
+      const b = jpeg(
+        [0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'],
+        [0xe2, 'ICC_PROFILE\x00\x01\x01'],
+        [0xdb, '\x00'.repeat(65)],
+      );
       expect(metadataSegments(b)).toEqual([]);
       expect(jpegSegments(b).map((s) => s.name)).toEqual(['APP0', 'APP2', '0xdb', '0xda']);
     });
@@ -137,7 +178,10 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
     });
 
     it('SOS より後 (画素) は読まない。JPEG でなければ止める', () => {
-      const b = Buffer.concat([jpeg([0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00']), Buffer.from([0xff, 0xe1, 0x00, 0x04, 0x00, 0x00])]);
+      const b = Buffer.concat([
+        jpeg([0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00']),
+        Buffer.from([0xff, 0xe1, 0x00, 0x04, 0x00, 0x00]),
+      ]);
       expect(metadataSegments(b)).toEqual([]);
       expect(() => metadataSegments(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'))).toThrow(/JPEG でない/);
     });
@@ -145,7 +189,12 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
   describe('下見の箱 → 手で足す範囲 (regionsFromBoxes)', () => {
     it('顔は楕円、ナンバーと人だかりは角丸。箱は [x0, y0, x1, y1]', () => {
-      expect(regionsFromBoxes({ faces: [{ b: [1, 2, 30, 40], kind: 'real' }], plates: [{ b: [5, 6, 7, 8] }], crowds: [[10, 10, 20, 12]] }, 1)).toEqual([
+      expect(
+        regionsFromBoxes(
+          { faces: [{ b: [1, 2, 30, 40], kind: 'real' }], plates: [{ b: [5, 6, 7, 8] }], crowds: [[10, 10, 20, 12]] },
+          1,
+        ),
+      ).toEqual([
         { x0: 1, y0: 2, x1: 30, y1: 40, shape: 'ellipse' },
         { x0: 5, y0: 6, x1: 7, y1: 8, shape: 'roundedRect' },
         { x0: 10, y0: 10, x1: 20, y1: 12, shape: 'roundedRect' },
@@ -219,15 +268,25 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
     it('記録は番号ごとに最後の行を採る (描き直し直した後の記録)', () => {
       const work = tempDir('n24-state-');
-      put(path.join(work, 'state', 'process.jsonl'), `${JSON.stringify({ n: 1, sha256: 'first' })}\n${JSON.stringify({ n: 2, sha256: 'x' })}\n${JSON.stringify({ n: 1, sha256: 'last' })}\n`);
+      put(
+        path.join(work, 'state', 'process.jsonl'),
+        `${JSON.stringify({ n: 1, sha256: 'first' })}\n${JSON.stringify({ n: 2, sha256: 'x' })}\n${JSON.stringify({ n: 1, sha256: 'last' })}\n`,
+      );
       const m = loadState(work, 'process');
       expect(m.get(1).sha256).toBe('last');
       expect(m.size).toBe(2);
     });
 
     it('今も失敗している番号: 後で成功したものは数えず、成功の後にまた失敗したものは数える', () => {
-      const ok = [{ n: 1, at: '2026-12-24T00:00:02Z' }, { n: 2, at: '2026-12-24T00:00:02Z' }];
-      const err = [{ n: 1, at: '2026-12-24T00:00:01Z' }, { n: 2, at: '2026-12-24T00:00:03Z' }, { n: 3, at: '2026-12-24T00:00:01Z' }];
+      const ok = [
+        { n: 1, at: '2026-12-24T00:00:02Z' },
+        { n: 2, at: '2026-12-24T00:00:02Z' },
+      ];
+      const err = [
+        { n: 1, at: '2026-12-24T00:00:01Z' },
+        { n: 2, at: '2026-12-24T00:00:03Z' },
+        { n: 3, at: '2026-12-24T00:00:01Z' },
+      ];
       expect(currentFailures(ok, err)).toEqual([2, 3]);
     });
   });
@@ -245,15 +304,48 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
   describe('check: 下見の箱と出力の食い違い (run.mjs を走らせる)', () => {
     const out = jpeg([0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00']);
-    const keys = ['spots/1800000000001-12345678-1234-4123-8123-123456789ab1.jpg', 'spots/1800000000002-12345678-1234-4123-8123-123456789ab2.jpg'];
+    const keys = [
+      'spots/1800000000001-12345678-1234-4123-8123-123456789ab1.jpg',
+      'spots/1800000000002-12345678-1234-4123-8123-123456789ab2.jpg',
+    ];
     function setUp(): string {
       const work = tempDir('n24-check-');
-      const rows = [1, 2].map((n) => ({ n, spotId: 's', index: n - 1, oldUrl: `${BASE}/spots/170000000000${n}-a${n}.jpg`, oldKey: `spots/170000000000${n}-a${n}.jpg`, ext: 'jpg' }));
+      const rows = [1, 2].map((n) => ({
+        n,
+        spotId: 's',
+        index: n - 1,
+        oldUrl: `${BASE}/spots/170000000000${n}-a${n}.jpg`,
+        oldKey: `spots/170000000000${n}-a${n}.jpg`,
+        ext: 'jpg',
+      }));
       put(path.join(work, 'manifest.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-      put(path.join(work, 'state', 'fetch.jsonl'), rows.map((r) => JSON.stringify({ n: r.n, sha256: 'x', size: 1, type: 'image/jpeg', at: '2026-12-24T00:00:00Z' })).join('\n') + '\n');
+      put(
+        path.join(work, 'state', 'fetch.jsonl'),
+        rows
+          .map((r) => JSON.stringify({ n: r.n, sha256: 'x', size: 1, type: 'image/jpeg', at: '2026-12-24T00:00:00Z' }))
+          .join('\n') + '\n',
+      );
       put(path.join(work, 'out', '1.jpg'), out);
       put(path.join(work, 'out', '2.jpg'), out);
-      put(path.join(work, 'state', 'process.jsonl'), rows.map((r) => JSON.stringify({ n: r.n, key: keys[r.n - 1], sha256: sha256(out), size: out.length, width: 1, height: 1, faces: [], manual: [], manualSha256: regionsSha([]), at: '2026-12-24T00:00:01Z' })).join('\n') + '\n');
+      put(
+        path.join(work, 'state', 'process.jsonl'),
+        rows
+          .map((r) =>
+            JSON.stringify({
+              n: r.n,
+              key: keys[r.n - 1],
+              sha256: sha256(out),
+              size: out.length,
+              width: 1,
+              height: 1,
+              faces: [],
+              manual: [],
+              manualSha256: regionsSha([]),
+              at: '2026-12-24T00:00:01Z',
+            }),
+          )
+          .join('\n') + '\n',
+      );
       made.files.push(path.join(work, 'check.json'));
       return work;
     }
@@ -279,8 +371,25 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
       expect(stale.out.manualStaleNs).toEqual([1]);
       // process を流した後と同じ形の記録を足す (同じ出力でも、記録の範囲が今の箱と合えば通る)
       const regions = regionsFromBoxes(box, 1);
-      put(path.join(work, 'state', 'process.jsonl'),
-        [1, 2].map((n) => JSON.stringify({ n, key: keys[n - 1], sha256: sha256(out), size: out.length, width: 1, height: 1, faces: [], manual: n === 1 ? regions : [], manualSha256: regionsSha(n === 1 ? regions : []), at: '2026-12-24T00:00:02Z' })).join('\n') + '\n');
+      put(
+        path.join(work, 'state', 'process.jsonl'),
+        [1, 2]
+          .map((n) =>
+            JSON.stringify({
+              n,
+              key: keys[n - 1],
+              sha256: sha256(out),
+              size: out.length,
+              width: 1,
+              height: 1,
+              faces: [],
+              manual: n === 1 ? regions : [],
+              manualSha256: regionsSha(n === 1 ? regions : []),
+              at: '2026-12-24T00:00:02Z',
+            }),
+          )
+          .join('\n') + '\n',
+      );
       const fresh = check(work);
       expect(fresh.status).toBe(0);
       expect(fresh.out.manualStale).toBe(0);
@@ -298,8 +407,25 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
       const work = setUp();
       const bad = jpeg([0xe0, 'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'], [0xe1, 'Exif\x00\x00II*\x00']);
       put(path.join(work, 'out', '1.jpg'), bad);
-      put(path.join(work, 'state', 'process.jsonl'),
-        [1, 2].map((n) => JSON.stringify({ n, key: keys[n - 1], sha256: sha256(n === 1 ? bad : out), size: 1, width: 1, height: 1, faces: [], manual: [], manualSha256: regionsSha([]), at: '2026-12-24T00:00:02Z' })).join('\n') + '\n');
+      put(
+        path.join(work, 'state', 'process.jsonl'),
+        [1, 2]
+          .map((n) =>
+            JSON.stringify({
+              n,
+              key: keys[n - 1],
+              sha256: sha256(n === 1 ? bad : out),
+              size: 1,
+              width: 1,
+              height: 1,
+              faces: [],
+              manual: [],
+              manualSha256: regionsSha([]),
+              at: '2026-12-24T00:00:02Z',
+            }),
+          )
+          .join('\n') + '\n',
+      );
       const r = check(work);
       expect(r.status).toBe(3);
       expect(r.out.metadata).toBe(1);
@@ -317,7 +443,10 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
   describe('頁の server (配る道の照らし)', () => {
     async function withServer(fn: (origin: string) => Promise<void>) {
       const app = tempDir('n24-srv-');
-      put(path.join(app, 'src', 'lib', 'a.ts'), 'export const x: number = 1;\nexport function f(s: string): string { return s; }\n');
+      put(
+        path.join(app, 'src', 'lib', 'a.ts'),
+        'export const x: number = 1;\nexport function f(s: string): string { return s; }\n',
+      );
       put(path.join(app, 'src', 'lib', 'sub', 'b.ts'), 'import type { T } from "./t";\nexport const y = 2;\n');
       put(path.join(app, 'src', 'lib', 'a%20b.ts'), 'export const secret = 1;\n');
       put(path.join(app, 'page', 'index.html'), '<!doctype html><p>page</p>');
@@ -332,7 +461,8 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
       const server = await startServer({
         appRoot: app,
         pageDir: path.join(app, 'page'),
-        imageFile: (kind: string, n: number) => (kind === 'in' && n === 1 ? { file: path.join(app, 'in1.jpg'), type: 'image/jpeg' } : null),
+        imageFile: (kind: string, n: number) =>
+          kind === 'in' && n === 1 ? { file: path.join(app, 'in1.jpg'), type: 'image/jpeg' } : null,
       });
       try {
         await fn(server.origin);
@@ -378,7 +508,16 @@ describe('#24・#26: 既にある画像を描き直す道具', () => {
 
     it('上の階層・決まった道の外・ort でない名・無い画像は 404、GET でない頼みは 405', async () => {
       await withServer(async (o) => {
-        for (const p of ['/app/lib/../../package.json', '/app/lib/%2e%2e/%2e%2e/package', '/page/..%5c..%5cpackage.json', '/package.json', '/ort/other.mjs', '/in/2', '/out/1', '/app/other/a']) {
+        for (const p of [
+          '/app/lib/../../package.json',
+          '/app/lib/%2e%2e/%2e%2e/package',
+          '/page/..%5c..%5cpackage.json',
+          '/package.json',
+          '/ort/other.mjs',
+          '/in/2',
+          '/out/1',
+          '/app/other/a',
+        ]) {
           expect((await get(o, p)).status, p).toBe(404);
         }
         expect((await get(o, '/', { method: 'POST' })).status).toBe(405);

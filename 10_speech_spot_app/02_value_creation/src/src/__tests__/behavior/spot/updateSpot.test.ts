@@ -8,15 +8,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
-import {
-  buildSpotFormData,
-  VALID_SPOT_DATA,
-} from '../../helpers/formDataHelper';
+import { buildSpotFormData, VALID_SPOT_DATA } from '../../helpers/formDataHelper';
 
 // --- Mocks ---
 // リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 vi.stubEnv('PASSCODE', 'test-passcode');
 vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
@@ -121,12 +119,14 @@ describe('UpdateSpot', () => {
 
     it('UC-US-03: 今ある画像の一部を外し、並べ替え、新しい画像を足せる (画面が送る今ある画像は、今の行の画像の一部)', async () => {
       repos.spot.rowImages.set(SPOT_ID, [`${IMG}/a.jpg`, `${IMG}/b.jpg`, `${IMG}/c.jpg`]);
-      const result = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
-        existingImages: [`${IMG}/c.jpg`, `${IMG}/a.jpg`],
-        imageUrls: [`${IMG}/n.jpg`],
-      }));
+      const result = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
+          existingImages: [`${IMG}/c.jpg`, `${IMG}/a.jpg`],
+          imageUrls: [`${IMG}/n.jpg`],
+        }),
+      );
 
       expect(result.success).toBe(true);
       expect(repos.spot.updated[0]?.record.images).toEqual([`${IMG}/c.jpg`, `${IMG}/a.jpg`, `${IMG}/n.jpg`]);
@@ -178,11 +178,13 @@ describe('UpdateSpot', () => {
 
     it('UC-US-E02: 編集の途中で削除されたスポット (行の無いスポットID) の更新は、保存できなかったことを返して拒否される', async () => {
       repos.spot.missingIds.add(SPOT_ID);
-      const result = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
-        existingImages: [],
-      }));
+      const result = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID.toUpperCase(), // リポジトリは小文字にして照らす
+          existingImages: [],
+        }),
+      );
 
       expect(result).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
       expect(repos.spot.updated).toHaveLength(0);
@@ -190,12 +192,14 @@ describe('UpdateSpot', () => {
 
     it('UC-US-E02 / R-AU-01: パスコードが不正なら、行の無いスポットIDでもパスコードの文言だけを返す (スポットがあるかを見せない)', async () => {
       repos.spot.missingIds.add(SPOT_ID);
-      const result = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: SPOT_ID,
-        passcode: 'wrong-passcode',
-        existingImages: [],
-      }));
+      const result = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID,
+          passcode: 'wrong-passcode',
+          existingImages: [],
+        }),
+      );
 
       expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
       expect(repos.spot.updated).toHaveLength(0);
@@ -209,7 +213,9 @@ describe('UpdateSpot', () => {
         [`${IMG}/other-spot.jpg`], // ほかのスポットの画像を混ぜた (細工した呼び出し)
         [`${IMG}/A.jpg`], // 字のまま照らす (大小の違いは別の画像)
       ]) {
-        const result = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages, imageUrls: [] }));
+        const result = await updateSpot(
+          buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages, imageUrls: [] }),
+        );
 
         expect(result).toEqual({ success: false, error: IMAGES_CHANGED });
       }
@@ -218,11 +224,18 @@ describe('UpdateSpot', () => {
     });
 
     it('UC-US-E05 / R-AU-01・UC-US-E02: 合言葉が不正ならパスコードの文言、行が無ければ削除の文言が先に返る', async () => {
-      const wrongPasscode = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA, spotId: SPOT_ID, passcode: 'wrong-passcode', existingImages: [`${IMG}/b.jpg`],
-      }));
+      const wrongPasscode = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID,
+          passcode: 'wrong-passcode',
+          existingImages: [`${IMG}/b.jpg`],
+        }),
+      );
       repos.spot.missingIds.add(SPOT_ID);
-      const missing = await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages: [`${IMG}/b.jpg`] }));
+      const missing = await updateSpot(
+        buildSpotFormData({ ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages: [`${IMG}/b.jpg`] }),
+      );
 
       expect(wrongPasscode).toEqual({ success: false, error: 'パスコードが正しくありません' });
       expect(missing).toEqual({ success: false, error: 'このスポットは削除されたため、保存できませんでした' });
@@ -230,17 +243,14 @@ describe('UpdateSpot', () => {
     });
 
     it('UC-US-E04: スポットIDの形が正しくない場合は、リポジトリに渡さずに拒否される', async () => {
-      for (const spotId of [
-        'existing-spot-id',
-        SPOT_ID.replace(/-/g, ''),
-        `x${SPOT_ID}`,
-        `${SPOT_ID}x`,
-      ]) {
-        const result = await updateSpot(buildSpotFormData({
-          ...VALID_SPOT_DATA,
-          spotId,
-          existingImages: [],
-        }));
+      for (const spotId of ['existing-spot-id', SPOT_ID.replace(/-/g, ''), `x${SPOT_ID}`, `${SPOT_ID}x`]) {
+        const result = await updateSpot(
+          buildSpotFormData({
+            ...VALID_SPOT_DATA,
+            spotId,
+            existingImages: [],
+          }),
+        );
 
         expect(result).toEqual({ success: false, error: 'スポットIDの形が正しくありません' });
       }
@@ -248,12 +258,14 @@ describe('UpdateSpot', () => {
     });
 
     it('UC-US-E04 / R-AU-01: パスコードが不正なら、スポットIDの形が違ってもパスコードの文言が返る (形はパスコードの後に照らす)', async () => {
-      const result = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: 'existing-spot-id',
-        passcode: 'wrong-passcode',
-        existingImages: [],
-      }));
+      const result = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: 'existing-spot-id',
+          passcode: 'wrong-passcode',
+          existingImages: [],
+        }),
+      );
 
       expect(result).toEqual({ success: false, error: 'パスコードが正しくありません' });
       expect(repos.spot.updated).toHaveLength(0);
@@ -368,18 +380,22 @@ describe('UpdateSpot', () => {
 
     it('R-SV-09: 画像の公開の URL が無いときは、画像つきの編集を拒否し、画像なしの編集は受ける', async () => {
       vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', '');
-      const withImage = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: SPOT_ID,
-        existingImages: ['https://r2.example.com/spots/old-image.jpg'],
-        imageUrls: [],
-      }));
-      const withoutImage = await updateSpot(buildSpotFormData({
-        ...VALID_SPOT_DATA,
-        spotId: SPOT_ID,
-        existingImages: [],
-        imageUrls: [],
-      }));
+      const withImage = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID,
+          existingImages: ['https://r2.example.com/spots/old-image.jpg'],
+          imageUrls: [],
+        }),
+      );
+      const withoutImage = await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID,
+          existingImages: [],
+          imageUrls: [],
+        }),
+      );
       vi.stubEnv('NEXT_PUBLIC_R2_PUBLIC_URL', 'https://r2.example.com');
 
       expect(withImage.success).toBe(false);

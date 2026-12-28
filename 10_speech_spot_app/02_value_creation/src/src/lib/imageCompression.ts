@@ -34,11 +34,7 @@ const HEIC_EXTENSIONS = ['.heic', '.heif'];
  * 向きを当てて縮めた後の Canvas の ctx と、その幅・高さを受ける。HEIC を heic-convert で変えた道でも呼ぶ。
  * 投げるか reject すると、compressImage も同じ誤りで reject し、画像は JPEG にならない (上げない)。
  */
-export type BeforeEncode = (
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) => void | Promise<void>;
+export type BeforeEncode = (ctx: CanvasRenderingContext2D, width: number, height: number) => void | Promise<void>;
 
 export interface CompressImageOptions {
   beforeEncode?: BeforeEncode;
@@ -172,7 +168,7 @@ async function redrawAsJpeg(source: Blob, original: File, beforeEncode?: BeforeE
 
     console.log(
       `Image redrawn: ${(original.size / 1024).toFixed(1)}KB → ${(newFile.size / 1024).toFixed(1)}KB ` +
-      `(${sourceWidth}x${sourceHeight} → ${width}x${height})`
+        `(${sourceWidth}x${sourceHeight} → ${width}x${height})`,
     );
 
     return newFile;

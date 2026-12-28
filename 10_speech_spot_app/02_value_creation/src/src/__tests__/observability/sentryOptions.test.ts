@@ -185,7 +185,16 @@ describe('buildSentryOptions: 既定に頼らず書いて落とす (L1・L2)', (
   });
 
   it('要求の中身・ローカル変数・console・cause の鎖を足す integration を外す', () => {
-    const names = ['Http', 'Console', 'LocalVariablesAsync', 'RequestData', 'ProcessSession', 'Modules', 'LinkedErrors', 'ContextLines'];
+    const names = [
+      'Http',
+      'Console',
+      'LocalVariablesAsync',
+      'RequestData',
+      'ProcessSession',
+      'Modules',
+      'LinkedErrors',
+      'ContextLines',
+    ];
     const kept = selectIntegrations(names.map((name) => ({ name }))).map((i) => i.name);
     expect(kept).toEqual(['Http', 'ContextLines']);
     expect(EXCLUDED_INTEGRATIONS.has('LocalVariables')).toBe(true);
@@ -242,7 +251,13 @@ describe('sanitizeEvent: 送る前の event を許す一覧で作り直す (L3)'
     expect(sanitized?.fingerprint).toEqual(['speech-spots', 'spot-create']);
     expect(sanitized?.transaction).toBe('POST /');
     expect(sanitized?.contexts).toEqual({
-      trace: { trace_id: 't'.repeat(32), span_id: 's'.repeat(16), parent_span_id: undefined, op: 'http.server', status: undefined },
+      trace: {
+        trace_id: 't'.repeat(32),
+        span_id: 's'.repeat(16),
+        parent_span_id: undefined,
+        op: 'http.server',
+        status: undefined,
+      },
       runtime: { name: 'node', version: 'v24.0.0' },
     });
     expect(sanitized?.release).toBe('server-test');

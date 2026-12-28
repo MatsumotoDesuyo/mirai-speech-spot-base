@@ -73,7 +73,10 @@ export function readSidebarLayout(win: MediaWindow | undefined = currentWindow()
  * 幅の変わり目を購読する (useSyncExternalStore の購読)。外す手を返す。
  * matchMedia か、その答えの addEventListener が無い環境では何もしない (初めの値は readSidebarLayout で出る)。
  */
-export function subscribeSidebarLayout(onChange: () => void, win: MediaWindow | undefined = currentWindow()): () => void {
+export function subscribeSidebarLayout(
+  onChange: () => void,
+  win: MediaWindow | undefined = currentWindow(),
+): () => void {
   if (typeof win?.matchMedia !== 'function') return () => {};
   const list = win.matchMedia(SIDEBAR_QUERY);
   if (typeof list.addEventListener !== 'function' || typeof list.removeEventListener !== 'function') return () => {};

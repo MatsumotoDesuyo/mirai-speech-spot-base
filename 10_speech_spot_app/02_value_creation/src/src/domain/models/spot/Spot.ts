@@ -58,12 +58,11 @@ export class Spot {
       rating: Rating.create(input.rating),
       location: Location.create(input.lat, input.lng),
       carAccessibility: CarAccessibility.create(input.carAccessibility),
-      bestTime: input.bestTime.length > 0
-        ? BestTime.create(input.bestTime)
-        : BestTime.empty(),
-      audienceAttributes: input.audienceAttributes.length > 0
-        ? AudienceAttributes.create(input.audienceAttributes)
-        : AudienceAttributes.empty(),
+      bestTime: input.bestTime.length > 0 ? BestTime.create(input.bestTime) : BestTime.empty(),
+      audienceAttributes:
+        input.audienceAttributes.length > 0
+          ? AudienceAttributes.create(input.audienceAttributes)
+          : AudienceAttributes.empty(),
       images: Object.freeze([...input.imageUrls]),
       createdAt: '',
       updatedAt: '',
@@ -86,29 +85,50 @@ export class Spot {
       rating: Rating.create(input.rating),
       location: Location.create(input.lat, input.lng),
       carAccessibility: CarAccessibility.create(input.carAccessibility),
-      bestTime: input.bestTime.length > 0
-        ? BestTime.create(input.bestTime)
-        : BestTime.empty(),
-      audienceAttributes: input.audienceAttributes.length > 0
-        ? AudienceAttributes.create(input.audienceAttributes)
-        : AudienceAttributes.empty(),
+      bestTime: input.bestTime.length > 0 ? BestTime.create(input.bestTime) : BestTime.empty(),
+      audienceAttributes:
+        input.audienceAttributes.length > 0
+          ? AudienceAttributes.create(input.audienceAttributes)
+          : AudienceAttributes.empty(),
       images: Object.freeze([...input.images]),
       createdAt: '',
       updatedAt: new Date().toISOString(),
     });
   }
 
-  get id(): string { return this.props.id; }
-  get title(): string { return this.props.title; }
-  get description(): string | null { return this.props.description; }
-  get rating(): Rating { return this.props.rating; }
-  get location(): Location { return this.props.location; }
-  get carAccessibility(): CarAccessibility { return this.props.carAccessibility; }
-  get bestTime(): BestTime { return this.props.bestTime; }
-  get audienceAttributes(): AudienceAttributes { return this.props.audienceAttributes; }
-  get images(): readonly string[] { return this.props.images; }
-  get createdAt(): string { return this.props.createdAt; }
-  get updatedAt(): string { return this.props.updatedAt; }
+  get id(): string {
+    return this.props.id;
+  }
+  get title(): string {
+    return this.props.title;
+  }
+  get description(): string | null {
+    return this.props.description;
+  }
+  get rating(): Rating {
+    return this.props.rating;
+  }
+  get location(): Location {
+    return this.props.location;
+  }
+  get carAccessibility(): CarAccessibility {
+    return this.props.carAccessibility;
+  }
+  get bestTime(): BestTime {
+    return this.props.bestTime;
+  }
+  get audienceAttributes(): AudienceAttributes {
+    return this.props.audienceAttributes;
+  }
+  get images(): readonly string[] {
+    return this.props.images;
+  }
+  get createdAt(): string {
+    return this.props.createdAt;
+  }
+  get updatedAt(): string {
+    return this.props.updatedAt;
+  }
 
   /** DB INSERT 用のプレーンオブジェクト */
   toInsertRecord(): Record<string, unknown> {

@@ -79,7 +79,11 @@ function statements(sql: string): string[] {
  * 誤りで止まらずに続きを流す形 (mysql の --force と、対話の source の形)。connections に分けて流すと、途中で繋ぎ直した形になる
  * (前の接続を閉じて、次の接続で続きを流す)。誤りの番号と、行を返した文の数を返す
  */
-async function runContinuing(sql: string, split: number[] = [], init?: string): Promise<{ errors: number[]; rowsReturned: number }> {
+async function runContinuing(
+  sql: string,
+  split: number[] = [],
+  init?: string,
+): Promise<{ errors: number[]; rowsReturned: number }> {
   const all = statements(sql);
   const cuts = [0, ...split, all.length];
   const errors: number[] = [];
@@ -116,38 +120,74 @@ async function q<T = RowDataPacket>(sql: string, params: unknown[] = []): Promis
 
 async function seed() {
   await resetSchema();
-  const insertSpot = 'INSERT INTO spots (id, title, rating, lat, lng, car_accessibility, images, updated_at) VALUES (?, ?, 5, ?, ?, ?, CAST(? AS JSON), ?)';
-  await q(insertSpot, [A, 'a', LAT, LNG, 'allowed', JSON.stringify([old('a1'), old('a2')]), '2026-01-01 00:00:00.000000']);
+  const insertSpot =
+    'INSERT INTO spots (id, title, rating, lat, lng, car_accessibility, images, updated_at) VALUES (?, ?, 5, ?, ?, ?, CAST(? AS JSON), ?)';
+  await q(insertSpot, [
+    A,
+    'a',
+    LAT,
+    LNG,
+    'allowed',
+    JSON.stringify([old('a1'), old('a2')]),
+    '2026-01-01 00:00:00.000000',
+  ]);
   await q(insertSpot, [B, 'b', LAT, LNG, 'allowed', JSON.stringify([old('b1')]), '2026-01-01 00:00:00.000000']);
   await q(insertSpot, [C, 'c', LAT, LNG, 'allowed', JSON.stringify([old('c1')]), '2026-01-01 00:00:00.000000']);
-  const hist = "INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES (?, ?, JSON_OBJECT('id', ?, 'lat', CAST(? AS DOUBLE), 'lng', CAST(? AS DOUBLE), 'images', CAST(? AS JSON)), ?)";
+  const hist =
+    "INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES (?, ?, JSON_OBJECT('id', ?, 'lat', CAST(? AS DOUBLE), 'lng', CAST(? AS DOUBLE), 'images', CAST(? AS JSON)), ?)";
   // A の前の版: 並びの位置が今と違う (a2 が 0 番)、台帳に無い画像 (外した画像) を含む
-  await q(hist, ['a0000000-0000-4000-8000-000000000001', A, A, LAT, LNG, JSON.stringify([old('a2'), old('gone'), old('a1')]), 'INSERT']);
+  await q(hist, [
+    'a0000000-0000-4000-8000-000000000001',
+    A,
+    A,
+    LAT,
+    LNG,
+    JSON.stringify([old('a2'), old('gone'), old('a1')]),
+    'INSERT',
+  ]);
   await q(hist, ['a0000000-0000-4000-8000-000000000002', A, A, LAT, LNG, JSON.stringify([old('a1')]), 'UPDATE']);
   await q(hist, ['b0000000-0000-4000-8000-000000000001', B, B, LAT, LNG, JSON.stringify([old('b1')]), 'INSERT']);
   await q(hist, ['c0000000-0000-4000-8000-000000000001', C, C, LAT, LNG, JSON.stringify([old('c1')]), 'INSERT']);
 }
 
-const images = async (id: string) => (await q<{ images: string[] }>('SELECT images FROM spots WHERE id = ?', [id]))[0].images;
+const images = async (id: string) =>
+  (await q<{ images: string[] }>('SELECT images FROM spots WHERE id = ?', [id]))[0].images;
 const historyOf = async (id: string) =>
   q<{ id: string; operation: string; images: string[]; lat: number; lng: number }>(
     "SELECT id, operation, snapshot->'$.images' AS images, CAST(snapshot->'$.lat' AS DOUBLE) AS lat, CAST(snapshot->'$.lng' AS DOUBLE) AS lng FROM spot_history WHERE spot_id = ? ORDER BY created_at, id",
     [id],
   );
-const verify = async () => Object.fromEntries((await q<{ k: string; n: number }>(verifySql({ batch: 'trial', items: ITEMS }).split('\n').slice(2).join('\n'))).map((r) => [r.k, Number(r.n)]));
+const verify = async () =>
+  Object.fromEntries(
+    (
+      await q<{ k: string; n: number }>(verifySql({ batch: 'trial', items: ITEMS }).split('\n').slice(2).join('\n'))
+    ).map((r) => [r.k, Number(r.n)]),
+  );
 
 describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)', () => {
   beforeEach(seed);
 
   it('前向き: spots は新しい URL、updated_at が上がり、変える前の行が履歴に足され、前からの履歴の古い URL は位置のまま替わる', async () => {
-    expect(await verify()).toMatchObject({ batch_spots: 2, batch_images_total: 3, batch_images_new: 0, batch_images_old: 3, old_in_spots: 3, old_in_history: 4, new_in_history: 0 });
-    const before = await q<{ id: string; u: string }>('SELECT id, DATE_FORMAT(updated_at, "%Y-%m-%d %H:%i:%s.%f") AS u FROM spots');
+    expect(await verify()).toMatchObject({
+      batch_spots: 2,
+      batch_images_total: 3,
+      batch_images_new: 0,
+      batch_images_old: 3,
+      old_in_spots: 3,
+      old_in_history: 4,
+      new_in_history: 0,
+    });
+    const before = await q<{ id: string; u: string }>(
+      'SELECT id, DATE_FORMAT(updated_at, "%Y-%m-%d %H:%i:%s.%f") AS u FROM spots',
+    );
     expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBeNull();
 
     expect(await images(A)).toEqual([NEW.a1, NEW.a2]);
     expect(await images(B)).toEqual([NEW.b1]);
     expect(await images(C)).toEqual([old('c1')]); // 回の外は変わらない
-    const after = await q<{ id: string; u: string }>('SELECT id, DATE_FORMAT(updated_at, "%Y-%m-%d %H:%i:%s.%f") AS u FROM spots');
+    const after = await q<{ id: string; u: string }>(
+      'SELECT id, DATE_FORMAT(updated_at, "%Y-%m-%d %H:%i:%s.%f") AS u FROM spots',
+    );
     const u = (rows: { id: string; u: string }[], id: string) => rows.find((r) => r.id === id)!.u;
     expect(u(after, A) > u(before, A)).toBe(true);
     expect(u(after, C)).toBe(u(before, C));
@@ -164,7 +204,15 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
       expect(h.lng).toBe(LNG);
     }
     expect((await historyOf(C))[0].images).toEqual([old('c1')]);
-    expect(await verify()).toMatchObject({ batch_spots: 2, batch_images_total: 3, batch_images_new: 3, batch_images_old: 0, old_in_spots: 0, old_in_history: 3, new_in_history: 4 });
+    expect(await verify()).toMatchObject({
+      batch_spots: 2,
+      batch_images_total: 3,
+      batch_images_new: 3,
+      batch_images_old: 0,
+      old_in_spots: 0,
+      old_in_history: 3,
+      new_in_history: 4,
+    });
     expect(await q('SELECT version FROM schema_migrations WHERE version LIKE "n24-%"')).toHaveLength(0);
   });
 
@@ -190,7 +238,10 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
 
   it('履歴の中の、上限 (10) の外の位置に古い URL があると、何も変えずに止まる', async () => {
     const many = Array.from({ length: 10 }, (_, i) => old(`f${i}`)).concat([old('a1')]);
-    await q("INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('a0000000-0000-4000-8000-000000000009', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')", [A, JSON.stringify(many)]);
+    await q(
+      "INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('a0000000-0000-4000-8000-000000000009', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')",
+      [A, JSON.stringify(many)],
+    );
     const before = await q('SELECT id, images FROM spots ORDER BY id');
     expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBe(1146);
     expect(await q('SELECT id, images FROM spots ORDER BY id')).toEqual(before);
@@ -208,7 +259,12 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
       expect(h.lat).toBe(LAT);
       expect(h.lng).toBe(LNG);
     }
-    expect(await verify()).toMatchObject({ batch_images_new: 0, batch_images_old: 3, old_in_spots: 3, new_in_history: 3 });
+    expect(await verify()).toMatchObject({
+      batch_images_new: 0,
+      batch_images_old: 3,
+      old_in_spots: 3,
+      new_in_history: 3,
+    });
   });
 
   const snapshot = async () => ({
@@ -273,7 +329,10 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
       } else {
         expect(v, `切る所 ${cut}`).toMatchObject(AFTER);
         expect(hist, `切る所 ${cut}`).toBe(6);
-        const [{ d }] = await q<{ d: number }>('SELECT MAX(ABS(TIMESTAMPDIFF(SECOND, updated_at, UTC_TIMESTAMP(6)))) AS d FROM spots WHERE id IN (?, ?)', [A, B]);
+        const [{ d }] = await q<{ d: number }>(
+          'SELECT MAX(ABS(TIMESTAMPDIFF(SECOND, updated_at, UTC_TIMESTAMP(6)))) AS d FROM spots WHERE id IN (?, ?)',
+          [A, B],
+        );
         expect(Number(d), `切る所 ${cut}`).toBeLessThan(600);
         outcomes.push('after');
       }
@@ -286,7 +345,15 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
 
   it('PREPARE が通らない形 (prepared statement の上限など) で続きを流しても、確定しない (合わない前提でも正しい前提でも何も変わらない)', async () => {
     // サーバーが PREPARE を断る形を、PREPARE の文を通らない文に替えて作る (誤りで止まらずに続きを流す、--force・source の形)
-    const broken = (sql: string) => sql.split('\n').map((l) => (/^PREPARE n24_(end|fail) FROM @n24_(end|fail);$/.test(l) ? l.replace(/FROM @n24_\w+;$/, "FROM 'NOT A STATEMENT';") : l)).join('\n');
+    const broken = (sql: string) =>
+      sql
+        .split('\n')
+        .map((l) =>
+          /^PREPARE n24_(end|fail) FROM @n24_(end|fail);$/.test(l)
+            ? l.replace(/FROM @n24_\w+;$/, "FROM 'NOT A STATEMENT';")
+            : l,
+        )
+        .join('\n');
     const fwd = broken(batchSql({ batch: 'trial', items: ITEMS }).sql);
     const rev = broken(batchSql({ batch: 'trial', items: ITEMS, reverse: true }).sql);
     expect(fwd).toContain("PREPARE n24_end FROM 'NOT A STATEMENT';");
@@ -324,7 +391,10 @@ describe.skipIf(!hasTestDb)('#24・#26: 画像の URL を替える SQL (結合)'
   });
 
   it('回の外の spot の履歴にある回の古い URL は替えない (照らしの SQL の old_in_history_all に出る)', async () => {
-    await q("INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('c0000000-0000-4000-8000-000000000002', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')", [C, JSON.stringify([old('a1')])]);
+    await q(
+      "INSERT INTO spot_history (id, spot_id, snapshot, operation) VALUES ('c0000000-0000-4000-8000-000000000002', ?, JSON_OBJECT('images', CAST(? AS JSON)), 'UPDATE')",
+      [C, JSON.stringify([old('a1')])],
+    );
     expect(await runFile(batchSql({ batch: 'trial', items: ITEMS }).sql)).toBeNull();
     const hc = await historyOf(C);
     expect(hc.map((h) => h.images)).toContainEqual([old('a1')]);

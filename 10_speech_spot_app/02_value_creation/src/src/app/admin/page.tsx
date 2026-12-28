@@ -16,7 +16,7 @@ export default function AdminPage() {
 
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!spotId.trim() || !adminPassword.trim()) {
       setResult({ success: false, message: '全ての項目を入力してください' });
       return;
@@ -31,7 +31,7 @@ export default function AdminPage() {
 
     try {
       const response = await deleteSpot(spotId, adminPassword);
-      
+
       if (response.success) {
         setResult({ success: true, message: 'スポットを削除しました' });
         setSpotId('');
@@ -54,9 +54,7 @@ export default function AdminPage() {
               <Trash2 className="h-5 w-5" />
               管理者ページ
             </CardTitle>
-            <CardDescription>
-              スポットの削除を行います
-            </CardDescription>
+            <CardDescription>スポットの削除を行います</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleDelete} className="space-y-4">
@@ -64,9 +62,7 @@ export default function AdminPage() {
               {result && (
                 <div
                   className={`rounded-lg p-3 text-sm ${
-                    result.success
-                      ? 'bg-green-50 text-green-600'
-                      : 'bg-red-50 text-red-600'
+                    result.success ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-600'
                   }`}
                 >
                   {result.message}
@@ -99,21 +95,14 @@ export default function AdminPage() {
               </div>
 
               {/* 削除ボタン */}
-              <Button
-                type="submit"
-                variant="destructive"
-                className="w-full"
-                disabled={isDeleting}
-              >
+              <Button type="submit" variant="destructive" className="w-full" disabled={isDeleting}>
                 {isDeleting ? '削除中...' : 'スポットを削除'}
               </Button>
             </form>
           </CardContent>
         </Card>
 
-        <p className="mt-4 text-center text-xs text-zinc-400">
-          ※ この操作は取り消せません
-        </p>
+        <p className="mt-4 text-center text-xs text-zinc-400">※ この操作は取り消せません</p>
       </div>
     </div>
   );

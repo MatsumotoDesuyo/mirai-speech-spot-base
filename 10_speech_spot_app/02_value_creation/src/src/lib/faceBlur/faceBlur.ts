@@ -125,7 +125,12 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
    * 1 つの頼みを送り、答えを 1 つ待つ (進みの知らせは答えに数えない)。
    * 全体の時間切れ・進みの無い時間切れ・Worker の誤り・捨てられたときは reject
    */
-  function call(worker: FaceBlurWorker, request: FaceBlurRequest, transfer: Transferable[], limits: CallLimits): Promise<FaceBlurResponse> {
+  function call(
+    worker: FaceBlurWorker,
+    request: FaceBlurRequest,
+    transfer: Transferable[],
+    limits: CallLimits,
+  ): Promise<FaceBlurResponse> {
     return new Promise((resolve, reject) => {
       const set = aborts.get(worker) ?? new Set();
       aborts.set(worker, set);
@@ -146,7 +151,8 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
         clearTimeout(stallTimer);
         stallTimer = setTimeout(() => abort(new TimeoutError('face blur loading made no progress')), limits.stallMs);
       };
-      const totalTimer = limits.totalMs === null ? undefined : setTimeout(() => abort(new TimeoutError()), limits.totalMs);
+      const totalTimer =
+        limits.totalMs === null ? undefined : setTimeout(() => abort(new TimeoutError()), limits.totalMs);
       armStall();
       set.add(abort);
       worker.onmessage = (event) => {
@@ -171,7 +177,10 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
     loading.add(worker);
     try {
       // 進みがある間は待つ (遅いだけの回線)。進みが無い・全体の上限を超えたら読み込めない
-      const res = await call(worker, { type: 'init', modelUrl: options.modelUrl() }, [], { totalMs: left, stallMs: loadStallMs });
+      const res = await call(worker, { type: 'init', modelUrl: options.modelUrl() }, [], {
+        totalMs: left,
+        stallMs: loadStallMs,
+      });
       if (res.type !== 'ready') {
         throw new Error(res.type === 'initError' ? res.message : `unexpected ${res.type}`);
       }
@@ -227,7 +236,10 @@ export function createFaceBlurrer(options: FaceBlurrerOptions): FaceBlurrer {
     const buffer = image.data.buffer as ArrayBuffer;
     let res: FaceBlurResponse;
     try {
-      res = await call(worker, { type: 'blur', id: nextId++, width, height, pixels: buffer }, [buffer], { totalMs: timeoutMs, stallMs: null });
+      res = await call(worker, { type: 'blur', id: nextId++, width, height, pixels: buffer }, [buffer], {
+        totalMs: timeoutMs,
+        stallMs: null,
+      });
     } catch (e) {
       drop(worker, e);
       throw new FaceBlurError({ cause: e });

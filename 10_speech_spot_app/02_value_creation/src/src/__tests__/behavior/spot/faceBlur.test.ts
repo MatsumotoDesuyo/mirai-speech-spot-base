@@ -60,7 +60,11 @@ const ok: Behavior = (req) => {
 class FakeCtx {
   puts: Uint8ClampedArray[] = [];
   reads = 0;
-  constructor(private w: number, private h: number, private fill = 10) {}
+  constructor(
+    private w: number,
+    private h: number,
+    private fill = 10,
+  ) {}
   getImageData(x: number, y: number, w: number, h: number) {
     this.reads++;
     expect([x, y, w, h]).toEqual([0, 0, this.w, this.h]);
@@ -127,7 +131,10 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
 
       expect(workers).toHaveLength(1);
       const [init, blur] = workers[0].posted;
-      expect(init).toEqual({ type: 'init', modelUrl: 'http://localhost/models/yunet/face_detection_yunet_2026may.onnx' });
+      expect(init).toEqual({
+        type: 'init',
+        modelUrl: 'http://localhost/models/yunet/face_detection_yunet_2026may.onnx',
+      });
       expect(blur.type).toBe('blur');
       if (blur.type !== 'blur') return;
       expect([blur.width, blur.height]).toEqual([4, 3]);
@@ -156,7 +163,8 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
         return ok(req);
       };
       const blurrer = setup(slowFirst);
-      const a = new FakeCtx(2, 2), b = new FakeCtx(2, 2);
+      const a = new FakeCtx(2, 2),
+        b = new FakeCtx(2, 2);
       const pa = blurrer.beforeEncode(asCtx(a), 2, 2);
       const pb = blurrer.beforeEncode(asCtx(b), 2, 2);
       await new Promise((r) => setTimeout(r, 0));
@@ -171,7 +179,8 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
   });
 
   describe('ぼかせなかったとき (その画像を付けない)', () => {
-    const initError: Behavior = (req) => (req.type === 'init' ? { type: 'initError', message: 'failed to fetch' } : ok(req));
+    const initError: Behavior = (req) =>
+      req.type === 'init' ? { type: 'initError', message: 'failed to fetch' } : ok(req);
 
     it('読み込みに 1 回失敗しても、1 回だけ読み直して、ぼかす', async () => {
       const blurrer = setup(initError, ok);
@@ -321,7 +330,8 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
     });
 
     it('Worker が誤りを返したら FaceBlurError (その Worker は捨てる)', async () => {
-      const blurError: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : { type: 'error', id: req.id, message: 'run failed' });
+      const blurError: Behavior = (req) =>
+        req.type === 'init' ? { type: 'ready' } : { type: 'error', id: req.id, message: 'run failed' };
       const blurrer = setup(blurError);
       const ctx = new FakeCtx(2, 2);
       expect(await blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
@@ -332,11 +342,14 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
     it('ぼかしの途中で Worker が落ちたら FaceBlurError', async () => {
       const crashBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : 'crash');
       const blurrer = setup(crashBlur);
-      expect(await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
+      expect(await blurrer.beforeEncode(asCtx(new FakeCtx(2, 2)), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(
+        FaceBlurError,
+      );
     });
 
     it('Worker が返した画素の大きさが合わなければ FaceBlurError (描き戻さない)', async () => {
-      const wrongSize: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : { type: 'done', id: req.id, pixels: new ArrayBuffer(4), faces: 0 });
+      const wrongSize: Behavior = (req) =>
+        req.type === 'init' ? { type: 'ready' } : { type: 'done', id: req.id, pixels: new ArrayBuffer(4), faces: 0 };
       const blurrer = setup(wrongSize);
       const ctx = new FakeCtx(2, 2);
       expect(await blurrer.beforeEncode(asCtx(ctx), 2, 2)?.catch((e: unknown) => e)).toBeInstanceOf(FaceBlurError);
@@ -345,10 +358,15 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
 
     it('1 枚がぼかせなくても、次の画像は順に続ける', async () => {
       let n = 0;
-      const failFirstBlur: Behavior = (req) => (req.type === 'init' ? { type: 'ready' } : n++ === 0 ? { type: 'error', id: req.id, message: 'x' } : ok(req));
+      const failFirstBlur: Behavior = (req) =>
+        req.type === 'init' ? { type: 'ready' } : n++ === 0 ? { type: 'error', id: req.id, message: 'x' } : ok(req);
       const blurrer = setup(failFirstBlur);
-      const a = new FakeCtx(2, 2), b = new FakeCtx(2, 2);
-      const [ra, rb] = await Promise.allSettled([blurrer.beforeEncode(asCtx(a), 2, 2), blurrer.beforeEncode(asCtx(b), 2, 2)]);
+      const a = new FakeCtx(2, 2),
+        b = new FakeCtx(2, 2);
+      const [ra, rb] = await Promise.allSettled([
+        blurrer.beforeEncode(asCtx(a), 2, 2),
+        blurrer.beforeEncode(asCtx(b), 2, 2),
+      ]);
       expect(ra.status).toBe('rejected');
       expect(rb.status).toBe('fulfilled');
       expect(b.puts).toHaveLength(1);
@@ -414,7 +432,10 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
     });
   });
   describe('読み込みの進みを知らせる fetch (Worker の中で使う)', () => {
-    function streamResponse(chunks: Uint8Array[], init: ResponseInit = { status: 200, headers: { 'content-type': 'application/wasm' } }) {
+    function streamResponse(
+      chunks: Uint8Array[],
+      init: ResponseInit = { status: 200, headers: { 'content-type': 'application/wasm' } },
+    ) {
       const body = new ReadableStream<Uint8Array>({
         start(c) {
           chunks.forEach((x) => c.enqueue(x));
@@ -426,7 +447,10 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
 
     it('受け取った分だけ知らせ、本体・状態・header はそのまま渡す', async () => {
       const seen: number[] = [];
-      const f = withFetchProgress(async () => streamResponse([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]), (n) => seen.push(n));
+      const f = withFetchProgress(
+        async () => streamResponse([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]),
+        (n) => seen.push(n),
+      );
       const res = await f('http://localhost/x.wasm');
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toBe('application/wasm');
@@ -437,15 +461,21 @@ describe('R-SV-11: 顔のぼかし (画面の側の手)', () => {
     it('本体の無い応答と、2xx の外の応答は、そのまま返す (header が届いたことは知らせる)', async () => {
       const seen: number[] = [];
       const notFound = new Response('nf', { status: 404 });
-      const f = withFetchProgress(async () => notFound, (n) => seen.push(n));
+      const f = withFetchProgress(
+        async () => notFound,
+        (n) => seen.push(n),
+      );
       expect(await f('http://localhost/x')).toBe(notFound);
       expect(seen).toEqual([0]);
     });
 
     it('取得の誤りは、そのまま投げる', async () => {
-      const f = withFetchProgress(async () => {
-        throw new TypeError('network');
-      }, () => {});
+      const f = withFetchProgress(
+        async () => {
+          throw new TypeError('network');
+        },
+        () => {},
+      );
       await expect(f('http://localhost/x')).rejects.toThrow('network');
     });
   });

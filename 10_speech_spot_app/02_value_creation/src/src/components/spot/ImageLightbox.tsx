@@ -13,17 +13,12 @@ interface ImageLightboxProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export default function ImageLightbox({
-  images,
-  initialIndex,
-  open,
-  onOpenChange,
-}: ImageLightboxProps) {
+export default function ImageLightbox({ images, initialIndex, open, onOpenChange }: ImageLightboxProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  
+
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -73,24 +68,27 @@ export default function ImageLightbox({
   }, [images.length, scale, resetZoom]);
 
   // ダブルタップ検出
-  const handleDoubleTap = useCallback((x: number, y: number) => {
-    if (scale > 1) {
-      // ズーム中は元に戻す
-      resetZoom();
-    } else {
-      // ズームイン（2倍）
-      setScale(2);
-      // タップ位置を中心にズーム
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        const centerX = rect.width / 2;
-        const centerY = rect.height / 2;
-        const offsetX = (centerX - x) * 1; // scale - 1
-        const offsetY = (centerY - y) * 1;
-        setPosition({ x: offsetX, y: offsetY });
+  const handleDoubleTap = useCallback(
+    (x: number, y: number) => {
+      if (scale > 1) {
+        // ズーム中は元に戻す
+        resetZoom();
+      } else {
+        // ズームイン（2倍）
+        setScale(2);
+        // タップ位置を中心にズーム
+        if (containerRef.current) {
+          const rect = containerRef.current.getBoundingClientRect();
+          const centerX = rect.width / 2;
+          const centerY = rect.height / 2;
+          const offsetX = (centerX - x) * 1; // scale - 1
+          const offsetY = (centerY - y) * 1;
+          setPosition({ x: offsetX, y: offsetY });
+        }
       }
-    }
-  }, [scale, resetZoom]);
+    },
+    [scale, resetZoom],
+  );
 
   // 初期化 - openがtrueになったときにリセット
   // 前の open を state に持ち、描画の中で比べる (effect の中で setState しない)
@@ -122,7 +120,7 @@ export default function ImageLightbox({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!open) return;
-      
+
       if (e.key === 'Escape') {
         onOpenChange(false);
       } else if (e.key === 'ArrowLeft') {
@@ -149,94 +147,103 @@ export default function ImageLightbox({
   }, [open]);
 
   // タッチ開始
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    if (e.touches.length === 2) {
-      // ピンチ開始
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      initialPinchDistanceRef.current = getDistance(t1.clientX, t1.clientY, t2.clientX, t2.clientY);
-      initialScaleRef.current = scale;
-      swipeStartXRef.current = null;
-    } else if (e.touches.length === 1) {
-      const touch = e.touches[0];
-      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
-      
-      // ダブルタップ検出
-      const now = Date.now();
-      if (now - lastTapRef.current < 300) {
-        handleDoubleTap(touch.clientX, touch.clientY);
-        lastTapRef.current = 0;
-      } else {
-        lastTapRef.current = now;
-      }
-
-      // スワイプ開始位置を記録（ズーム中でない場合のみ）
-      if (scale === 1) {
-        swipeStartXRef.current = touch.clientX;
-      }
-
-      // ズーム中のドラッグ開始
-      if (scale > 1) {
-        setIsDragging(true);
-      }
-    }
-  }, [scale, handleDoubleTap, getDistance]);
-
-  // タッチ移動
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (e.touches.length === 2 && initialPinchDistanceRef.current !== null) {
-      // ピンチズーム
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      const currentDistance = getDistance(t1.clientX, t1.clientY, t2.clientX, t2.clientY);
-      const scaleChange = currentDistance / initialPinchDistanceRef.current;
-      const newScale = Math.min(Math.max(initialScaleRef.current * scaleChange, 1), 4);
-      setScale(newScale);
-      
-      // ズームアウトで1になったら位置もリセット
-      if (newScale === 1) {
-        setPosition({ x: 0, y: 0 });
-      }
-    } else if (e.touches.length === 1 && touchStartRef.current) {
-      const touch = e.touches[0];
-      
-      if (scale > 1 && isDragging) {
-        // ズーム中のパン（ドラッグ）
-        const deltaX = touch.clientX - touchStartRef.current.x;
-        const deltaY = touch.clientY - touchStartRef.current.y;
-        
-        setPosition((prev) => ({
-          x: prev.x + deltaX,
-          y: prev.y + deltaY,
-        }));
-        
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent) => {
+      if (e.touches.length === 2) {
+        // ピンチ開始
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        initialPinchDistanceRef.current = getDistance(t1.clientX, t1.clientY, t2.clientX, t2.clientY);
+        initialScaleRef.current = scale;
+        swipeStartXRef.current = null;
+      } else if (e.touches.length === 1) {
+        const touch = e.touches[0];
         touchStartRef.current = { x: touch.clientX, y: touch.clientY };
-      }
-    }
-  }, [scale, isDragging, getDistance]);
 
-  // タッチ終了
-  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    // スワイプ検出（ズーム中でない場合のみ）
-    if (scale === 1 && swipeStartXRef.current !== null && e.changedTouches.length === 1) {
-      const touch = e.changedTouches[0];
-      const deltaX = touch.clientX - swipeStartXRef.current;
-      const threshold = 50;
-      
-      if (Math.abs(deltaX) > threshold) {
-        if (deltaX > 0) {
-          handlePrev();
+        // ダブルタップ検出
+        const now = Date.now();
+        if (now - lastTapRef.current < 300) {
+          handleDoubleTap(touch.clientX, touch.clientY);
+          lastTapRef.current = 0;
         } else {
-          handleNext();
+          lastTapRef.current = now;
+        }
+
+        // スワイプ開始位置を記録（ズーム中でない場合のみ）
+        if (scale === 1) {
+          swipeStartXRef.current = touch.clientX;
+        }
+
+        // ズーム中のドラッグ開始
+        if (scale > 1) {
+          setIsDragging(true);
         }
       }
-    }
+    },
+    [scale, handleDoubleTap, getDistance],
+  );
 
-    initialPinchDistanceRef.current = null;
-    touchStartRef.current = null;
-    swipeStartXRef.current = null;
-    setIsDragging(false);
-  }, [scale, handlePrev, handleNext]);
+  // タッチ移動
+  const handleTouchMove = useCallback(
+    (e: React.TouchEvent) => {
+      if (e.touches.length === 2 && initialPinchDistanceRef.current !== null) {
+        // ピンチズーム
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const currentDistance = getDistance(t1.clientX, t1.clientY, t2.clientX, t2.clientY);
+        const scaleChange = currentDistance / initialPinchDistanceRef.current;
+        const newScale = Math.min(Math.max(initialScaleRef.current * scaleChange, 1), 4);
+        setScale(newScale);
+
+        // ズームアウトで1になったら位置もリセット
+        if (newScale === 1) {
+          setPosition({ x: 0, y: 0 });
+        }
+      } else if (e.touches.length === 1 && touchStartRef.current) {
+        const touch = e.touches[0];
+
+        if (scale > 1 && isDragging) {
+          // ズーム中のパン（ドラッグ）
+          const deltaX = touch.clientX - touchStartRef.current.x;
+          const deltaY = touch.clientY - touchStartRef.current.y;
+
+          setPosition((prev) => ({
+            x: prev.x + deltaX,
+            y: prev.y + deltaY,
+          }));
+
+          touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+        }
+      }
+    },
+    [scale, isDragging, getDistance],
+  );
+
+  // タッチ終了
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent) => {
+      // スワイプ検出（ズーム中でない場合のみ）
+      if (scale === 1 && swipeStartXRef.current !== null && e.changedTouches.length === 1) {
+        const touch = e.changedTouches[0];
+        const deltaX = touch.clientX - swipeStartXRef.current;
+        const threshold = 50;
+
+        if (Math.abs(deltaX) > threshold) {
+          if (deltaX > 0) {
+            handlePrev();
+          } else {
+            handleNext();
+          }
+        }
+      }
+
+      initialPinchDistanceRef.current = null;
+      touchStartRef.current = null;
+      swipeStartXRef.current = null;
+      setIsDragging(false);
+    },
+    [scale, handlePrev, handleNext],
+  );
 
   // タップを始めた時の倍率と画像の矩形と時刻を覚える (#58)。
   // タッチは touchstart の capture で覚える (画像の箱の touchstart がダブルタップで倍率を替える前に走る)。
@@ -256,42 +263,51 @@ export default function ImageLightbox({
     tapStartRef.current = readTapStart();
   }, [readTapStart]);
 
-  const handleTouchStartCapture = useCallback((e: React.TouchEvent) => {
-    if (e.touches.length === 1) recordTapStart();
-  }, [recordTapStart]);
+  const handleTouchStartCapture = useCallback(
+    (e: React.TouchEvent) => {
+      if (e.touches.length === 1) recordTapStart();
+    },
+    [recordTapStart],
+  );
 
-  const handlePointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.pointerType !== 'touch') recordTapStart();
-  }, [recordTapStart]);
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.pointerType !== 'touch') recordTapStart();
+    },
+    [recordTapStart],
+  );
 
   // 背景 (見えている画像の外の黒い帯) のクリック・タップで閉じる (#58)
   // 画像の箱は全面を覆うので、クリックの target ではなく、座標と見えている画像の矩形で決める。
   // 倍率と矩形は、タップを始めた時のもので見る (ダブルタップで 1 倍に戻す 2 回目のタップで閉じないように)。
   // ボタンの上と、拡大中と、開いた直後に始まったタップでは閉じない (判定は src/lib/lightboxBackground.ts)
-  const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    const target = e.target instanceof Element ? e.target : null;
-    const start = tapStartRef.current ?? readTapStart();
-    tapStartRef.current = null;
-    const openedAt = openedAtRef.current;
-    const close = isLightboxBackgroundTap({
-      x: e.clientX,
-      y: e.clientY,
-      imageBox: start.imageBox,
-      naturalWidth: start.naturalWidth,
-      naturalHeight: start.naturalHeight,
-      scaleAtStart: start.scale,
-      scaleNow: scale,
-      onButton: target?.closest('button') != null,
-      msFromOpenToStart: openedAt === null ? Infinity : start.at - openedAt,
-    });
-    if (close) {
-      // 閉じた直後のタップ (ダブルタップの 2 回目など) を、下の詳細のシートに届かせない
-      setShielding(true);
-      if (shieldTimerRef.current) clearTimeout(shieldTimerRef.current);
-      shieldTimerRef.current = setTimeout(() => setShielding(false), BACKGROUND_CLOSE_SHIELD_MS);
-      onOpenChange(false);
-    }
-  }, [scale, onOpenChange, readTapStart]);
+  const handleOverlayClick = useCallback(
+    (e: React.MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      const start = tapStartRef.current ?? readTapStart();
+      tapStartRef.current = null;
+      const openedAt = openedAtRef.current;
+      const close = isLightboxBackgroundTap({
+        x: e.clientX,
+        y: e.clientY,
+        imageBox: start.imageBox,
+        naturalWidth: start.naturalWidth,
+        naturalHeight: start.naturalHeight,
+        scaleAtStart: start.scale,
+        scaleNow: scale,
+        onButton: target?.closest('button') != null,
+        msFromOpenToStart: openedAt === null ? Infinity : start.at - openedAt,
+      });
+      if (close) {
+        // 閉じた直後のタップ (ダブルタップの 2 回目など) を、下の詳細のシートに届かせない
+        setShielding(true);
+        if (shieldTimerRef.current) clearTimeout(shieldTimerRef.current);
+        shieldTimerRef.current = setTimeout(() => setShielding(false), BACKGROUND_CLOSE_SHIELD_MS);
+        onOpenChange(false);
+      }
+    },
+    [scale, onOpenChange, readTapStart],
+  );
 
   // 拡大表示と覆いの外側の要素は、親 (詳細のシートの中身の space-y-4) が子に付ける下の margin を打ち消す (m-0)。
   // 打ち消さないと、fixed inset-0 の箱が画面の下の 16 px を覆わず、そこのタップが下のシートに届く

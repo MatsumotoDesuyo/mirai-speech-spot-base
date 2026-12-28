@@ -95,9 +95,7 @@ export default function ApiKeysPage() {
             </CardHeader>
             <CardContent>
               <form onSubmit={handleAuth} className="space-y-4">
-                {error && (
-                  <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>
-                )}
+                {error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
                 <div className="space-y-2">
                   <Label htmlFor="passcode">パスコード</Label>
                   <Input
@@ -125,9 +123,7 @@ export default function ApiKeysPage() {
     <div className="min-h-screen bg-zinc-100 p-4">
       <div className="mx-auto max-w-2xl space-y-6">
         {/* エラー表示 */}
-        {error && (
-          <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>
-        )}
+        {error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
 
         {/* 新しいAPIキー表示（発行直後） */}
         {newApiKey && (
@@ -143,11 +139,7 @@ export default function ApiKeysPage() {
                 <code className="flex-1 rounded bg-white px-3 py-2 text-sm font-mono break-all border">
                   {newApiKey}
                 </code>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleCopy(newApiKey)}
-                >
+                <Button variant="outline" size="sm" onClick={() => handleCopy(newApiKey)}>
                   {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
@@ -199,9 +191,7 @@ export default function ApiKeysPage() {
               <Key className="h-5 w-5" />
               発行済みAPIキー
             </CardTitle>
-            <CardDescription>
-              全 {keys.length} 件 ・ 各キー 1日最大10回アクセス可能
-            </CardDescription>
+            <CardDescription>全 {keys.length} 件 ・ 各キー 1日最大10回アクセス可能</CardDescription>
           </CardHeader>
           <CardContent>
             {isLoading ? (

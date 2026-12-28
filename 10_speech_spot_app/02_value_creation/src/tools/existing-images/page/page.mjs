@@ -17,7 +17,9 @@ ort.env.logLevel = 'error';
 let session = null;
 async function ensureSession() {
   if (!session) {
-    session = await ort.InferenceSession.create(new URL(YUNET_MODEL_PATH, location.href).href, { executionProviders: ['wasm'] });
+    session = await ort.InferenceSession.create(new URL(YUNET_MODEL_PATH, location.href).href, {
+      executionProviders: ['wasm'],
+    });
   }
   return session;
 }
@@ -100,7 +102,10 @@ function meanDiff(a, b, w, [x0, y0, x1, y1]) {
   for (let y = Math.max(0, y0); y < Math.min(y1, a.h); y++) {
     for (let x = Math.max(0, x0); x < Math.min(x1, w); x++) {
       const i = (y * w + x) * 4;
-      sum += Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
+      sum +=
+        Math.abs(a.data[i] - b.data[i]) +
+        Math.abs(a.data[i + 1] - b.data[i + 1]) +
+        Math.abs(a.data[i + 2] - b.data[i + 2]);
       cnt += 3;
     }
   }
@@ -129,7 +134,10 @@ window.__n24 = {
       name: out.name,
       width: size.width,
       height: size.height,
-      faces: faces.map((f) => ({ b: [f.x0, f.y0, f.x1, f.y1].map((v) => Math.round(v * 10) / 10), score: Math.round(f.score * 1000) / 1000 })),
+      faces: faces.map((f) => ({
+        b: [f.x0, f.y0, f.x1, f.y1].map((v) => Math.round(v * 10) / 10),
+        score: Math.round(f.score * 1000) / 1000,
+      })),
     };
   },
 
@@ -201,17 +209,29 @@ window.__n24 = {
         const px = (gx - x) * sc;
         ctx.globalAlpha = 0.5;
         ctx.strokeStyle = gx % (step * 2) ? '#00ffff' : '#ff00ff';
-        ctx.beginPath(); ctx.moveTo(px + 0.5, 0); ctx.lineTo(px + 0.5, oh); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(px + 0.5, 0);
+        ctx.lineTo(px + 0.5, oh);
+        ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.fillStyle = '#ffff00'; ctx.strokeStyle = '#000'; ctx.strokeText(String(gx), px + 2, 12); ctx.fillText(String(gx), px + 2, 12);
+        ctx.fillStyle = '#ffff00';
+        ctx.strokeStyle = '#000';
+        ctx.strokeText(String(gx), px + 2, 12);
+        ctx.fillText(String(gx), px + 2, 12);
       }
       for (let gy = Math.ceil(y / step) * step; gy < y + h; gy += step) {
         const py = (gy - y) * sc;
         ctx.globalAlpha = 0.5;
         ctx.strokeStyle = gy % (step * 2) ? '#00ffff' : '#ff00ff';
-        ctx.beginPath(); ctx.moveTo(0, py + 0.5); ctx.lineTo(ow, py + 0.5); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, py + 0.5);
+        ctx.lineTo(ow, py + 0.5);
+        ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.fillStyle = '#ffff00'; ctx.strokeStyle = '#000'; ctx.strokeText(String(gy), 2, py - 2); ctx.fillText(String(gy), 2, py - 2);
+        ctx.fillStyle = '#ffff00';
+        ctx.strokeStyle = '#000';
+        ctx.strokeText(String(gy), 2, py - 2);
+        ctx.fillText(String(gy), 2, py - 2);
       }
       for (const bx of boxes) {
         const [x0, y0, x1, y1] = bx.b;

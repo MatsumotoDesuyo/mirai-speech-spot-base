@@ -33,7 +33,11 @@ async function newKey(): Promise<{ raw: string; id: string }> {
   keySeq += 1;
   const raw = `mssb_rate-limit-test-${keySeq}`;
   const keys = getApiKeyRepository();
-  await keys.insert({ appName: `上限 ${keySeq}`, keyHash: ApiKeyValue.hashOf(raw), keyPrefix: `mssb_${String(keySeq).padStart(8, '0')}` });
+  await keys.insert({
+    appName: `上限 ${keySeq}`,
+    keyHash: ApiKeyValue.hashOf(raw),
+    keyPrefix: `mssb_${String(keySeq).padStart(8, '0')}`,
+  });
   const found = await keys.findByHash(ApiKeyValue.hashOf(raw));
   return { raw, id: found!.id };
 }
@@ -99,10 +103,22 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
       const justBefore = `${toDbDateTime(new Date(startOfTodayUtc().getTime() - 1)).slice(0, 19)}.999999`;
       const now = toDbDateTime(new Date());
       const rows = [
-        ...Array.from({ length: 10 }, (_, i) => [`10000000-0000-4000-8000-${String(round * 100 + i).padStart(12, '0')}`, key.id, justBefore, 200]),
-        ...Array.from({ length: 9 }, (_, i) => [`20000000-0000-4000-8000-${String(round * 100 + i).padStart(12, '0')}`, key.id, now, 200]),
+        ...Array.from({ length: 10 }, (_, i) => [
+          `10000000-0000-4000-8000-${String(round * 100 + i).padStart(12, '0')}`,
+          key.id,
+          justBefore,
+          200,
+        ]),
+        ...Array.from({ length: 9 }, (_, i) => [
+          `20000000-0000-4000-8000-${String(round * 100 + i).padStart(12, '0')}`,
+          key.id,
+          now,
+          200,
+        ]),
       ];
-      await getPool().query('INSERT INTO api_access_logs (id, api_key_id, accessed_at, response_status) VALUES ?', [rows]);
+      await getPool().query('INSERT INTO api_access_logs (id, api_key_id, accessed_at, response_status) VALUES ?', [
+        rows,
+      ]);
 
       const tally = await burst(key.raw, 10);
       expect({ round, tally }).toEqual({ round, tally: { 200: 1, 429: 9 } });
@@ -152,9 +168,14 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
     const bad = statuses.filter((_, i) => i % 2 === 0);
     const ok = statuses.filter((_, i) => i % 2 === 1);
     expect(bad.filter((s) => s !== 500 && s !== 429)).toEqual([]);
-    expect({ 200: ok.filter((s) => s === 200).length, 429: ok.filter((s) => s === 429).length }).toEqual({ 200: 10, 429: 5 });
+    expect({ 200: ok.filter((s) => s === 200).length, 429: ok.filter((s) => s === 429).length }).toEqual({
+      200: 10,
+      429: 5,
+    });
     expect(await logged(key.id)).toEqual({ 200: 10, 429: 5 });
-    expect(errors.join('\n')).toContain('[GET /api/v1/spots] 想定外の誤り (api-v1-spots): AccessLogWriteError (code: ER_DATA_TOO_LONG)');
+    expect(errors.join('\n')).toContain(
+      '[GET /api/v1/spots] 想定外の誤り (api-v1-spots): AccessLogWriteError (code: ER_DATA_TOO_LONG)',
+    );
   });
 
   it('R-RL-01: 同時の要求の間に、管理の画面が同じ鍵の有効・無効を切り替えても (同じ行の錠)、200 はちょうど 10 で、500 は 0', async () => {
@@ -184,7 +205,8 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
         const repoB = new MySqlApiAccessLogRepository(other);
         for (let round = 0; round < ROUNDS; round++) {
           const key = await newKey();
-          const call = (repo: typeof repoA) => repo.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 });
+          const call = (repo: typeof repoA) =>
+            repo.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 });
           const outcomes = await Promise.all([
             ...Array.from({ length: 30 }, () => call(repoA)),
             ...Array.from({ length: 30 }, () => call(repoB)),
@@ -209,7 +231,9 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
       expect(describeError(err)).toBe('AccessLogWriteError (code: ER_DATA_TOO_LONG)');
       expect(await logged(key.id)).toEqual({});
 
-      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: '203.0.113.7', limit: 10 })).resolves.toBe('success');
+      await expect(
+        logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: '203.0.113.7', limit: 10 }),
+      ).resolves.toBe('success');
       expect(await logged(key.id)).toEqual({ 200: 1 });
     });
 
@@ -217,13 +241,17 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
       const logs = getApiAccessLogRepository();
       const key = await newKey();
       for (let i = 0; i < 10; i++) {
-        await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe('success');
+        await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe(
+          'success',
+        );
       }
       await expect(
         logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: 'x'.repeat(70000), limit: 10 }),
       ).rejects.toBeInstanceOf(AccessLogWriteError);
       expect(await logged(key.id)).toEqual({ 200: 10 });
-      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe('rate_limited');
+      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe(
+        'rate_limited',
+      );
       expect(await logged(key.id)).toEqual({ 200: 10, 429: 1 });
     });
 
@@ -233,7 +261,9 @@ describe.skipIf(!hasTestDb)('外部 API の 1 日の上限 (同時の要求。�
         logs.recordWithinDailyLimit({ apiKeyId: '00000000-0000-4000-8000-000000000000', ipAddress: null, limit: 10 }),
       ).rejects.toThrow('An internal error occurred.');
       const key = await newKey();
-      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe('success');
+      await expect(logs.recordWithinDailyLimit({ apiKeyId: key.id, ipAddress: null, limit: 10 })).resolves.toBe(
+        'success',
+      );
     });
   });
 });

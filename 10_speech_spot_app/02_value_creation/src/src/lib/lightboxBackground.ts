@@ -86,14 +86,9 @@ export function isLightboxBackgroundTap(tap: LightboxTap): boolean {
   if (tap.onButton) return false;
   if (tap.scaleAtStart !== 1 || tap.scaleNow !== 1) return false;
   if (tap.msFromOpenToStart < LIGHTBOX_OPEN_GRACE_MS) return false;
-  const shown = tap.imageBox
-    ? containedImageRect(tap.imageBox, tap.naturalWidth, tap.naturalHeight)
-    : null;
+  const shown = tap.imageBox ? containedImageRect(tap.imageBox, tap.naturalWidth, tap.naturalHeight) : null;
   if (!shown) return true;
   const onImage =
-    tap.x >= shown.left &&
-    tap.x <= shown.left + shown.width &&
-    tap.y >= shown.top &&
-    tap.y <= shown.top + shown.height;
+    tap.x >= shown.left && tap.x <= shown.left + shown.width && tap.y >= shown.top && tap.y <= shown.top + shown.height;
   return !onImage;
 }

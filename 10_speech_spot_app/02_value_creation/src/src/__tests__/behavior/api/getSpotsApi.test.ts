@@ -16,7 +16,8 @@ import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 // --- Mocks ---
 // リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 const { GET } = await import('@/app/api/v1/spots/route');
 
@@ -157,9 +158,21 @@ describe('GetSpotsApi', () => {
 
     it('UC-GA-01: 各スポットの属性は、保存の形 (時間帯は昇順、聴衆属性は定義順、空は null) で返る', async () => {
       repos.spot.mapItems = [
-        row({ id: 'spot-2', best_time: [], audience_attributes: [], images: [], created_at: '2026-01-02T00:00:00+00:00' }),
+        row({
+          id: 'spot-2',
+          best_time: [],
+          audience_attributes: [],
+          images: [],
+          created_at: '2026-01-02T00:00:00+00:00',
+        }),
         row({ id: 'spot-1', best_time: [14, 10], audience_attributes: ['ファミリー', '学生', '主婦'] }),
-        row({ id: 'spot-0', best_time: null, audience_attributes: null, description: null, created_at: '2025-12-31T00:00:00+00:00' }),
+        row({
+          id: 'spot-0',
+          best_time: null,
+          audience_attributes: null,
+          description: null,
+          created_at: '2025-12-31T00:00:00+00:00',
+        }),
       ];
       const body = await (await GET(createRequest({ 'X-API-Key': VALID_API_KEY }))).json();
 
@@ -247,7 +260,10 @@ describe('GetSpotsApi', () => {
 
       expect(response.status).toBe(200);
       expect(body.type).toBe('FeatureCollection');
-      expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual(['spot-old', 'spot-new']);
+      expect(body.features.map((f: { properties: { id: string } }) => f.properties.id)).toEqual([
+        'spot-old',
+        'spot-new',
+      ]);
       expect(body.metadata.total_count).toBe(2);
       expect(JSON.stringify(body)).not.toContain('bad-');
       // 成功の呼び出しとして記録する (1 日の上限の数えに入る)
@@ -482,7 +498,9 @@ describe('GetSpotsApi', () => {
       const response = await GET(createRequest({ 'X-API-Key': VALID_API_KEY }));
 
       expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+      expect(await response.json()).toEqual({
+        error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
+      });
     });
   });
 
@@ -507,13 +525,15 @@ describe('GetSpotsApi', () => {
     it('R-RL-03: X-Forwarded-For が空なら「IP なし」(null) として記録する', async () => {
       for (const value of ['', '   ', ' , 203.0.113.7']) {
         resetRepositories();
-        repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(VALID_API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
+        repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(VALID_API_KEY), {
+          id: 'key-id-1',
+          appName: 'Test App',
+          isActive: true,
+        });
 
         await GET(createRequest({ 'X-API-Key': VALID_API_KEY, 'X-Forwarded-For': value }));
 
-        expect(repos.accessLog.inserted).toEqual([
-          { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null },
-        ]);
+        expect(repos.accessLog.inserted).toEqual([{ apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null }]);
       }
     });
 
@@ -526,9 +546,7 @@ describe('GetSpotsApi', () => {
       });
       await GET(request);
 
-      expect(repos.accessLog.inserted).toEqual([
-        { apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null },
-      ]);
+      expect(repos.accessLog.inserted).toEqual([{ apiKeyId: 'key-id-1', responseStatus: 200, ipAddress: null }]);
     });
 
     it('R-RL-03: X-Forwarded-For とほかの header が両方あるときも、X-Forwarded-For の先頭だけを記録する', async () => {

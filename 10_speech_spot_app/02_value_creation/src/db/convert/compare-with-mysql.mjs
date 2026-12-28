@@ -41,9 +41,11 @@ for (let i = 0; i < args.length; i++) {
   else fail('書き出しのファイルは 1 つだけ指定してください');
 }
 if (!input) fail('書き出しのファイル (export.jsonl) を指定してください');
-if ((imageBasesFrom.length > 0) !== Boolean(imageBaseTo)) fail('--image-base-from と --image-base-to は一緒に指定してください');
+if (imageBasesFrom.length > 0 !== Boolean(imageBaseTo))
+  fail('--image-base-from と --image-base-to は一緒に指定してください');
 if (imageBasesFrom.some((v) => !v || v.startsWith('--'))) fail('--image-base-from の値がありません');
-if (historyImages && imageBasesFrom.length === 0) fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
+if (historyImages && imageBasesFrom.length === 0)
+  fail('--history-images は --image-base-from と --image-base-to と一緒に指定してください');
 // 履歴の写しの中の画像の URL も替えた見込みで比べる (MO の決め。my-server#1214)。旗が無くても同じ
 if (imageBasesFrom.length > 0) historyImages = true;
 // 前の頭 (渡した順の番号を持つ)
@@ -52,7 +54,8 @@ const fromPrefix = fromPrefixes.length > 0;
 const toPrefix = imageBaseTo ? `${imageBaseTo.replace(/\/+$/, '')}/` : null;
 // 頭どうし (前の頭と新しい頭も) が重なる (同じか、片方がもう片方の頭) ときは止める。どの頭に当たるかが 1 つに決まるように
 const allPrefixes = [...fromPrefixes.map((f) => f.prefix), ...(toPrefix ? [toPrefix] : [])];
-if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b)))) fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
+if (allPrefixes.some((a, i) => allPrefixes.some((b, j) => i !== j && a.startsWith(b))))
+  fail('画像の頭どうしが重なっている (同じか、片方がもう片方の頭)');
 
 const ENV_NAMES = ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'];
 const missing = ENV_NAMES.filter((name) => !process.env[name]);
@@ -92,9 +95,13 @@ const time = (pattern, side) => (value) => {
 const pgTime = time(PG_TIME, '書き出し');
 const myTime = time(MY_TIME, 'MySQL');
 const fromOf = (url) => (typeof url === 'string' ? fromPrefixes.find((f) => url.startsWith(f.prefix)) : undefined);
-const rewrite = (images) => (fromPrefix && Array.isArray(images)
-  ? images.map((url) => { const f = fromOf(url); return f ? toPrefix + url.slice(f.prefix.length) : url; })
-  : images);
+const rewrite = (images) =>
+  fromPrefix && Array.isArray(images)
+    ? images.map((url) => {
+        const f = fromOf(url);
+        return f ? toPrefix + url.slice(f.prefix.length) : url;
+      })
+    : images;
 // 前の頭が残った要素を、頭ごとに数える (新しい頭の下のものは数えない)
 const countOldPrefixes = (images) => {
   if (!fromPrefix || !Array.isArray(images)) return;
@@ -172,7 +179,9 @@ try {
       const expected = expectedRow(table, row);
       const actual = actualRow(table, mine);
       const columns = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort();
-      const bad = columns.filter((c) => !(c in expected) || !(c in actual) || !isDeepStrictEqual(expected[c], actual[c]));
+      const bad = columns.filter(
+        (c) => !(c in expected) || !(c in actual) || !isDeepStrictEqual(expected[c], actual[c]),
+      );
       if (bad.length > 0) {
         problems.push(`${table} ${id}: 列 ${bad.join(', ')} が違う`);
         differing++;
@@ -183,7 +192,8 @@ try {
       differing++;
     }
     if (!(table in counts)) problems.push(`${table}: 書き出しに行の数 (_counts) が無い`);
-    else if (counts[table] !== mysqlRows.length) problems.push(`${table}: MySQL の行 ${mysqlRows.length} と、書き出しの行の数 ${counts[table]} が合わない`);
+    else if (counts[table] !== mysqlRows.length)
+      problems.push(`${table}: MySQL の行 ${mysqlRows.length} と、書き出しの行の数 ${counts[table]} が合わない`);
     if (table === 'spots') for (const row of mysqlRows) countOldPrefixes(row.images);
     if (table === 'spot_history' && historyImages) for (const row of mysqlRows) countOldPrefixes(row.snapshot?.images);
     summary.push(`${table}: 書き出し ${exported[table].length} 行、MySQL ${mysqlRows.length} 行、違う行 ${differing}`);
@@ -197,12 +207,16 @@ if (readError) fail(`DB を読めない: ${describeError(readError)}`);
 if (fromPrefix) {
   const oldPrefixLeft = fromPrefixes.reduce((n, f) => n + f.left, 0);
   const byPrefix = fromPrefixes.map((f) => `頭 ${f.no}: ${f.left}`).join('、');
-  summary.push(`前の公開の URL の頭が残った画像: ${oldPrefixLeft} 件 (spots.images${historyImages ? ' と履歴の写し' : ''}。前の頭ごと: ${byPrefix})`);
+  summary.push(
+    `前の公開の URL の頭が残った画像: ${oldPrefixLeft} 件 (spots.images${historyImages ? ' と履歴の写し' : ''}。前の頭ごと: ${byPrefix})`,
+  );
   if (oldPrefixLeft > 0) problems.push(`前の公開の URL の頭が ${oldPrefixLeft} 件残っている (前の頭ごと: ${byPrefix})`);
 }
 process.stdout.write(`${summary.join('\n')}\n`);
 if (problems.length > 0) {
-  process.stdout.write(`違い: ${problems.length} 件\n${problems.slice(0, 50).join('\n')}\n${problems.length > 50 ? `(ほか ${problems.length - 50} 件)\n` : ''}`);
+  process.stdout.write(
+    `違い: ${problems.length} 件\n${problems.slice(0, 50).join('\n')}\n${problems.length > 50 ? `(ほか ${problems.length - 50} 件)\n` : ''}`,
+  );
   process.exit(1);
 }
 process.stdout.write('違い: 0 件 (4 表の全行・全列が一致した)\n');

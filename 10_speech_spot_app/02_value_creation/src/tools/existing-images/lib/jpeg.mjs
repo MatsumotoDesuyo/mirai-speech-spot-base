@@ -17,8 +17,12 @@ export function jpegSegments(buf) {
     }
     if (marker === 0xd9) break; // EOI
     const len = buf.readUInt16BE(i + 2);
-    const name = NAMES[marker] ?? (marker >= 0xe0 && marker <= 0xef ? `APP${marker - 0xe0}` : `0x${marker.toString(16)}`);
-    const head = buf.subarray(i + 4, Math.min(i + 4 + 14, i + 2 + len)).toString('latin1').replace(/[^\x20-\x7e]/g, '.');
+    const name =
+      NAMES[marker] ?? (marker >= 0xe0 && marker <= 0xef ? `APP${marker - 0xe0}` : `0x${marker.toString(16)}`);
+    const head = buf
+      .subarray(i + 4, Math.min(i + 4 + 14, i + 2 + len))
+      .toString('latin1')
+      .replace(/[^\x20-\x7e]/g, '.');
     segs.push({ marker, name, length: len, head });
     if (marker === 0xda) break; // SOS: ここから画素
     i += 2 + len;

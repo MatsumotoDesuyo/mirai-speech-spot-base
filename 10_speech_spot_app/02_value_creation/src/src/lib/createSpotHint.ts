@@ -28,7 +28,9 @@ export function createSpotHint(isMousePrimary: boolean): string {
 
 /** matchMedia を持つもの (ブラウザの window。テストでは作り物) */
 export interface MediaWindow {
-  matchMedia?: (query: string) => Pick<MediaQueryList, 'matches'> & Partial<Pick<MediaQueryList, 'addEventListener' | 'removeEventListener'>>;
+  matchMedia?: (
+    query: string,
+  ) => Pick<MediaQueryList, 'matches'> & Partial<Pick<MediaQueryList, 'addEventListener' | 'removeEventListener'>>;
 }
 
 function currentWindow(): MediaWindow | undefined {
@@ -48,7 +50,10 @@ export function readMousePrimary(win: MediaWindow | undefined = currentWindow())
  * 主の入力の変わり目を購読する (useSyncExternalStore の購読)。外す手を返す。
  * matchMedia か、その答えの addEventListener が無い環境では何もしない (初めの値は readMousePrimary で出る。地図の頁を落とさない)。
  */
-export function subscribeMousePrimary(onChange: () => void, win: MediaWindow | undefined = currentWindow()): () => void {
+export function subscribeMousePrimary(
+  onChange: () => void,
+  win: MediaWindow | undefined = currentWindow(),
+): () => void {
   if (typeof win?.matchMedia !== 'function') return () => {};
   const list = win.matchMedia(MOUSE_PRIMARY_QUERY);
   if (typeof list.addEventListener !== 'function' || typeof list.removeEventListener !== 'function') return () => {};

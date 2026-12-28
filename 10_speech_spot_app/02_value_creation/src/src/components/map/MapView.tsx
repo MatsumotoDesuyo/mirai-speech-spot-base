@@ -148,7 +148,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   useEffect(() => {
     let isMounted = true;
     const spotIdFromUrl = initialSpotIdRef.current;
-    
+
     const loadSpots = async () => {
       const { data, error } = await fetchSpotList();
 
@@ -159,7 +159,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
       if (isMounted) {
         setSpots(data || []);
-        
+
         // 共有 URL のスポットがある場合、該当スポットを自動選択
         if (spotIdFromUrl && data) {
           const targetSpot = data.find((s) => s.id === spotIdFromUrl);
@@ -169,7 +169,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
             // マップが読み込まれた後にアニメーションで寄せるため、座標を保持
             const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng };
             pendingFlyToRef.current = flyToTarget;
-            
+
             // マップが既に読み込まれている場合は即座に寄せる
             const map = mapRef.current?.getMap();
             if (map && (mapLoadedRef.current || map.isStyleLoaded())) {
@@ -180,9 +180,9 @@ export default function MapView({ initialSpotId }: MapViewProps) {
         }
       }
     };
-    
+
     loadSpots();
-    
+
     return () => {
       isMounted = false;
     };
@@ -194,12 +194,12 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   useEffect(() => {
     // 既に初期化済みならスキップ
     if (hasInitializedLocationRef.current) return;
-    
+
     if (!navigator.geolocation) {
       hasInitializedLocationRef.current = true;
       return;
     }
-    
+
     // スポットURLの場合は位置情報移動をスキップし、初期化済みとマーク
     if (initialSpotId) {
       hasInitializedLocationRef.current = true;
@@ -207,33 +207,36 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     }
 
     // 位置情報の許可状態を確認
-    navigator.permissions?.query({ name: 'geolocation' }).then((result) => {
-      if (result.state === 'granted' && !hasInitializedLocationRef.current) {
+    navigator.permissions
+      ?.query({ name: 'geolocation' })
+      .then((result) => {
+        if (result.state === 'granted' && !hasInitializedLocationRef.current) {
+          hasInitializedLocationRef.current = true;
+          // 既に許可されている場合は自動的に現在地を取得
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              const { latitude, longitude } = position.coords;
+              setUserLocation({ lat: latitude, lng: longitude });
+              setViewState((prev) => ({
+                ...prev,
+                latitude,
+                longitude,
+                zoom: 16,
+              }));
+            },
+            (error) => {
+              console.error('Geolocation error:', error);
+            },
+            { enableHighAccuracy: true, timeout: 5000 },
+          );
+        } else {
+          hasInitializedLocationRef.current = true;
+        }
+      })
+      .catch(() => {
+        // permissions APIがサポートされていない場合は何もしない
         hasInitializedLocationRef.current = true;
-        // 既に許可されている場合は自動的に現在地を取得
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            const { latitude, longitude } = position.coords;
-            setUserLocation({ lat: latitude, lng: longitude });
-            setViewState((prev) => ({
-              ...prev,
-              latitude,
-              longitude,
-              zoom: 16,
-            }));
-          },
-          (error) => {
-            console.error('Geolocation error:', error);
-          },
-          { enableHighAccuracy: true, timeout: 5000 }
-        );
-      } else {
-        hasInitializedLocationRef.current = true;
-      }
-    }).catch(() => {
-      // permissions APIがサポートされていない場合は何もしない
-      hasInitializedLocationRef.current = true;
-    });
+      });
   }, [initialSpotId]);
 
   // 現在地に移動
@@ -258,7 +261,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
         console.error('Geolocation error:', error);
         alert('位置情報の取得に失敗しました。位置情報の許可を確認してください。');
       },
-      { enableHighAccuracy: true }
+      { enableHighAccuracy: true },
     );
   }, []);
 
@@ -291,54 +294,60 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   };
 
   // マップ長押し（デスクトップ右クリック対応）
-  const handleMapLongPress = useCallback((e: MapMouseEvent) => {
-    if (isAdjustingPosition) return;
-    closeDetailForForm();
-    setNewSpotLocation({ lat: e.lngLat.lat, lng: e.lngLat.lng });
-    setEditingSpot(null); // 新規モード
-    setAdjustedLocationForForm(null);
-    setIsFormOpen(true);
-  }, [isAdjustingPosition, closeDetailForForm]);
+  const handleMapLongPress = useCallback(
+    (e: MapMouseEvent) => {
+      if (isAdjustingPosition) return;
+      closeDetailForForm();
+      setNewSpotLocation({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+      setEditingSpot(null); // 新規モード
+      setAdjustedLocationForForm(null);
+      setIsFormOpen(true);
+    },
+    [isAdjustingPosition, closeDetailForForm],
+  );
 
   // タッチ開始（モバイル長押し対応）
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    if (isAdjustingPosition) return;
-    if (e.touches.length !== 1) return; // シングルタッチのみ
-    // 地図の頁の DOM の中で始まった触れだけを数える。投稿・編集の画面や詳細の画面 (Portal で body の下に出る) の中の触れも、
-    // React の木をたどってここに届くので、数えると、その画面の上の長押しで新規登録が開き、書いた中身が問わずに消える (#130 の PR #132 のレビュー 1 回目の必須 1)
-    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
-    
-    const touch = e.touches[0];
-    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
-    
-    longPressTimerRef.current = setTimeout(() => {
-      // 長押し検出時、マップの座標を取得
-      const map = mapRef.current?.getMap();
-      if (map && touchStartPosRef.current) {
-        const point = map.unproject([touchStartPosRef.current.x, touchStartPosRef.current.y]);
-        closeDetailForForm();
-        setNewSpotLocation({ lat: point.lat, lng: point.lng });
-        setEditingSpot(null);
-        setAdjustedLocationForForm(null);
-        setIsFormOpen(true);
-        // バイブレーションフィードバック（対応デバイスのみ）
-        if (navigator.vibrate) {
-          navigator.vibrate(50);
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent) => {
+      if (isAdjustingPosition) return;
+      if (e.touches.length !== 1) return; // シングルタッチのみ
+      // 地図の頁の DOM の中で始まった触れだけを数える。投稿・編集の画面や詳細の画面 (Portal で body の下に出る) の中の触れも、
+      // React の木をたどってここに届くので、数えると、その画面の上の長押しで新規登録が開き、書いた中身が問わずに消える (#130 の PR #132 のレビュー 1 回目の必須 1)
+      if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+
+      const touch = e.touches[0];
+      touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+
+      longPressTimerRef.current = setTimeout(() => {
+        // 長押し検出時、マップの座標を取得
+        const map = mapRef.current?.getMap();
+        if (map && touchStartPosRef.current) {
+          const point = map.unproject([touchStartPosRef.current.x, touchStartPosRef.current.y]);
+          closeDetailForForm();
+          setNewSpotLocation({ lat: point.lat, lng: point.lng });
+          setEditingSpot(null);
+          setAdjustedLocationForForm(null);
+          setIsFormOpen(true);
+          // バイブレーションフィードバック（対応デバイスのみ）
+          if (navigator.vibrate) {
+            navigator.vibrate(50);
+          }
         }
-      }
-      longPressTimerRef.current = null;
-    }, LONG_PRESS_DURATION);
-  }, [isAdjustingPosition, closeDetailForForm]);
+        longPressTimerRef.current = null;
+      }, LONG_PRESS_DURATION);
+    },
+    [isAdjustingPosition, closeDetailForForm],
+  );
 
   // タッチ移動（移動したら長押しキャンセル）
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
     if (!touchStartPosRef.current || !longPressTimerRef.current) return;
-    
+
     const touch = e.touches[0];
     const dx = touch.clientX - touchStartPosRef.current.x;
     const dy = touch.clientY - touchStartPosRef.current.y;
     const distance = Math.sqrt(dx * dx + dy * dy);
-    
+
     // 10px以上動いたらキャンセル
     if (distance > 10) {
       clearTimeout(longPressTimerRef.current);
@@ -463,11 +472,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
     style.layers.forEach((layer) => {
       if (layer.type === 'symbol' && layer.layout?.['text-field']) {
-        map.setLayoutProperty(layer.id, 'text-field', [
-          'coalesce',
-          ['get', 'name_ja'],
-          ['get', 'name'],
-        ]);
+        map.setLayoutProperty(layer.id, 'text-field', ['coalesce', ['get', 'name_ja'], ['get', 'name']]);
       }
     });
   }, []);
@@ -476,76 +481,77 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   const japaneseLabelsAppliedRef = useRef(false);
 
   // Map ref のコールバック - マップインスタンスが利用可能になったら呼ばれる
-  const handleMapRef = useCallback((ref: MapRef | null) => {
-    if (!ref) return;
-    
-    // mapRef を更新
-    (mapRef as React.MutableRefObject<MapRef | null>).current = ref;
-    
-    const map = ref.getMap();
-    if (!map) return;
+  const handleMapRef = useCallback(
+    (ref: MapRef | null) => {
+      if (!ref) return;
 
-    // スタイル読み込み完了時のハンドラ
-    const handleStyleLoad = () => {
-      setJapaneseLabels(map);
-      japaneseLabelsAppliedRef.current = true;
-    };
+      // mapRef を更新
+      (mapRef as React.MutableRefObject<MapRef | null>).current = ref;
 
-    // マップ読み込み完了時のハンドラ  
-    const handleLoad = () => {
-      mapLoadedRef.current = true;
-      setJapaneseLabels(map);
-      japaneseLabelsAppliedRef.current = true;
-      
-      // 保留中の寄せがあれば実行
-      if (pendingFlyToRef.current) {
-        focusSpot(map, pendingFlyToRef.current);
-        pendingFlyToRef.current = null;
-      }
-    };
+      const map = ref.getMap();
+      if (!map) return;
 
-    // idleイベント（マップが完全にレンダリング完了した時）
-    const handleIdle = () => {
-      if (!japaneseLabelsAppliedRef.current) {
+      // スタイル読み込み完了時のハンドラ
+      const handleStyleLoad = () => {
         setJapaneseLabels(map);
         japaneseLabelsAppliedRef.current = true;
-      }
-    };
+      };
 
-    // 既にスタイルが読み込まれている場合は即座に日本語化
-    if (map.isStyleLoaded()) {
-      mapLoadedRef.current = true;
-      setJapaneseLabels(map);
-      japaneseLabelsAppliedRef.current = true;
-      
-      // 保留中の寄せがあれば実行
-      if (pendingFlyToRef.current) {
-        focusSpot(map, pendingFlyToRef.current);
-        pendingFlyToRef.current = null;
-      }
-    }
+      // マップ読み込み完了時のハンドラ
+      const handleLoad = () => {
+        mapLoadedRef.current = true;
+        setJapaneseLabels(map);
+        japaneseLabelsAppliedRef.current = true;
 
-    // イベントリスナーを登録
-    map.on('load', handleLoad);
-    map.on('style.load', handleStyleLoad);
-    map.on('idle', handleIdle);
-  }, [setJapaneseLabels]);
+        // 保留中の寄せがあれば実行
+        if (pendingFlyToRef.current) {
+          focusSpot(map, pendingFlyToRef.current);
+          pendingFlyToRef.current = null;
+        }
+      };
+
+      // idleイベント（マップが完全にレンダリング完了した時）
+      const handleIdle = () => {
+        if (!japaneseLabelsAppliedRef.current) {
+          setJapaneseLabels(map);
+          japaneseLabelsAppliedRef.current = true;
+        }
+      };
+
+      // 既にスタイルが読み込まれている場合は即座に日本語化
+      if (map.isStyleLoaded()) {
+        mapLoadedRef.current = true;
+        setJapaneseLabels(map);
+        japaneseLabelsAppliedRef.current = true;
+
+        // 保留中の寄せがあれば実行
+        if (pendingFlyToRef.current) {
+          focusSpot(map, pendingFlyToRef.current);
+          pendingFlyToRef.current = null;
+        }
+      }
+
+      // イベントリスナーを登録
+      map.on('load', handleLoad);
+      map.on('style.load', handleStyleLoad);
+      map.on('idle', handleIdle);
+    },
+    [setJapaneseLabels],
+  );
 
   if (!MAPBOX_TOKEN) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-zinc-100">
         <div className="text-center">
           <p className="text-lg text-red-500">Mapboxトークンが設定されていません</p>
-          <p className="mt-2 text-sm text-zinc-500">
-            .env.local に NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN を設定してください
-          </p>
+          <p className="mt-2 text-sm text-zinc-500">.env.local に NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN を設定してください</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div 
+    <div
       className="relative h-full w-full"
       // 左の帯を開いている間は、地図の左下の Mapbox の印を帯の右へ寄せる (globals.css。#43)
       data-detail-sidebar-open={isSidebar && isDetailOpen ? '' : undefined}
@@ -579,27 +585,18 @@ export default function MapView({ initialSpotId }: MapViewProps) {
               handleMarkerClick(spot);
             }}
           >
-            <div 
+            <div
               className={`cursor-pointer transition-transform hover:scale-110 ${isAdjustingPosition ? 'opacity-30' : ''}`}
               title={spot.title}
             >
-              <MapPin
-                size={32}
-                fill={getPinColor(spot.rating)}
-                color="#fff"
-                strokeWidth={1.5}
-              />
+              <MapPin size={32} fill={getPinColor(spot.rating)} color="#fff" strokeWidth={1.5} />
             </div>
           </Marker>
         ))}
 
         {/* 現在地マーカー */}
         {userLocation && (
-          <Marker
-            longitude={userLocation.lng}
-            latitude={userLocation.lat}
-            anchor="center"
-          >
+          <Marker longitude={userLocation.lng} latitude={userLocation.lat} anchor="center">
             <div className="relative flex items-center justify-center">
               {/* 外側の波紋エフェクト */}
               <div className="absolute h-8 w-8 animate-ping rounded-full bg-blue-400 opacity-40" />
@@ -630,10 +627,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
           </Button>
 
           {/* 決定ボタン */}
-          <Button
-            className="absolute right-4 top-4 z-20 rounded-full shadow-lg"
-            onClick={handlePositionAdjustConfirm}
-          >
+          <Button className="absolute right-4 top-4 z-20 rounded-full shadow-lg" onClick={handlePositionAdjustConfirm}>
             <Check size={16} className="mr-1" /> この位置に決定
           </Button>
 
@@ -662,7 +656,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
       {/* ヘルプテキスト - モバイルセーフエリア対応 */}
       {!isAdjustingPosition && (
-        <div 
+        <div
           className="absolute left-4 right-20 rounded-lg bg-white/90 px-3 py-2 text-xs text-zinc-600 shadow backdrop-blur-sm"
           // 左の帯を開いている間は、帯の右から出す (帯の下に隠れないように。#43 の MO の選び)
           style={{

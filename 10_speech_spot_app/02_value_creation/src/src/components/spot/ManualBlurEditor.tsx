@@ -64,7 +64,8 @@ const PREVIEW_LONG_SIDE = 720;
 const SIZE_LABEL: Record<TapSize, string> = { small: '小', medium: '中', large: '大' };
 
 /** 道具のボタン (触れる的として 44px の高さ。PR #127 のレビュー 1 回目の任意 6)。高さの小さな画面では 40px */
-const TOOL = 'h-11 min-w-11 px-3 [@media(max-height:640px)]:h-10 [@media(max-height:640px)]:min-w-10 [@media(max-height:640px)]:px-2';
+const TOOL =
+  'h-11 min-w-11 px-3 [@media(max-height:640px)]:h-10 [@media(max-height:640px)]:min-w-10 [@media(max-height:640px)]:px-2';
 /** 答えのボタン */
 const ANSWER = 'h-11 [@media(max-height:640px)]:h-10';
 
@@ -146,7 +147,12 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
   // ぼかした見本は、示した所が替わったときだけ作る (引いている間は作り直さない)
   const blurred = useMemo(() => {
     const px = preview.data.slice();
-    applyP7(px, preview.width, preview.height, state.regions.map((r) => scaleRegion(r, preview.k)));
+    applyP7(
+      px,
+      preview.width,
+      preview.height,
+      state.regions.map((r) => scaleRegion(r, preview.k)),
+    );
     return new ImageData(px, preview.width, preview.height);
   }, [preview, state.regions]);
 
@@ -195,7 +201,12 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         ctx.strokeStyle = '#ffcc00';
         const k = preview.k;
         const d = dragView;
-        ctx.strokeRect(Math.min(d.ax, d.bx) * k, Math.min(d.ay, d.by) * k, Math.abs(d.bx - d.ax) * k, Math.abs(d.by - d.ay) * k);
+        ctx.strokeRect(
+          Math.min(d.ax, d.bx) * k,
+          Math.min(d.ay, d.by) * k,
+          Math.abs(d.bx - d.ax) * k,
+          Math.abs(d.by - d.ay) * k,
+        );
         ctx.setLineDash([]);
       }
     });
@@ -294,9 +305,7 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         {/* 題の行。示さずに付ける (G2) は、確定のボタン (下の端) から遠い、この行の右に、別の見た目で置く。示した所があるときは見えなくするが、
             場所は空けたままにする (画像の位置をずらさない)。下のボタンの二度押し・連打は、ここに届かない (PR #127 のレビュー 1 回目の必須 1) */}
         <div className="flex items-center justify-between gap-2">
-          <DialogTitle className="text-base">
-            手でぼかす{total > 1 ? ` (${index}/${total})` : ''}
-          </DialogTitle>
+          <DialogTitle className="text-base">手でぼかす{total > 1 ? ` (${index}/${total})` : ''}</DialogTitle>
           {MANUAL_BLUR_POLICY.allowEmptyConfirm && (
             <Button
               type="button"
@@ -313,7 +322,8 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
         </div>
         <DialogDescription className="text-xs text-zinc-300 [@media(max-height:640px)]:sr-only">
           顔を自動でぼかせなかったため、手でぼかします。顔と車のナンバーの所を、指で触れるか、引いて囲んでください。示した所をぼかします。人だかりは、まとめて囲めます。
-          {MANUAL_BLUR_POLICY.allowEmptyConfirm && '人が写っていない写真は「ぼかさずに付ける」で、ぼかさずに付けられます。'}
+          {MANUAL_BLUR_POLICY.allowEmptyConfirm &&
+            '人が写っていない写真は「ぼかさずに付ける」で、ぼかさずに付けられます。'}
         </DialogDescription>
         {/* 高さの小さな画面では、上の説明の代わりに、何をする画面かを 1 行で見せる (読み上げは上の説明) */}
         <p aria-hidden className="hidden text-xs leading-4 text-zinc-300 [@media(max-height:640px)]:block">
@@ -342,16 +352,38 @@ function Editor({ request, controller }: { request: ManualBlurRequest; controlle
             </Button>
           ))}
           <span className="ml-2 text-zinc-300">形</span>
-          <Button type="button" variant={toggle(shape === 'ellipse')} className={TOOL} onClick={() => setShape('ellipse')}>
+          <Button
+            type="button"
+            variant={toggle(shape === 'ellipse')}
+            className={TOOL}
+            onClick={() => setShape('ellipse')}
+          >
             顔
           </Button>
-          <Button type="button" variant={toggle(shape === 'roundedRect')} className={TOOL} onClick={() => setShape('roundedRect')}>
+          <Button
+            type="button"
+            variant={toggle(shape === 'roundedRect')}
+            className={TOOL}
+            onClick={() => setShape('roundedRect')}
+          >
             ナンバー
           </Button>
-          <Button type="button" variant="outline" className={TOOL} disabled={empty} onClick={() => dispatch({ type: 'undo' })}>
+          <Button
+            type="button"
+            variant="outline"
+            className={TOOL}
+            disabled={empty}
+            onClick={() => dispatch({ type: 'undo' })}
+          >
             1 つ戻す
           </Button>
-          <Button type="button" variant="outline" className={TOOL} disabled={state.selected === null} onClick={() => dispatch({ type: 'deleteSelected' })}>
+          <Button
+            type="button"
+            variant="outline"
+            className={TOOL}
+            disabled={state.selected === null}
+            onClick={() => dispatch({ type: 'deleteSelected' })}
+          >
             選んだ所を消す
           </Button>
         </div>

@@ -16,7 +16,11 @@ import { decodeYunet, faceToBlurRegion, toYunetInput, type YunetInput, type Yune
 const APP_ROOT = path.resolve(__dirname, '../../../..');
 
 /** 入力 inW×inH の YuNet の出力を作る。hits は [stride, row, col, cls, obj, [dx, dy, lw, lh]] */
-function makeOutputs(inW: number, inH: number, hits: [number, number, number, number, number, number[]][]): YunetOutputs {
+function makeOutputs(
+  inW: number,
+  inH: number,
+  hits: [number, number, number, number, number, number[]][],
+): YunetOutputs {
   const out: Record<string, { data: Float32Array }> = {};
   for (const st of [8, 16, 32]) {
     const n = (inW / st) * (inH / st);
@@ -36,17 +40,19 @@ function makeOutputs(inW: number, inH: number, hits: [number, number, number, nu
 /** 細かい模様の画素 (ぼかすと値が変わる) */
 function pattern(w: number, h: number): Uint8ClampedArray {
   const px = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4;
-    px[i] = (x * 37 + y * 11) % 256;
-    px[i + 1] = (x * 5 + y * 53) % 256;
-    px[i + 2] = ((x ^ y) * 29) % 256;
-    px[i + 3] = 255;
-  }
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      px[i] = (x * 37 + y * 11) % 256;
+      px[i + 1] = (x * 5 + y * 53) % 256;
+      px[i + 2] = ((x ^ y) * 29) % 256;
+      px[i + 3] = 255;
+    }
   return px;
 }
 
-const W = 100, H = 70; // 詰めて 128×96
+const W = 100,
+  H = 70; // 詰めて 128×96
 // stride 8 の (行 5, 列 6) に 1 つ: 中心 (52, 44)、幅・高さ 8 × e^1 ≈ 21.7
 const HITS: [number, number, number, number, number, number[]][] = [[8, 5, 6, 0.9, 0.9, [0.5, 0.5, 1, 1]]];
 
@@ -93,7 +99,11 @@ describe('R-SV-11: 顔のぼかしの手順 (pipeline)', () => {
 
   it('推論が失敗したら投げ、画素を変えない', async () => {
     const px = pattern(W, H);
-    await expect(blurFacesInPixels(px, W, H, async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    await expect(
+      blurFacesInPixels(px, W, H, async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
     expect(Buffer.from(px)).toEqual(Buffer.from(pattern(W, H)));
   });
 

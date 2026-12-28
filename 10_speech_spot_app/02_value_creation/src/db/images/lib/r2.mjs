@@ -29,9 +29,13 @@ export function clientFromEnv(env = process.env) {
   const missing = NAMES.filter((n) => !env[n]);
   if (!env.N24_R2_ENDPOINT && !env.N24_R2_ACCOUNT_ID) missing.push('N24_R2_ACCOUNT_ID か N24_R2_ENDPOINT');
   if (missing.length) throw new Error(`鍵の環境変数が無い: ${missing.join('、')}`);
-  if (env.N24_R2_ENDPOINT && env.N24_R2_ACCOUNT_ID) throw new Error('N24_R2_ENDPOINT と N24_R2_ACCOUNT_ID の両方がある (どちらか 1 つにする)');
+  if (env.N24_R2_ENDPOINT && env.N24_R2_ACCOUNT_ID)
+    throw new Error('N24_R2_ENDPOINT と N24_R2_ACCOUNT_ID の両方がある (どちらか 1 つにする)');
   const bad = Object.keys(SHAPES).filter((n) => env[n] && !SHAPES[n][0].test(env[n]));
-  if (bad.length) throw new Error(`鍵の環境変数の形が違う (前後の空白・改行・引用符・大文字が無いかを見る): ${bad.map((n) => `${n} (${SHAPES[n][1]})`).join('、')}`);
+  if (bad.length)
+    throw new Error(
+      `鍵の環境変数の形が違う (前後の空白・改行・引用符・大文字が無いかを見る): ${bad.map((n) => `${n} (${SHAPES[n][1]})`).join('、')}`,
+    );
   const local = Boolean(env.N24_R2_ENDPOINT);
   const endpoint = local ? env.N24_R2_ENDPOINT : `https://${env.N24_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
   const client = new S3Client({
@@ -44,8 +48,16 @@ export function clientFromEnv(env = process.env) {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
   });
-  const dest = createHash('sha256').update(`${local ? 'local' : 'r2'}\n${endpoint}\n${env.N24_R2_BUCKET}`).digest('hex').slice(0, 8);
-  return { client, bucket: env.N24_R2_BUCKET, kind: local ? '手元の口 (N24_R2_ENDPOINT)' : '本番の R2 (N24_R2_ACCOUNT_ID の口)', dest };
+  const dest = createHash('sha256')
+    .update(`${local ? 'local' : 'r2'}\n${endpoint}\n${env.N24_R2_BUCKET}`)
+    .digest('hex')
+    .slice(0, 8);
+  return {
+    client,
+    bucket: env.N24_R2_BUCKET,
+    kind: local ? '手元の口 (N24_R2_ENDPOINT)' : '本番の R2 (N24_R2_ACCOUNT_ID の口)',
+    dest,
+  };
 }
 
 /**
@@ -59,7 +71,13 @@ export function cleanMessage(message, env = process.env) {
   // 値そのものに加えて、前後の空白・改行・引用符を落とした形も、大文字・小文字を問わずに外す (長いものから)。
   // 外せるのは値がまるごとの字で入っているときだけ (一部だけ・途中で割った形・base64 にした形・3 字より短い値は外れない)
   const forms = new Set();
-  for (const v of [env.N24_R2_SECRET_ACCESS_KEY, env.N24_R2_ACCESS_KEY_ID, env.N24_R2_ENDPOINT, env.N24_R2_ACCOUNT_ID, env.N24_R2_BUCKET]) {
+  for (const v of [
+    env.N24_R2_SECRET_ACCESS_KEY,
+    env.N24_R2_ACCESS_KEY_ID,
+    env.N24_R2_ENDPOINT,
+    env.N24_R2_ACCOUNT_ID,
+    env.N24_R2_BUCKET,
+  ]) {
     if (!v) continue;
     for (const f of [v, v.trim(), v.replace(/^[\s"'`]+|[\s"'`]+$/g, '')]) if (f.length >= 3) forms.add(f);
   }
@@ -68,7 +86,10 @@ export function cleanMessage(message, env = process.env) {
   }
   s = s.replace(/https?:\/\/[^\s'")]+/g, '<URL>');
   // ホストの名の形 (点で繋がった名で、最後の区切りが字で始まる)。末尾を決め打ちにしない。前が / か \ のもの (パスの中のファイルの名) は残す
-  s = s.replace(/(?<![\\/\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?![\w-])/g, '<host>');
+  s = s.replace(
+    /(?<![\\/\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?![\w-])/g,
+    '<host>',
+  );
   return s;
 }
 
@@ -76,7 +97,12 @@ export function cleanMessage(message, env = process.env) {
 export async function headObject({ client, bucket }, key) {
   try {
     const r = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
-    return { exists: true, size: Number(r.ContentLength), etag: String(r.ETag ?? '').replace(/"/g, ''), type: r.ContentType ?? null };
+    return {
+      exists: true,
+      size: Number(r.ContentLength),
+      etag: String(r.ETag ?? '').replace(/"/g, ''),
+      type: r.ContentType ?? null,
+    };
   } catch (e) {
     const status = e?.$metadata?.httpStatusCode;
     if (status === 404 || e?.name === 'NotFound' || e?.name === 'NoSuchKey') return { exists: false };
@@ -102,13 +128,15 @@ export async function putVerified(r2, key, body, contentType) {
     if (before.size === body.length && before.etag === md5) return { result: 'already', md5 };
     throw new Error('その key に、違う中身の object が既にある (上書きしない)');
   }
-  await r2.client.send(new PutObjectCommand({
-    Bucket: r2.bucket,
-    Key: key,
-    Body: body,
-    ContentType: contentType,
-    ContentMD5: Buffer.from(md5, 'hex').toString('base64'),
-  }));
+  await r2.client.send(
+    new PutObjectCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      ContentMD5: Buffer.from(md5, 'hex').toString('base64'),
+    }),
+  );
   if (!(await objectMatches(r2, key, body.length, md5))) throw new Error('上げた後の読み直しが合わない');
   return { result: 'uploaded', md5 };
 }

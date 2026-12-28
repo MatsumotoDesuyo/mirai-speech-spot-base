@@ -11,7 +11,8 @@ import { repos, resetRepositories } from '../../helpers/inMemoryRepositories';
 // --- Mocks ---
 // リポジトリの取り出し口を、メモリの上の偽物に差し替える (DB の道具によらない)
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 vi.stubEnv('ADMIN_PASSWORD', 'test-admin-password');
 

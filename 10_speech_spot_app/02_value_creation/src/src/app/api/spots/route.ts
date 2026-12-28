@@ -22,7 +22,7 @@ export async function GET() {
     reportUnexpectedError('spots-list', err);
     return NextResponse.json(
       { error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } },
-      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 }

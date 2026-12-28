@@ -55,7 +55,8 @@ function fakeWindow(answers: Record<string, boolean>, { withListeners = true } =
   /** その query の答えのどれかに付いている change の購読の数 */
   const count = (query: string) => lists.filter((l) => l.query === query).reduce((n, l) => n + l.listeners.size, 0);
   /** その query の答えのすべてに change を知らせる */
-  const fire = (query: string) => lists.filter((l) => l.query === query).forEach((l) => [...l.listeners].forEach((cb) => cb()));
+  const fire = (query: string) =>
+    lists.filter((l) => l.query === query).forEach((l) => [...l.listeners].forEach((cb) => cb()));
   return { win, asked, lists, count, fire };
 }
 

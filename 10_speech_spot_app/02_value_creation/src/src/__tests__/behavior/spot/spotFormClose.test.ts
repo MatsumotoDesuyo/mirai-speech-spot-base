@@ -11,7 +11,13 @@
  * 始まったら問いを閉じること、投稿・保存の後と「位置を調整」が問わずに閉じること) は、本物のブラウザで確かめた (#130 の PR の本文)。
  */
 import { describe, it, expect } from 'vitest';
-import { decideClose, hasUnsavedInput, initialFormValues, KEEP_EDITING_SHIELD_MS, type SpotFormValues } from '@/lib/spotFormClose';
+import {
+  decideClose,
+  hasUnsavedInput,
+  initialFormValues,
+  KEEP_EDITING_SHIELD_MS,
+  type SpotFormValues,
+} from '@/lib/spotFormClose';
 import { BACKGROUND_CLOSE_SHIELD_MS } from '@/lib/lightboxBackground';
 import { DEFAULT_BEST_TIME, DEFAULT_RATING } from '@/lib/constants';
 import type { Spot } from '@/types/spot';
@@ -131,7 +137,11 @@ describe('hasUnsavedInput', () => {
 
   it('SF-CL-09: 画像の並べ替えは、中身の違い (並びのまま比べる)', () => {
     expect(
-      hasUnsavedInput(changed(EDIT, { images: ['https://example.invalid/b.jpg', 'https://example.invalid/a.jpg'] }), EDIT, false),
+      hasUnsavedInput(
+        changed(EDIT, { images: ['https://example.invalid/b.jpg', 'https://example.invalid/a.jpg'] }),
+        EDIT,
+        false,
+      ),
     ).toBe(true);
   });
 
@@ -148,16 +158,29 @@ describe('hasUnsavedInput', () => {
     expect(hasUnsavedInput(back, EDIT, false)).toBe(false);
     // 位置の調整も、値で比べる (緯度・経度のどちらが違っても違い)
     const adjusted = changed(EDIT, { locationOverride: { lat: 10.5, lng: 20.5 } });
-    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.5, lng: 20.5 } }), adjusted, false)).toBe(false);
-    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.5, lng: 20.6 } }), adjusted, false)).toBe(true);
-    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.6, lng: 20.5 } }), adjusted, false)).toBe(true);
+    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.5, lng: 20.5 } }), adjusted, false)).toBe(
+      false,
+    );
+    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.5, lng: 20.6 } }), adjusted, false)).toBe(
+      true,
+    );
+    expect(hasUnsavedInput(changed(adjusted, { locationOverride: { lat: 10.6, lng: 20.5 } }), adjusted, false)).toBe(
+      true,
+    );
     expect(hasUnsavedInput(changed(adjusted, { locationOverride: null }), adjusted, false)).toBe(true);
   });
 
   it('SF-CL-12: 共有パスコードは、判定の値に入らない (パスコードだけを打っても、問わない)', () => {
-    expect(Object.keys(NEW).sort()).toEqual(
-      ['audienceAttributes', 'bestTime', 'carAccessibility', 'description', 'images', 'locationOverride', 'rating', 'title'],
-    );
+    expect(Object.keys(NEW).sort()).toEqual([
+      'audienceAttributes',
+      'bestTime',
+      'carAccessibility',
+      'description',
+      'images',
+      'locationOverride',
+      'rating',
+      'title',
+    ]);
   });
 });
 

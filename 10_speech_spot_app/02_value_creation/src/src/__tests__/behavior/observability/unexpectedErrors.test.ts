@@ -29,7 +29,8 @@ vi.mock('@/lib/observability/sentry', () => ({
 }));
 
 vi.mock('@/infrastructure/repositories', async () =>
-  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock());
+  (await import('../../helpers/inMemoryRepositories')).repositoriesModuleMock(),
+);
 
 const mockGetSignedUrl = vi.fn();
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
@@ -140,7 +141,9 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
       new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }),
     );
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
+    });
     expectReported('api-v1-spots', err, false, 'GET /api/v1/spots');
   });
 
@@ -156,7 +159,9 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
       new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': 'any-key' } }),
     );
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
+    });
     expect(reportToSentry).toHaveBeenCalledTimes(1);
     expect(reportToSentry).toHaveBeenCalledWith('api-v1-spots', err, {
       alertP2: false,
@@ -176,7 +181,9 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
       new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }),
     );
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
+    });
     expectReported('api-v1-spots', expect.any(AccessLogWriteError), false, 'GET /api/v1/spots');
     expect(consoleError.mock.calls[0].join(' ')).toContain('AccessLogWriteError (code: なし)');
   });
@@ -196,13 +203,22 @@ describe('想定外の誤りを、種類を付けて送る (alert=p2 は書き�
   it('createApiKey・listApiKeys・toggleApiKey: DB の失敗は apikey-* (alert=p2 なし)。決まった文言は今のまま返す', async () => {
     repos.apiKey.failing = true;
 
-    expect(await createApiKey('App', 'test-api-admin-passcode')).toEqual({ success: false, error: 'APIキーの作成に失敗しました' });
+    expect(await createApiKey('App', 'test-api-admin-passcode')).toEqual({
+      success: false,
+      error: 'APIキーの作成に失敗しました',
+    });
     expect(reportToSentry).toHaveBeenLastCalledWith('apikey-create', expect.any(Error), { alertP2: false });
 
-    expect(await listApiKeys('test-api-admin-passcode')).toEqual({ success: false, error: 'APIキー一覧の取得に失敗しました' });
+    expect(await listApiKeys('test-api-admin-passcode')).toEqual({
+      success: false,
+      error: 'APIキー一覧の取得に失敗しました',
+    });
     expect(reportToSentry).toHaveBeenLastCalledWith('apikey-list', expect.any(Error), { alertP2: false });
 
-    expect(await toggleApiKey(SPOT_ID, false, 'test-api-admin-passcode')).toEqual({ success: false, error: 'APIキーの更新に失敗しました' });
+    expect(await toggleApiKey(SPOT_ID, false, 'test-api-admin-passcode')).toEqual({
+      success: false,
+      error: 'APIキーの更新に失敗しました',
+    });
     expect(reportToSentry).toHaveBeenLastCalledWith('apikey-toggle', expect.any(Error), { alertP2: false });
 
     expect(reportToSentry).toHaveBeenCalledTimes(3);
@@ -240,16 +256,25 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, rating: 0, spotId: SPOT_ID }));
     await deleteSpot(SPOT_ID, 'wrong');
     await deleteSpot('not-a-uuid', 'test-admin-password');
-    expect(await deleteSpot(missingId, 'test-admin-password')).toEqual({ success: false, error: '指定されたスポットが見つかりません' });
+    expect(await deleteSpot(missingId, 'test-admin-password')).toEqual({
+      success: false,
+      error: '指定されたスポットが見つかりません',
+    });
     // 編集の途中で消されたスポット (#121)
     expect(await updateSpot(buildSpotFormData({ ...VALID_SPOT_DATA, spotId: missingId }))).toEqual({
       success: false,
       error: 'このスポットは削除されたため、保存できませんでした',
     });
     // 画面を開いた後に画像が変わったスポットの、開いたままの画面からの保存 (#123)
-    expect(await updateSpot(buildSpotFormData({
-      ...VALID_SPOT_DATA, spotId: SPOT_ID, existingImages: ['https://r2.example.com/spots/removed.jpg'],
-    }))).toEqual({
+    expect(
+      await updateSpot(
+        buildSpotFormData({
+          ...VALID_SPOT_DATA,
+          spotId: SPOT_ID,
+          existingImages: ['https://r2.example.com/spots/removed.jpg'],
+        }),
+      ),
+    ).toEqual({
       success: false,
       error: 'ほかの人がこのスポットの画像を変えたため、保存できませんでした。閉じて、開き直してください。',
     });
@@ -263,10 +288,16 @@ describe('想定した誤り (認証・入力・回数の制限) は送らない
     // 回数の制限 (前の確かめと数え直しの 429。記録は書けた)
     repos.apiKey.keysByHash.set(ApiKeyValue.hashOf(API_KEY), { id: 'key-id-1', appName: 'Test App', isActive: true });
     repos.accessLog.todayCount = 10;
-    expect((await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }))).status).toBe(429);
+    expect(
+      (await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } })))
+        .status,
+    ).toBe(429);
     repos.accessLog.todayCount = 9;
     repos.accessLog.recountedCount = 10;
-    expect((await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } }))).status).toBe(429);
+    expect(
+      (await getSpotsApi(new NextRequest('http://localhost:3000/api/v1/spots', { headers: { 'X-API-Key': API_KEY } })))
+        .status,
+    ).toBe(429);
 
     expect(reportToSentry).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
@@ -494,7 +525,9 @@ describe('外部 API で保存の検査に通らない行を飛ばしたとき (
   });
 
   it('id は UUID の形のものだけを 20 件まで出し、残りは数だけを出す', async () => {
-    const bad = Array.from({ length: 22 }, (_, i) => apiRow({ id: uuid(i + 1), created_at: day(i + 1), best_time: [7] }));
+    const bad = Array.from({ length: 22 }, (_, i) =>
+      apiRow({ id: uuid(i + 1), created_at: day(i + 1), best_time: [7] }),
+    );
     setRows([
       apiRow({ id: 'not-a-uuid-id', created_at: day(0), best_time: [7] }),
       ...bad,
@@ -569,11 +602,16 @@ describe('外部 API で保存の検査に通らない行を飛ばしたとき (
   });
 
   it('検査でない誤り (配列でない時間帯) は、行を飛ばさずに api-v1-spots として送り、500', async () => {
-    setRows([apiRow({ id: uuid(1), created_at: day(1) }), apiRow({ id: uuid(2), created_at: day(2), best_time: 5 as unknown as number[] })]);
+    setRows([
+      apiRow({ id: uuid(1), created_at: day(1) }),
+      apiRow({ id: uuid(2), created_at: day(2), best_time: 5 as unknown as number[] }),
+    ]);
 
     const response = await callApi();
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' } });
+    expect(await response.json()).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'An internal error occurred.' },
+    });
     expectReported('api-v1-spots', expect.any(TypeError), false, 'GET /api/v1/spots');
   });
 });

@@ -21,7 +21,7 @@ function assertArguments(ok: boolean): void {
 
 export async function createApiKey(
   appName: string,
-  passcode: string
+  passcode: string,
 ): Promise<ApiResponse<{ api_key: string; prefix: string }>> {
   try {
     assertArguments(typeof appName === 'string' && typeof passcode === 'string');
@@ -37,9 +37,7 @@ export async function createApiKey(
   }
 }
 
-export async function listApiKeys(
-  passcode: string
-): Promise<ApiResponse<ApiKeyWithUsage[]>> {
+export async function listApiKeys(passcode: string): Promise<ApiResponse<ApiKeyWithUsage[]>> {
   try {
     assertArguments(typeof passcode === 'string');
     const useCase = new ListApiKeysUseCase(getApiKeyRepository(), process.env.API_ADMIN_PASSCODE!);
@@ -67,11 +65,7 @@ export async function listApiKeys(
   }
 }
 
-export async function toggleApiKey(
-  keyId: string,
-  isActive: boolean,
-  passcode: string
-): Promise<ApiResponse> {
+export async function toggleApiKey(keyId: string, isActive: boolean, passcode: string): Promise<ApiResponse> {
   try {
     assertArguments(typeof keyId === 'string' && typeof isActive === 'boolean' && typeof passcode === 'string');
     const useCase = new ToggleApiKeyUseCase(getApiKeyRepository(), process.env.API_ADMIN_PASSCODE!);

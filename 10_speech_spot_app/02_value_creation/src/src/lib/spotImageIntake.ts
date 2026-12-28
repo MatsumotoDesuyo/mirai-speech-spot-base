@@ -29,7 +29,12 @@ export interface SpotImageIntakeParts {
   policy?: { enterOnLoadCancel: boolean };
 }
 
-export function createSpotImageIntake({ compress, faceBlur, manualBlur, policy = MANUAL_BLUR_POLICY }: SpotImageIntakeParts): ImageIntake {
+export function createSpotImageIntake({
+  compress,
+  faceBlur,
+  manualBlur,
+  policy = MANUAL_BLUR_POLICY,
+}: SpotImageIntakeParts): ImageIntake {
   return createImageIntake({
     processFile: (file, guard) =>
       compress(file, {

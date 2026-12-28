@@ -56,7 +56,14 @@ describe('送る前の span (本物の SDK と、閉じた口への mysql2)', ()
     // 走る時に作る字 (コードに字のまま書かない)
     const dbUser = `u${randomUUID().replace(/-/g, '').slice(0, 10)}`;
     const dbName = `d${randomUUID().replace(/-/g, '').slice(0, 10)}`;
-    const pool = mysql.createPool({ host: '127.0.0.1', port: 1, user: dbUser, password: 'x', database: dbName, connectionLimit: 1 });
+    const pool = mysql.createPool({
+      host: '127.0.0.1',
+      port: 1,
+      user: dbUser,
+      password: 'x',
+      database: dbName,
+      connectionLimit: 1,
+    });
 
     let failure: unknown;
     await Sentry.startSpan({ name: 'GET /api/spots', op: 'http.server' }, async () => {
@@ -77,7 +84,16 @@ describe('送る前の span (本物の SDK と、閉じた口への mysql2)', ()
     expect(dbSpans.some((s) => s.status === 'error')).toBe(true);
 
     const json = JSON.stringify(spans);
-    for (const leak of ['ECONNREFUSED', '127.0.0.1', dbUser, dbName, 'status.message', 'server.address', 'server.port', 'db.namespace']) {
+    for (const leak of [
+      'ECONNREFUSED',
+      '127.0.0.1',
+      dbUser,
+      dbName,
+      'status.message',
+      'server.address',
+      'server.port',
+      'db.namespace',
+    ]) {
       expect(json, leak).not.toContain(leak);
     }
     for (const span of dbSpans) {

@@ -117,7 +117,9 @@ describe('MV-FC: 地図を、詳しい表示で隠れない所の中央へ寄せ
     expect(detailPadding({ width: 1280, height: 800 }, { side: 'left', size: -10 }).left).toBe(0);
     // 数でない値
     expect(detailPadding({ width: 390, height: 844 }, { side: 'bottom', size: Number.NaN }).bottom).toBe(0);
-    expect(detailPadding({ width: 390, height: 844 }, { side: 'bottom', size: Number.POSITIVE_INFINITY }).bottom).toBe(0);
+    expect(detailPadding({ width: 390, height: 844 }, { side: 'bottom', size: Number.POSITIVE_INFINITY }).bottom).toBe(
+      0,
+    );
     expect(detailPadding({ width: 390, height: Number.NaN }, { side: 'bottom', size: 100 }).bottom).toBe(0);
     expect(detailPadding({ width: 390, height: -5 }, { side: 'bottom', size: 100 }).bottom).toBe(0);
     expect(detailPadding({ width: Number.NaN, height: 800 }, { side: 'left', size: 400 }).left).toBe(0);
