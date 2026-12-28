@@ -3,9 +3,9 @@
   // requireConfig: 設定の無い所 (アプリの外の md・C2V・プロジェクト憲章など) は整えない。
   "editor.defaultFormatter": "esbenp.prettier-vscode",
   "prettier.requireConfig": true,
-  // 保存で整えるのは、全部を整える PR (#10 の PR-2) が入ってから true にする。
-  // 今 true にすると、保存しただけでファイルの全体が整えられ、ほかの作業の差分と衝突するため。
-  "editor.formatOnSave": false,
+  // 保存で整える。アプリのフォルダは #10 の PR-2 で全部整えたので、保存しただけでは差は出ない。
+  // アプリのフォルダの .prettierignore が外すもの (md・依存のマニフェストと lock など) は整えない。
+  "editor.formatOnSave": true,
   "[markdown]": {
     "editor.formatOnSave": false
   },

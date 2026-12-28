@@ -1,10 +1,30 @@
 # 編集器の設定 (#10)。書き方の規則の正本は .prettierrc.json で、Prettier はこのファイルより .prettierrc.json を優先する。
 # このフォルダ (アプリ) だけに置く。repo の根に置くと、C2V やプロジェクト憲章の CRLF の md を、編集器が保存のときに書き換えうるため。
-# 改行 (end_of_line = lf)・行末の空白・末尾の改行は、全部を整える PR (#10 の PR-2) で足す。
-# 今足すと、CRLF のファイルを保存しただけで全行が変わり、ほかの作業の差分と衝突するため。
+# 改行・末尾の改行・行末の空白は、保存のときに当たる。アプリのフォルダは #10 の PR-2 で全部整えたので、保存しただけでは差は出ない
+# (例外: public/ の svg 5 つは末尾の改行が無いので、保存すると 1 字足される)。
 root = true
 
 [*]
 charset = utf-8
 indent_style = space
 indent_size = 2
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# md の行末の空白 2 つは改行の意味を持つので、消さない
+[*.md]
+trim_trailing_whitespace = false
+
+# supabase/ は MO の形のファイル (repo の .claude/irreversible-paths の行)。sql は CRLF のまま commit 済みで、Prettier も整えない。
+# 保存しただけで改行や空白を書き換えないよう、上の 3 つを外す
+[supabase/**]
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+
+# 配布元のモデルと許諾 (手を入れない。.prettierignore でも外している)。LICENSE は末尾の改行が無い
+[public/models/**]
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
