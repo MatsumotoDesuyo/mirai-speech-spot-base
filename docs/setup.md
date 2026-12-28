@@ -74,4 +74,6 @@ pnpm format         # 書き方を整える（ファイルを書き換える）
 pnpm lint           # ESLint
 ```
 * VS Code では、勧めの拡張（Prettier・ESLint・EditorConfig。repo の直下の `.vscode/extensions.json`）を入れてください。repo の直下の `.vscode/settings.json` が、既定の formatter を Prettier にします。設定の無い所（アプリのフォルダの外）は整えません。
-* **全部のファイルを整える PR（#10 の PR-2）が入るまでは、既にあるファイルを整えないでください**（`pnpm format` をアプリ全体に流さない。保存で整える設定も切ったまま。それまでは `pnpm format:check` も、既にあるファイルで落ちます）。ファイルの全体が変わり、ほかの作業と衝突します。新しく作るファイルは `pnpm prettier --write <ファイル>` で整えてかまいません。
+* **blame で、整えただけの commit を飛ばす:** repo の直下で一度だけ `git config blame.ignoreRevsFile .git-blame-ignore-revs` を流してください。アプリのフォルダを全部整えた commit（#10 の PR-2）などを `git blame` が飛ばし、行を整える前の commit に結び直します（1 行を何行にも折った所など、結び直せない行は、整えた commit のまま残ります。GitHub の blame は、設定なしでこのファイルを読みます）。
+* **既にある clone で、`pnpm format:check` が改行だけで落ちるとき**（Windows の `core.autocrlf=true` の clone。`.gitattributes` が入る前に取り出した、中身の変わらないファイルは CRLF のまま残るため）: アプリのフォルダに未 commit の変更が無いことを `git status` で確かめてから、アプリのフォルダで `pnpm format` を流し、続けて `git add -u .` を流してください。改行が LF になるだけで中身は変わらないので、`git status` に出る `M` も消え、commit するものは出ません。
+* **全部を整える PR（#10 の PR-2）より前に切った branch の取り込み方:** 先に自分の branch で `pnpm install` と `pnpm format` を流し、`style:` の commit にします（自分が変えていないファイルは、main と同じ形になります）。その後に main を **merge で**取り込みます（rebase しない）。衝突が残ったら、自分の変更を残して解き、もう一度 `pnpm format` を流します。branch にアプリの `.prettierrc.json` が無いとき（#139 より前に切ったとき）は、先に #139 の merge commit（`4a2db54`）を merge で取り込んでから始めます。
