@@ -143,6 +143,10 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # 書き方が Prettier の形のとおりかを確かめるだけで、書き換えない (#10)。落ちたら、アプリのフォルダで pnpm format を流して commit する
+      - name: Format check
+        run: pnpm format:check
+
       - name: Type check
         run: pnpm tsc --noEmit
 

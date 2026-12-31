@@ -51,6 +51,13 @@
       "groupName": "npm minor-and-patch"
     },
     {
+      "description": "prettier の minor と patch は、npm の組に入れず、別の 1 つの PR にする (#10)。整え方は patch でも変わりうるので、同じ組だと、整え方の変わる版のときに、CI の Format check (pnpm format:check) で組の PR ごと止まり、ほかの依存の更新も待つことになる。整え方が変わったら、その PR で pnpm format を流し、差を同じ PR に入れる (CICD.md の「依存の更新」)。この規則は npm minor-and-patch の規則より後に置く (後の規則が勝つ)",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["prettier"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "prettier"
+    },
+    {
       "description": "GitHub Actions (SHA で固めた uses:) と Dockerfile の土台 (tag と digest) は、npm と別の 1 つの PR にする",
       "matchManagers": ["github-actions", "dockerfile"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
