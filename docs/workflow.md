@@ -49,7 +49,7 @@
 
 ## 4. コードの書式（Prettier）
 
-アプリ（`10_speech_spot_app/02_value_creation/src`）のコードの書き方は、Prettier でそろえます（#10。規則は Mission Owner が決めました）。書き方は話し合わずに、道具の出力に従います。正しさ（誤りの見落とし）は ESLint（`pnpm lint`）が見ます。
+アプリ（`10_speech_spot_app/02_value_creation/src`）のコードの書き方は、Prettier でそろえます（#10。規則は Mission Owner が決めました）。書き方は話し合わずに、道具の出力に従います。CI が `pnpm format:check` で確かめ、書き方の違うファイルが 1 つでもある PR は merge できません。正しさ（誤りの見落とし）は ESLint（`pnpm lint`）が見ます。
 
 | 項目 | 規則 | `.prettierrc.json` の値 |
 |:---|:---|:---|

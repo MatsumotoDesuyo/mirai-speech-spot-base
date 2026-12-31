@@ -48,11 +48,14 @@
 |:---|:---|:---|:---|
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
 | 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
-| 3 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
-| 4 | テスト | `pnpm test` | Vitestの全テスト実行（件数は [TestStrategy.md](./TestStrategy.md) の「テスト実績サマリー」）。MySQLの結合テストは、ここではskippedになる（`TEST_DB_*` を置かない） |
-| 5 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
-| 6 | 結合テストのDBの用意 | `docker exec … mysql`（rootで） | databaseとテストの利用者を作る（下の「MySQLの結合テスト」） |
-| 7 | MySQLの結合テスト | `pnpm vitest run src/__tests__/integration`（隔離の水準ごとに2回） | 本物のMySQLにつないで、SQLとServer Action・routeを確かめる。skippedが1件でもあれば失敗にする |
+| 3 | 書式の確認 (Format check) | `pnpm format:check` | 書き方がPrettierの形のとおりかを確かめる（書き換えない。#10）。違うファイルが1つでもあれば失敗にする。直し方は [docs/setup.md](../../../../docs/setup.md) のStep 6 |
+| 4 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
+| 5 | テスト | `pnpm test` | Vitestの全テスト実行（件数は [TestStrategy.md](./TestStrategy.md) の「テスト実績サマリー」）。MySQLの結合テストは、ここではskippedになる（`TEST_DB_*` を置かない） |
+| 6 | ビルド検証 | `pnpm build` | Next.jsビルドの成功確認（standaloneの出力も作る。下の「コンテナのイメージ」） |
+| 7 | 結合テストのDBの用意 | `docker exec … mysql`（rootで） | databaseとテストの利用者を作る（下の「MySQLの結合テスト」） |
+| 8 | MySQLの結合テスト | `pnpm vitest run src/__tests__/integration`（隔離の水準ごとに2回） | 本物のMySQLにつないで、SQLとServer Action・routeを確かめる。skippedが1件でもあれば失敗にする |
+
+**書式の確認 (Format check) の届く範囲:** 物差しは、アプリの `.prettierrc.json`・`.prettierignore`・`.gitignore` と、`package.json` のscriptが持つ。これを変えるPRは変えた後の物差しで通り（例: `.prettierignore` に1行足すと、その分は見なくなる）、機械では止まらないので、レビューで守る。
 
 ### MySQLの結合テスト（#120）
 
@@ -64,7 +67,7 @@
 - **口:** runnerの空いた口に出し、テストは `job.services.mysql.ports` で口を読む。宛先は `127.0.0.1`（結合テストは `127.0.0.1`・`localhost` にだけ流す）
 - **隔離の水準:** REPEATABLE READ（MySQL 8.4の既定。本番の見込み）とREAD COMMITTEDの2回流す（#78）。水準は `SET PERSIST transaction_isolation` でそろえ、読み直して違えば失敗にする
 - **skippedを落とす:** 結合テストは `TEST_DB_*` が欠けるとskippedになり、vitestは0で終わる。だから、JSONの報告で、件数が0より多く、全件が通り、skipped・todo・失敗が0であることを見る（件数は固定しない）
-- **`TEST_DB_*` は結合テストのステップにだけ置く:** ジョブに置くと、`vitest.config.ts` の `fileParallelism` で、ステップ4の全部のファイルが1本ずつ走る
+- **`TEST_DB_*` は結合テストのステップにだけ置く:** ジョブに置くと、`vitest.config.ts` の `fileParallelism` で、ステップ5の全部のファイルが1本ずつ走る
 - **記録:** 用意のステップで、サーバーの版・`sql_mode`・時刻帯・文字の集合と照合順序・隔離の水準と、`app` の権限をlogに出す（本番の値と照らすため。#120）。本番のサーバーの `sql_mode` は、イメージの既定と同じ（platformが2026-12-23に本番で読んだ。my-server#1101）。セッションの `sql_mode` は、アプリのpoolでも、`testDb.ts` のmigrationを当てる接続でも、サーバーの既定のまま（mysql2は既定で `IGNORE_SPACE` の旗を送り、接続の `sql_mode` の頭に `IGNORE_SPACE` が付くので、poolは `src/infrastructure/db/pool.ts` で、`testDb.ts` は `resetSchema` の接続で、どちらも `flags: ['-IGNORE_SPACE']` で外す。migrationを当てる接続は、本番で当てるmysqlのCLIの既定と同じ形にする。#129）。結合テストの `repositories.test.ts` が、poolの接続に `IGNORE_SPACE` が無いことと、migrationを当てた接続の `sql_mode` がサーバーの既定と等しいことを見る
 - **RSAの公開鍵の道:** runごとに新しいmysqldなので、結合テストの最初の接続（`testDb.ts` の `resetSchema` が作る接続）は、TLSなしでRSAの公開鍵を受け取って合言葉を送る道を通る（上の「DBの接続の5つ」）。この接続も、poolと同じく `allowPublicKeyRetrieval: true` を明示する（`mysql2` 3.26から要る。PR #147 で、明示しないこの接続が、全部のファイルで「Server requested authentication using caching_sha2_password, which needs the server's RSA public key.」で始まる誤りで止まるのをCIで見た（run 51861895537。上流のcodeの読みでは、この誤りのcodeは `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`））。アプリのpoolの接続は、合言葉のcacheが温まった後になるので、CIではこの道を通らない。ただし、鍵を受け取りに行くのは、作り直しの後の最初の接続に限らない。サーバーが完全な認証を求めれば、cacheが温まっていても受け取りに行き、網の途中でサーバーになりすませる者は、どの接続でもこれを求められる（設定が真なら、自分の鍵で包んだ合言葉を受け取れる）。今の本番の接続も同じ道を通っていて、この設定で露出は広がらない。害の大きさは、アプリとmysqldの間の網（同じホストの内の網）に割り込める者がいるかで決まる。poolの設定（`allowPublicKeyRetrieval` の足し忘れ）は `src/__tests__/infrastructure/dbPool.test.ts` が留める。用意のステップでは `app` でTCPに入らない（mysqlのCLIはTLSで入り、合言葉のcacheを温めてしまう）
 - **届く範囲:** 上の「判定の範囲」と同じ。このステップを消すPRは、その後の版で走るので、機械では止まらない（`.github/**` のMOの承認とレビューで守る）
@@ -90,7 +93,7 @@
 ### 環境変数（CI用）
 
 テストはモック化されているため、外部サービスのシークレットは不要。
-DBは、振る舞いのテストではリポジトリの取り出し口の偽物、インフラのテストでは `mysql2` の偽物を使う。MySQLの結合テスト（`src/__tests__/integration/mysql/`）は、`TEST_DB_*` の5つがあるときだけ走る。CIでは、ステップ7だけに `TEST_DB_*` を置き、service containerのMySQLに向けて流す（上の「MySQLの結合テスト」。手元の走らせ方は [TestStrategy.md](./TestStrategy.md) の「MySQLの結合テスト」）。CIに `DB_*` は要らない。
+DBは、振る舞いのテストではリポジトリの取り出し口の偽物、インフラのテストでは `mysql2` の偽物を使う。MySQLの結合テスト（`src/__tests__/integration/mysql/`）は、`TEST_DB_*` の5つがあるときだけ走る。CIでは、ステップ8だけに `TEST_DB_*` を置き、service containerのMySQLに向けて流す（上の「MySQLの結合テスト」。手元の走らせ方は [TestStrategy.md](./TestStrategy.md) の「MySQLの結合テスト」）。CIに `DB_*` は要らない。
 ビルド検証ステップでは、Next.jsのビルド時に環境変数の参照が必要となるため、ダミー値を設定する。
 
 ### ワークフローファイル
@@ -366,8 +369,9 @@ Vercelは、旧URLを新しいホストへ308で転送するだけで、このre
 
 | 項目 | 形 |
 |:---|:---|
-| 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。CIの結合テストのMySQLのイメージ（`ci.yml` の `services:`）は、この組に入れず、Dashboardで承認したときだけ別のPRにする（下の「承認してからPRにするもの」。#120）。月1回（第1土曜の7時（JST）より前）に、lock の作り直しを1つのPRにする（下の行）。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
+| 上げる | Renovate（直下の `renovate.json`）。週1回（土曜の7時（JST）より前）に、npm（アプリの `package.json`・`pnpm-lock.yaml`）の minor と patch を1つのPRに（`prettier` だけは別の1つのPRに。下の「prettier」の行）、GitHub Actions（SHAで固めた `uses:`）と `Dockerfile` の土台（tagとdigest）を1つのPRにする。CIの結合テストのMySQLのイメージ（`ci.yml` の `services:`）は、この組に入れず、Dashboardで承認したときだけ別のPRにする（下の「承認してからPRにするもの」。#120）。月1回（第1土曜の7時（JST）より前）に、lock の作り直しを1つのPRにする（下の行）。同時に開くPRは3つまで（`prConcurrentLimit`）で、承認なしでPRになる組は4つ（npm・`prettier`・actionsと土台・lock の作り直し）なので、4つが重なる週や、前のPRが開いたままの週は、あふれた組がPRにならずにDashboardで待つ（Renovateが並べる順の読みでは、lock の作り直しが後ろに回る）。開いたままのbotのPRを先に片付けるか、Dashboardの印で作る。Dependency Dashboard（RenovateのIssue。public）が1つ開いたままになり、待っている更新が並ぶ |
 | lock の作り直し | Renovate の `lockFileMaintenance`。lock だけを消して、アプリのフォルダで `pnpm install --lockfile-only` を流す。`package.json` は変えず、推移的な依存と、範囲（`^` など）で書いた直接の依存の lock の版を、範囲の内の公開から7日以上の新しい版にまとめて上げる（本番の直接の依存も動く。週1の npm の組が運ぶ範囲の内の更新も、まとめて運ぶ）。月1回、第1土曜の7時（JST）より前（`renovate.json` の `* 0-6 1-7 * 6`。日と曜日の両方に当たる日だけ）。Dashboard の承認は挟まない（要らない月は閉じる）。自動の merge はしない。Renovate の待ち（`minimumReleaseAge`）はこの型だけ外す（作り直しには公開の時刻が無く、外さないと、PR は作られるが `timestamp-required` で `renovate/stability-days` の印が pending のまま付き、platform の merge の条件（`gh pr checks` がすべて成功）を満たせない）。7日は pnpm が守る（上の `pnpm-workspace.yaml` を pnpm が読む）。**pnpm が満たせない月は、作り直しの PR が出ない**（変わるファイルが 0 になるので、log に残るだけで、Dashboard にも並ばない。前の月の PR が開いたままなら、その PR に artifact の誤りが付く）。第1土曜の後に PR が無い月を「上げるものが無い月」と読み違えない（PM が Dashboard と Renovate の log を見て、要るなら手元で同じ命令を流す）。開いたままの作り直しの PR は、Renovate が rebase するたびに lock を解き直し、中身が変わる（merge の前に、今の head で lock の差を照らし直す）。月1の窓（7時間）を Renovate の run が逃した月は、Dashboard の「Awaiting Schedule」の印で作れる。merge する AI は、ほかの bot の PR と同じく、lock の差で新しく入った版を数えて公開の時刻を引く（platform の `renovate-automerge.md` の「手元の AI が merge するとき」）。merge すると本番に出る |
+| prettier | minor と patch を、npm の組に入れず、組 `prettier` の別の1つのPRにする（週1回。#10）。整え方は patch の版でも変わりうるので、同じ組だと、整え方の変わる版のときに、CIの `pnpm format:check`（上の「実行ステップ」）で組のPRごと止まり、ほかの依存の更新も待つことになる。このPRが `pnpm format:check` で落ちたら、そのPRのbranchで `pnpm install` と `pnpm format` を流し、差を新しいcommitで同じPRに入れる（Renovateのcommitはamendしない。手でcommitを足したPRは、Renovateが自分では更新・rebaseしなくなるので、mainの取り込みも手で行う）。commitを足した後は、Renovateのrebaseの印（PRの本文とDashboardの印、`rebase` のlabel）を付けない（足したcommitが捨てられ、MOが承認した差も消える）。整えた差にMOの形のファイルが入るときの承認と、整えただけのcommitの扱いは、[docs/workflow.md](../../../../docs/workflow.md) の「4. コードの書式（Prettier）」。major は、ほかと同じくDashboardの承認を待つ（下の「承認してからPRにするもの」） |
 | 7日の待ち | 2つの仕組みで守る（platform の `dependency-trust.md` の「版の選び方」: lock に新しく入る版は、推移的な版も含めて公開から7日以上）。(1) Renovate が選ぶ版（直接の依存、action、土台の tag と digest）は、`renovate.json` の `minimumReleaseAge`。(2) pnpm が解く版（推移的な依存を含む。手元の `pnpm add`・`update`・`install` と、Renovate の run の lock の更新と作り直し）は、アプリの `pnpm-workspace.yaml` の `minimumReleaseAge`（10080分）。満たす版が無いときと、公開の時刻が無い版は、pnpm が `ERR_PNPM_NO_MATURE_MATCHING_VERSION`（か `ERR_PNPM_MISSING_TIME`）で止まる（Renovate の週1の PR では artifact の誤りになる。lock の作り直しでは PR が出ない。上の「lock の作り直し」の行）。止まったら待つ。脆弱性の修正で待てないときだけ、要る版を `minimumReleaseAgeExclude` に名前@版で、外す日を添えて書く。CI と `Dockerfile` の `--frozen-lockfile` の install は版を解かないので照らさない（pnpm 10 は、lock に前からある版も照らし直さない）。設定なしで書いた lock（古い pnpm で書いたもの、命令の引数 `--config.minimumReleaseAge=0` で上書きして書いたものなど。命令の引数は yaml に勝つ。環境変数とフォルダの `.npmrc` は勝たない）も CI を通るので、merge する AI は、lock に新しく入った版の公開の時刻も引いて確かめる。Renovate は pnpm に年齢を渡さない（`minimumReleaseAgePackageManagerSync` は入れない）。pnpm が yaml を読む |
 | pnpm の設定を変えるとき | `pnpm-workspace.yaml` を直すPRと、pnpm の版（`packageManager`）が変わるPRは、下の「止まる」試しを流して、結果をPRに書く。pnpm 10 は yaml の知らない鍵を黙って読み飛ばす（鍵の字を誤ると、7日の門が黙って外れる）。鍵の名と値は、テスト `behavior/config/pnpmWorkspace.test.ts`（DEP-01）が CI の `pnpm test` で留める。手元では、アプリのフォルダで `pnpm config get minimumReleaseAge` が `10080` を返すことでも分かる（字を誤ると `undefined`） |
 | 承認してからPRにするもの | major。Dependency Dashboard で承認したときだけPRになる。Node の major は Renovate では上げない（`Dockerfile`・`ci.yml`・`engines`・`@types/node` を揃えて手で上げる）。CIの結合テストのMySQLのイメージ（`ci.yml` の `services:` の `mysql`）は、patch と digest も、組 `ci-mysql-service` で Dashboard の承認を待つ。本番のmysqldと同じdigestに合わせるため、platformが本番を上げた後に PM が承認する（上の「MySQLの結合テスト」。#120） |
@@ -410,7 +414,7 @@ GitHubのruleset `main-protection`（既定のブランチ `main` に適用）�
 PR作成/更新
     └─→ GitHub Actions (CI): Detect app changes
              ├─→ 判定の範囲（src/・ci.yml・build.yml）に触れるとき（2つは並んで走る）:
-             │        ├─→ (MySQLのservice) lint → type-check → test → build → MySQLの結合テスト (REPEATABLE READ・READ COMMITTED)
+             │        ├─→ (MySQLのservice) lint → format-check → type-check → test → build → MySQLの結合テスト (REPEATABLE READ・READ COMMITTED)
              │        └─→ Check image: build → 起動して health → package managerが無い → 必須の引数の照らし → 任意の引数を空で渡すbuild → 来歴（pushしない）
              └─→ ci（結果をまとめる門）
          │
