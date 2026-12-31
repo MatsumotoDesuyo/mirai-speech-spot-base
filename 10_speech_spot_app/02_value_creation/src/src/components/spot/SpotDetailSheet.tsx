@@ -23,6 +23,9 @@ interface SpotDetailSheetProps {
   layout?: 'sidebar' | 'sheet';
 }
 
+// 画像の無いスポットの並び。描くたびに新しい [] を作ると、下の先読みの effect の依存が毎回変わる (#10)
+const NO_IMAGES: string[] = [];
+
 // 焦点の止まる所 (Tab で届く要素) を、文書の順で集める。Radix の FocusScope の数え方 (tabIndex が 0 以上で、使えないもの・
 // 隠れたものを除く) に合わせる。Radix が body の頭と終わりに置く見えない焦点の受け (data-radix-focus-guard) も除く
 // (帯の外へ動かす先にすると、地図の頁に届かない。#43 の PR のレビュー 1 回目の任意 1)
@@ -66,7 +69,7 @@ export default function SpotDetailSheet({
   }, []);
   const [isScrolling, setIsScrolling] = useState(false);
 
-  const images = spot?.images || [];
+  const images = spot?.images || NO_IMAGES;
   const hasMultipleImages = images.length > 1;
 
   // Reset image index and copy state when spot changes
@@ -428,8 +431,8 @@ export default function SpotDetailSheet({
             </a>
           </div>
 
-          {/* 共有ボタン */}
-          <Button variant="outline" className="w-full" onClick={handleShare}>
+          {/* 共有ボタン。handleShare は、クリップボードの失敗を中で受けて別の手でコピーする (投げない) ので、待たない (#10) */}
+          <Button variant="outline" className="w-full" onClick={() => void handleShare()}>
             {copied ? (
               <>
                 <Check size={16} className="mr-2 text-green-500" />

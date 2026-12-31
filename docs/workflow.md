@@ -49,7 +49,7 @@
 
 ## 4. コードの書式（Prettier）
 
-アプリ（`10_speech_spot_app/02_value_creation/src`）のコードの書き方は、Prettier でそろえます（#10。規則は Mission Owner が決めました）。書き方は話し合わずに、道具の出力に従います。CI が `pnpm format:check` で確かめ、書き方の違うファイルが 1 つでもある PR は merge できません。正しさ（誤りの見落とし）は ESLint（`pnpm lint`）が見ます。
+アプリ（`10_speech_spot_app/02_value_creation/src`）のコードの書き方は、Prettier でそろえます（#10。規則は Mission Owner が決めました）。書き方は話し合わずに、道具の出力に従います。CI が `pnpm format:check` で確かめ、書き方の違うファイルが 1 つでもある PR は merge できません。正しさ（誤りの見落とし）は ESLint（`pnpm lint`）が見ます。CI では、ESLint の警告も 1 件あれば merge できません。
 
 | 項目 | 規則 | `.prettierrc.json` の値 |
 |:---|:---|:---|
@@ -66,3 +66,16 @@
 * **Prettier の版は固定します**（アプリの `package.json` に `^` を付けない）。patch の版でも整え方が変わりうるためです。版を上げて整え方が変わったら、同じ PR で整え直します。
 * **使い方**は [setup.md](./setup.md) の「Step 6」です。
 * 整えただけの commit の type は `style` です。アプリのフォルダは #10 の PR-2 で全部整えました。整えただけの commit（版を上げて整え直したときなど）は、repo の直下の `.git-blame-ignore-revs` に sha を書き、merge commit で入れます（squash すると sha が変わるため）。
+
+## 5. 待たれていない Promise（ESLint）
+
+待たれていない Promise の中で起きた誤りは、利用者にも記録にも見えないまま終わります。アプリの ts・tsx・mts では、次の 2 つの規則がこれを誤りにします（#10。規則を足すことは Mission Owner が決めました）。
+
+* `@typescript-eslint/no-floating-promises`: `await` も `.catch` も `void` も無いまま、Promise を捨てている所。
+* `@typescript-eslint/no-misused-promises`: Promise を返す関数を、返り値を待たない所（`onClick`・`onSubmit` など）に渡している所。
+
+直し方は、まず誤りがどこへ行くかを見て決めます。
+
+1. 誤りを受ける所が無ければ、関数の中で受けて（`try` / `catch` / `finally`）、利用者に知らせ、押せる形に戻します。
+2. もう中で受けていて、待つ必要が無ければ、`void` を付けて呼び、受けている根拠をコメントに書きます。
+3. 規則を黙らせるだけの `void` や、空の `catch` は書きません。
