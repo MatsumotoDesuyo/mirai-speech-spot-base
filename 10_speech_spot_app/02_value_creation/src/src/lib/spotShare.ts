@@ -8,6 +8,8 @@
  * - 状態は、どの回 (visit。画面が、スポットが替わるか閉じるたびに 1 つ進める番号) のものかを持ち、画面は今の回のものだけを出す (shownShare)。
  *   替わった・閉じたときに状態を書き換えて消す形にはしない。描画の中で入れた更新は、待ち列に飛ばされた更新 (2 秒の時計の、何も変えない
  *   更新など) が残っていると次の描画で失われ、前のスポットの知らせとリンクが、次のスポットの画面に戻ってくる (React 19。#154)。
+ * - 答えを待つ間に、押し直したか、回が進んだら、先の押しは古いものになる。古い押しは、2 つ目の手に移らず (後の押しがコピーした字を、
+ *   前のリンクで書き替えないため)、結果も出さない (PR #157 のレビュー 1 回目の任意 2)。
  */
 
 /** 共有の画面の状態 */
@@ -24,6 +26,8 @@ export interface SpotShareDeps {
   writeText: (text: string) => Promise<void>;
   /** 2 つ目の手。コピーできたら true */
   copyBySelection: (text: string) => boolean;
+  /** いちばん新しい押しの番号 (画面の ref)。押すたびにここで進め、回が進んだときは画面が進める */
+  latestPress: { current: number };
   /** 画面の状態を、今の状態から作り直す */
   update: (next: (view: ShareView) => ShareView) => void;
 }
@@ -41,8 +45,8 @@ export function shownShare(view: ShareView, visit: number): ShareView {
   return view.visit === visit ? view : IDLE_SHARE;
 }
 
-/** 2 つの手で順にコピーする。できたかを返し、投げない */
-async function copyText(text: string, deps: SpotShareDeps): Promise<boolean> {
+/** 2 つの手で順にコピーする。できたかを返し、投げない。1 つ目の手を待つ間に古い押しになったら、2 つ目の手には移らない */
+async function copyText(text: string, deps: SpotShareDeps, isLatest: () => boolean): Promise<boolean> {
   const errors: unknown[] = [];
   try {
     await deps.writeText(text);
@@ -50,6 +54,7 @@ async function copyText(text: string, deps: SpotShareDeps): Promise<boolean> {
   } catch (err) {
     errors.push(err);
   }
+  if (!isLatest()) return false;
   try {
     if (deps.copyBySelection(text)) return true;
   } catch (err) {
@@ -61,10 +66,13 @@ async function copyText(text: string, deps: SpotShareDeps): Promise<boolean> {
 
 /** 共有のリンクをコピーし、結果を画面の状態にする。投げないので、画面は void で呼べる */
 export async function shareSpot(visit: number, url: string, deps: SpotShareDeps): Promise<void> {
-  const copied = await copyText(url, deps);
+  deps.latestPress.current += 1;
+  const press = deps.latestPress.current;
+  const isLatest = () => deps.latestPress.current === press;
+
+  const copied = await copyText(url, deps, isLatest);
+  if (!isLatest()) return;
   deps.update((view) => {
-    // 待つ間に次の回の結果が出ていたら、前の回の結果で上書きしない
-    if (view.visit > visit) return view;
     if (copied) return { visit, kind: 'copied' };
     return {
       visit,
@@ -96,8 +104,10 @@ export function copyBySelection(text: string, host: HTMLElement): boolean {
   try {
     textArea.focus({ preventScroll: true });
     textArea.select();
-    // 焦点が来ていなければ、ほかの所で選ばれている字をコピーしてしまうので、呼ばない
-    return doc.activeElement === textArea && doc.execCommand('copy');
+    textArea.setSelectionRange(0, text.length);
+    // 焦点が来ていないか、字の全部が選ばれていなければ、ほかの字をコピーしうるので、呼ばない
+    const selected = textArea.selectionStart === 0 && textArea.selectionEnd === text.length;
+    return doc.activeElement === textArea && selected && doc.execCommand('copy');
   } finally {
     // 外す前に焦点を戻す (焦点のある要素が消えると、シートは焦点を枠に移す)
     focused?.focus({ preventScroll: true });

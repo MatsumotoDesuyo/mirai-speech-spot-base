@@ -5,6 +5,7 @@
  *   - SpotDetail の「共有」
  *   - #154 の受け入れ条件: コピーできなかったときに「コピーしました！」と出ない。気づけて、リンクを手に入れられる。
  *     コピーできたときの見た目と動きは変わらない
+ *   - PR #157 のレビュー 1 回目の任意 2〜4: 遅れて届いた断りが、後の押しのコピーと結果を替えない。入力欄の選びを見る。シートを動かさない
  *
  * 流れ (src/lib/spotShare.ts) は React に頼らない。クリップボードと頁の要素は偽物にし、画面の状態は、流れが渡した作り直しを
  * 画面と同じ形で重ねたものを見る。部品の配線 (押す所が流れを呼ぶこと、状態が画面に出ること、シートの焦点の閉じ込めの中で
@@ -36,6 +37,18 @@ describe('共有のリンクのコピーの流れ', () => {
   const view = () => views[views.length - 1];
   const kinds = () => views.map((v) => v.kind);
   const press = () => shareSpot(VISIT, URL_1, deps);
+  /** 答えが来ないまま待つ押し。settle で答えを届ける */
+  const pressAndWait = (ok: boolean) => {
+    let settle = () => {};
+    writeText.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (settle = ok ? resolve : () => reject(denied()))),
+    );
+    const done = press();
+    return async () => {
+      settle();
+      await done;
+    };
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -43,7 +56,12 @@ describe('共有のリンクのコピーの流れ', () => {
     views = [IDLE_SHARE];
     writeText = vi.fn<SpotShareDeps['writeText']>().mockResolvedValue(undefined);
     bySelection = vi.fn<SpotShareDeps['copyBySelection']>().mockReturnValue(true);
-    deps = { writeText, copyBySelection: bySelection, update: (next) => views.push(next(view())) };
+    deps = {
+      writeText,
+      copyBySelection: bySelection,
+      latestPress: { current: 0 },
+      update: (next) => views.push(next(view())),
+    };
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -147,6 +165,50 @@ describe('共有のリンクのコピーの流れ', () => {
     });
   });
 
+  describe('答えを待つ間に押し直したとき', () => {
+    it('後の押しが成功した後に、先の押しが断られても、2 つ目の手でクリップボードを書き替えない', async () => {
+      const settle = pressAndWait(false);
+      await shareSpot(VISIT + 1, 'https://example.test/?spot=2', deps);
+      const shown = view();
+      expect(shown).toEqual({ visit: VISIT + 1, kind: 'copied' });
+      await settle();
+      expect(bySelection).not.toHaveBeenCalled();
+      expect(view()).toBe(shown);
+    });
+
+    it('後の押しが成功した後に、先の押しが断られても、失敗の知らせに替えない', async () => {
+      bySelection.mockReturnValue(false);
+      const settle = pressAndWait(false);
+      await press();
+      await settle();
+      expect(view()).toEqual({ visit: VISIT, kind: 'copied' });
+      expect(kinds()).not.toContain('failed');
+      expect(console.error).not.toHaveBeenCalled();
+    });
+
+    it('後の押しが失敗した後に、先の押しの答えが届いても、知らせは後の押しのまま', async () => {
+      for (const ok of [true, false]) {
+        const settle = pressAndWait(ok);
+        writeText.mockRejectedValueOnce(denied());
+        bySelection.mockReturnValue(false);
+        await press();
+        const shown = view();
+        expect(shown.kind).toBe('failed');
+        await settle();
+        expect(view()).toBe(shown);
+      }
+    });
+
+    it('先の押しの答えが先に届いても、後の押しの結果を出す', async () => {
+      const first = pressAndWait(false);
+      const second = pressAndWait(true);
+      await first();
+      expect(views).toEqual([IDLE_SHARE]);
+      await second();
+      expect(view()).toEqual({ visit: VISIT, kind: 'copied' });
+    });
+  });
+
   describe('別のスポットに替わったか、閉じられたとき (回が進む)', () => {
     for (const ok of [true, false]) {
       it(`前の回の${ok ? '印' : '知らせとリンク'}は出さず、今の回のものは出す`, async () => {
@@ -161,19 +223,13 @@ describe('共有のリンクのコピーの流れ', () => {
         expect(shownShare(view(), VISIT + 2)).toBe(IDLE_SHARE);
       });
 
-      it(`待つ間に回が進んだ後に届いた${ok ? '成功' : '失敗'}は、画面に出さず、次の回の知らせも消さない`, async () => {
-        let settle = () => {};
-        writeText.mockImplementation(
-          () => new Promise((resolve, reject) => (settle = ok ? resolve : () => reject(denied()))),
-        );
-        bySelection.mockReturnValue(false);
-        const pending = press();
-        const next: ShareView = { visit: VISIT + 1, kind: 'failed', url: 'https://example.test/?spot=2', attempt: 1 };
-        views.push(next);
-        settle();
-        await pending;
+      it(`待つ間に回が進んだら、後から届いた${ok ? '成功' : '断り'}は画面に出さず、2 つ目の手にも移らない`, async () => {
+        const settle = pressAndWait(ok);
+        deps.latestPress.current += 1; // 回が進んだときに、画面がすること
+        await settle();
         vi.advanceTimersByTime(COPIED_MARK_MS);
-        expect(view()).toBe(next);
+        expect(bySelection).not.toHaveBeenCalled();
+        expect(views).toEqual([IDLE_SHARE]);
       });
     }
 
@@ -196,11 +252,22 @@ describe('共有のリンクのコピーの流れ', () => {
 });
 
 describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
-  type FakeElement = { value?: string; readOnly?: boolean; focus: () => void; select: () => void; remove: () => void };
+  interface FakeElement {
+    value: string;
+    readOnly?: boolean;
+    selectionStart: number;
+    selectionEnd: number;
+    focus: (options?: FocusOptions) => void;
+    select: () => void;
+    setSelectionRange: (start: number, end: number) => void;
+    remove: () => void;
+  }
   /** 起きたことの順 */
   let log: string[];
   let children: FakeElement[];
-  let button: { focus: () => void };
+  let button: { focus: (options?: FocusOptions) => void };
+  /** focus に渡された値 */
+  let focusOptions: (FocusOptions | undefined)[];
   let doc: {
     activeElement: unknown;
     createElement: (tag: string) => FakeElement;
@@ -211,6 +278,8 @@ describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
   let exec: () => boolean;
   /** 焦点を閉じ込めるシートの外に置いたときの形: 欄に来た焦点が、ボタンに引き戻される */
   let trapped: boolean;
+  /** 欄の選びの形。'all' はふつうの形、'range-only' は select() が効かず setSelectionRange だけ効く形、数は、その字までしか選べない形 */
+  let selecting: 'all' | 'range-only' | number;
   const copy = (text: string) =>
     copyBySelection(text, {
       ownerDocument: doc,
@@ -222,10 +291,12 @@ describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
     children = [];
     copiedText = null;
     trapped = false;
+    selecting = 'all';
+    focusOptions = [];
     exec = () => true;
-    let selected: FakeElement | null = null;
     button = {
-      focus: () => {
+      focus: (options) => {
+        focusOptions.push(options);
         log.push('ボタンに焦点');
         doc.activeElement = button;
       },
@@ -235,12 +306,20 @@ describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
       createElement: (tag) => {
         expect(tag).toBe('textarea');
         const el: FakeElement = {
-          focus: () => {
+          value: '',
+          selectionStart: 0,
+          selectionEnd: 0,
+          focus: (options) => {
+            focusOptions.push(options);
             log.push('欄に焦点');
             doc.activeElement = trapped ? button : el;
           },
           select: () => {
-            selected = el;
+            if (selecting !== 'range-only') el.setSelectionRange(0, el.value.length);
+          },
+          setSelectionRange: (start, end) => {
+            el.selectionStart = start;
+            el.selectionEnd = typeof selecting === 'number' ? Math.min(end, selecting) : end;
           },
           remove: () => {
             log.push('欄を外す');
@@ -251,7 +330,8 @@ describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
       },
       execCommand: (cmd) => {
         log.push(cmd);
-        copiedText = doc.activeElement === selected ? (selected?.value ?? null) : null;
+        const el = children.find((c) => c === doc.activeElement);
+        copiedText = el ? el.value.slice(el.selectionStart, el.selectionEnd) : null;
         return exec();
       },
     };
@@ -285,6 +365,29 @@ describe('2 つ目の手 (入力欄を選んで execCommand)', () => {
     expect(copy(URL_1)).toBe(false);
     expect(log).not.toContain('copy');
     expect(children).toEqual([]);
+  });
+
+  for (const [what, upTo] of [
+    ['どこも選ばれていなければ', 0],
+    ['字の途中までしか選ばれていなければ', URL_1.length - 1],
+  ] as const) {
+    it(`欄に焦点があっても、${what}、execCommand を呼ばず、false を返す`, () => {
+      selecting = upTo;
+      expect(copy(URL_1)).toBe(false);
+      expect(log).toEqual(['欄に焦点', 'ボタンに焦点', '欄を外す']);
+      expect(children).toEqual([]);
+    });
+  }
+
+  it('select() が効かないブラウザでも、範囲を渡して全部を選ぶ', () => {
+    selecting = 'range-only';
+    expect(copy(URL_1)).toBe(true);
+    expect(copiedText).toBe(URL_1);
+  });
+
+  it('焦点を移すときも戻すときも、シートを動かさない (preventScroll)', () => {
+    copy(URL_1);
+    expect(focusOptions).toEqual([{ preventScroll: true }, { preventScroll: true }]);
   });
 
   it('欄は読むだけにする (スマートフォンの文字盤を出さない)', () => {

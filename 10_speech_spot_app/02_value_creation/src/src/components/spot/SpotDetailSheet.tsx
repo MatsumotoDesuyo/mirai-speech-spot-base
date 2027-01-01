@@ -64,6 +64,11 @@ export default function SpotDetailSheet({
   const [lastShare, setLastShare] = useState(IDLE_SHARE);
   const share = shownShare(lastShare, shareVisit);
   const shareFailedRef = useRef<HTMLDivElement | null>(null);
+  // いちばん新しい押しの番号。回が進んだときも進め、コピーの答えを待っていた前の回の押しを古いものにする
+  const sharePressRef = useRef(0);
+  useEffect(() => {
+    sharePressRef.current += 1;
+  }, [shareVisit]);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   // カルーセルの要素。scroll の listener を付ける effect の依存に入れる (#59)。
   // シートの中身は Radix の Portal が 2 回目の描画で出すので、ref だけでは、要素が出たときに effect が走り直さない
@@ -157,6 +162,7 @@ export default function SpotDetailSheet({
       await shareSpot(shareVisit, getShareUrl(), {
         writeText: (text) => navigator.clipboard.writeText(text),
         copyBySelection: (text) => copyBySelection(text, button.parentElement ?? document.body),
+        latestPress: sharePressRef,
         update: setLastShare,
       });
     },
