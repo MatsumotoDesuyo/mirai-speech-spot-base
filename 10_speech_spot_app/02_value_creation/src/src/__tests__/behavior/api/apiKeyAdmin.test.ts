@@ -164,6 +164,25 @@ describe('API キーの管理の画面の流れ', () => {
       });
     });
 
+    it('できて、一覧の読み直しが誤りを返したら、その文言を出し、発行したキーと前の一覧を残す。答えを待つ間はボタンを押せない', async () => {
+      createApiKey.mockResolvedValueOnce({ success: true, data: { api_key: NEW_KEY, prefix: 'mssb_made' } });
+      const list = Promise.withResolvers<{ success: false; error: string }>();
+      listApiKeys.mockReturnValueOnce(list.promise);
+      const done = admin.create('新しいアプリ', PASSCODE);
+      await vi.advanceTimersByTimeAsync(0); // 発行の答えを受けて、読み直しの答えを待つ所まで進める
+      expect(listApiKeys).toHaveBeenCalledWith(PASSCODE);
+      expect(view()).toMatchObject({ newApiKey: NEW_KEY, isCreating: true, isLoading: true, error: null });
+      list.resolve({ success: false, error: '返ってきた文言' });
+      await done;
+      expect(view()).toMatchObject({
+        newApiKey: NEW_KEY,
+        keys: [row()],
+        error: '返ってきた文言',
+        isLoading: false,
+        isCreating: false,
+      });
+    });
+
     it('押したら、前の知らせと、前に発行したキーの枠を消す (次の発行に失敗したときに、前のキーと取り違えない)', async () => {
       views = [{ ...view(), newApiKey: NEW_KEY, error: LIST_FAILED_MESSAGE }];
       createApiKey.mockRejectedValueOnce(offline());
@@ -212,6 +231,29 @@ describe('API キーの管理の画面の流れ', () => {
       listApiKeys.mockRejectedValueOnce(offline());
       await admin.toggle('k1', true, PASSCODE);
       expect(view()).toMatchObject({ error: LIST_FAILED_MESSAGE, keys: [row()], isLoading: false });
+    });
+
+    it('できて、一覧の読み直しが誤りを返したら、答えを待ってからその文言を出し、前に発行したキーと前の一覧を残す', async () => {
+      views = [{ ...view(), newApiKey: NEW_KEY }];
+      toggleApiKey.mockResolvedValueOnce({ success: true });
+      const list = Promise.withResolvers<{ success: false; error: string }>();
+      listApiKeys.mockReturnValueOnce(list.promise);
+      let finished = false;
+      const done = admin.toggle('k1', true, PASSCODE).then(() => {
+        finished = true;
+      });
+      await vi.advanceTimersByTimeAsync(0); // 切り替えの答えを受けて、読み直しの答えを待つ所まで進める
+      expect(listApiKeys).toHaveBeenCalledWith(PASSCODE);
+      expect(view()).toMatchObject({ isLoading: true, error: null });
+      expect(finished).toBe(false);
+      list.resolve({ success: false, error: '返ってきた文言' });
+      await done;
+      expect(view()).toMatchObject({
+        newApiKey: NEW_KEY,
+        keys: [row()],
+        error: '返ってきた文言',
+        isLoading: false,
+      });
     });
   });
 
