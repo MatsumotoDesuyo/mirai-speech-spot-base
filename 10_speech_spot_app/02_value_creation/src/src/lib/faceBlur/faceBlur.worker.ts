@@ -72,5 +72,6 @@ async function handle(req: FaceBlurRequest): Promise<void> {
 }
 
 scope.onmessage = (event) => {
+  // handle は、誤りを中で受けて initError・error の知らせで返す (投げない) ので、待たない (#10)
   void handle(event.data);
 };

@@ -221,7 +221,8 @@ export default function SpotFormSheet({
 
   // 選んだ画像・撮った写真を、1 枚ずつ描き直して (R-SV-10)、顔をぼかしてから (R-SV-11) 並びに足す。
   // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
-  // (状態は、新しい中身の側が初期化する)
+  // (状態は、新しい中身の側が初期化する)。画像ごとの失敗は、流れ (imageIntake.add) が受けて failures で返し、ここで画面に出す。
+  // ここには catch が無く、add が投げない約束 (src/lib/imageIntake.ts) に頼って、呼ぶ所は void で待たない (投げれば「処理中」のまま止まる。#10)
   const addImages = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
@@ -247,7 +248,7 @@ export default function SpotFormSheet({
   );
 
   // 画像ドロップゾーン
-  const onDrop = useCallback((acceptedFiles: File[]) => addImages(acceptedFiles), [addImages]);
+  const onDrop = useCallback((acceptedFiles: File[]) => void addImages(acceptedFiles), [addImages]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -535,7 +536,8 @@ export default function SpotFormSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-6">
+        {/* handleSubmit は、誤りを中で受けて「エラー表示」の欄に出す (投げない) ので、待たない (#10) */}
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-6">
           {/* 入力時の注意事項 */}
           <div className="rounded-lg border-2 border-amber-400 bg-amber-50 p-4">
             <p className="font-bold text-amber-800 mb-2">⚠️ 入力時の注意（重要）</p>
@@ -590,7 +592,7 @@ export default function SpotFormSheet({
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={handleCameraCapture}
+                  onChange={(e) => void handleCameraCapture(e)}
                   className="hidden"
                   disabled={isCompressing}
                 />
@@ -652,6 +654,8 @@ export default function SpotFormSheet({
                   return (
                     <div key={previewUrl} className="flex items-center gap-2 rounded-lg border bg-zinc-50 p-2">
                       <GripVertical className="h-4 w-4 text-zinc-400" />
+                      {/* 上げる前の画像 (blob: の URL) は next/image の最適化を通せないので、48px の見本は <img> のまま出す (#10) */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={previewUrl} alt={`Preview ${index + 1}`} className="h-12 w-12 rounded object-cover" />
                       <span className="flex-1 truncate text-sm">
                         {isExisting && <span className="text-blue-500 mr-1">[保存済]</span>}

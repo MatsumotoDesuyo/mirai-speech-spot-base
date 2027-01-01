@@ -28,7 +28,9 @@ const LONG_PRESS_DURATION = 500; // ミリ秒
 const FLY_TO_DURATION = 1500; // flyToアニメーションの時間（ミリ秒）
 
 // スポット一覧を、サーバーの API (GET /api/spots) から読む (#73。ブラウザは DB を直に読まない)。
-// 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)
+// 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)。
+// 失敗 (通信・200 でない応答・壊れた JSON) は、投げずに error で返す。下の fetchSpots・loadSpots・openEditorWithLatest が待つのは
+// これだけで、読めなければ console に出して前の一覧のまま進むので、呼ぶ所は void で待たない (#10)
 async function fetchSpotList(signal?: AbortSignal): Promise<{ data: Spot[] | null; error: unknown }> {
   try {
     const res = await fetch('/api/spots', { cache: 'no-store', signal });
@@ -181,7 +183,8 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       }
     };
 
-    loadSpots();
+    // 待つ所 (fetchSpotList) は投げない。待った後に地図を動かす所 (focusSpot) の誤りは、受けていない (ブラウザの console に出るだけ)
+    void loadSpots();
 
     return () => {
       isMounted = false;
@@ -392,6 +395,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     setIsFormOpen(true);
   };
   const handleEditSpot = (spot: Spot) => {
+    // 待つ所 (fetchSpotList) は投げず、読めなければ手元の値で開くので、待たない (#10)
     void openEditorWithLatest(spot);
   };
 
@@ -453,7 +457,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     setNewSpotLocation(null);
     setEditingSpot(null);
     setAdjustedLocationForForm(null);
-    fetchSpots();
+    void fetchSpots();
   };
 
   // 詳細シート閉じた後のリフレッシュ
@@ -462,7 +466,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     setIsDetailOpen(false);
     setSelectedSpot(null);
     updateUrlSpotParam(null);
-    fetchSpots();
+    void fetchSpots();
   };
 
   // 日本語ラベルを設定する関数
@@ -689,7 +693,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
             setAdjustedLocationForForm(null);
             // 保存せずに閉じたときも一覧を読み直す (#123)。画像が変わっていたと拒まれた (UC-US-E05) 後に閉じて開き直すと、
             // 詳しい表示と編集の画面が、今の画像で開く (編集の画面の今ある画像は、この一覧の行から来る)
-            fetchSpots();
+            void fetchSpots();
           }
         }}
         initialLocation={newSpotLocation}

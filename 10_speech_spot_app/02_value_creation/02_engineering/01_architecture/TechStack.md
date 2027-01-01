@@ -23,7 +23,7 @@
 - **ログ:** stdout。platformが集める（Sentryには送らない）
 
 ## 開発の道具
-- **lint:** ESLint 9（`eslint-config-next`。設定は `eslint.config.mjs`）。CIの `pnpm lint`
+- **lint:** ESLint 9（`eslint-config-next`。設定は `eslint.config.mjs`。待たれていないPromiseの規則は [docs/workflow.md](../../../../docs/workflow.md) の「5. 待たれていない Promise（ESLint）」。#10）。CIの `pnpm lint`
 - **書式:** Prettier（版を固定。設定は `.prettierrc.json`・`.prettierignore`。規則は [docs/workflow.md](../../../../docs/workflow.md) の「4. コードの書式（Prettier）」。#10）。CIの `pnpm format:check`
 - **テスト:** Vitest（[TestStrategy.md](./TestStrategy.md)）
 

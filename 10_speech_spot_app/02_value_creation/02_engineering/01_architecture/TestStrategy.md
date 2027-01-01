@@ -53,6 +53,7 @@ src/
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
+│   │   │   ├── apiKeyAdmin.test.ts
 │   │   │   ├── health.test.ts
 │   │   │   └── imageSweepRoute.test.ts
 │   │   ├── config/
@@ -142,6 +143,7 @@ src/
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
+| - | APIキーの管理の画面の、認証・発行・有効と無効の切り替え・コピーの流れ（ユースケースではない。画面 `/admin/api-keys` が使う、React に頼らない流れ `src/lib/apiKeyAdmin.ts`。仕様は [ExternalApi.md](../../01_design/01_behaviors/ExternalApi.md) の「APIキー管理」。#10）。どの操作が誤りを投げても、文言が出て、ボタンと読み込み中が戻ること。発行・切り替えはできて一覧の読み直しだけ失敗したら、発行したキーと前の一覧が残り、文言が発行・切り替えの失敗と違うこと。コピーできていないのに、できた印が出ないこと。頁の配線（押す所が流れを呼ぶこと、状態が画面に出ること）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（PR #152 の本文） | `behavior/api/apiKeyAdmin.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhostと、画像の最適化の応答の検索の除外（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 | DEP | 公開から7日の版だけを pnpm に解かせる設定（アプリの `pnpm-workspace.yaml` の3つの鍵の名と値。ユースケースではない。pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字で留める。pnpm が本当に止まることは、[CICD.md](./CICD.md) の「依存の更新」の「止まる」試しで確かめる。#106） | `behavior/config/pnpmWorkspace.test.ts` |
@@ -309,16 +311,16 @@ pnpm test:coverage
 
 ## 6. テスト実績サマリー
 
-2026-12-26時点（#123 の PR-B（レビュー 2 回目への対応の後。#43 の PR の後の main を取り込んだ後）・#43 の PR (#123 の PR-A の後の main を取り込んだ後)・#123 の PR-A (#44 の PR の後の main を取り込んだ後)・#44 の PR・#24・#26 の PR-C（鍵の値を出さないことと key ごとの並び。レビュー 1 回目への対応の後）・#27 の PR・#24・#26 の PR-B（レビュー 2 回目への対応の後）・#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
+2027-01-01時点（#10 の PR-E・#123 の PR-B（レビュー 2 回目への対応の後。#43 の PR の後の main を取り込んだ後）・#43 の PR (#123 の PR-A の後の main を取り込んだ後)・#123 の PR-A (#44 の PR の後の main を取り込んだ後)・#44 の PR・#24・#26 の PR-C（鍵の値を出さないことと key ごとの並び。レビュー 1 回目への対応の後）・#27 の PR・#24・#26 の PR-B（レビュー 2 回目への対応の後）・#24・#26 の PR-A（レビュー 1 回目への対応の後）・#130 の PR・#129・#23 の PR-3 の PR #127・#57〜#59 の PR #124・#120 の PR #125・#119 の PR #128・#121 の PR #126・#63 の PR #122・#23 の PR #116 の後。`pnpm test` の JSON の報告と `vitest list` の 2 通りで数えた）。
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 27 | 480 |
+| 振る舞いテスト | 28 | 499 |
 | 構造テスト | 8 | 71 |
 | インフラのテスト | 7 | 94 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 6 | 62 |
-| **合計** | **54** | **758**（CIの `pnpm test` では 696 が通り、62 が skipped。結合テストのステップで 62 が 2 回通る） |
+| **合計** | **55** | **777**（CIの `pnpm test` では 715 が通り、62 が skipped。結合テストのステップで 62 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

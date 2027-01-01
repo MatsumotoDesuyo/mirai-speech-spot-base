@@ -57,7 +57,8 @@ export default function AdminPage() {
             <CardDescription>スポットの削除を行います</CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleDelete} className="space-y-4">
+            {/* handleDelete は、誤りを中で受けて結果の欄に出す (投げない) ので、待たない (#10) */}
+            <form onSubmit={(e) => void handleDelete(e)} className="space-y-4">
               {/* 結果表示 */}
               {result && (
                 <div

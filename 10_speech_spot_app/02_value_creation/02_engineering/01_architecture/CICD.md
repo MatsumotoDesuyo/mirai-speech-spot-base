@@ -47,7 +47,7 @@
 | # | ステップ | コマンド | 目的 |
 |:---|:---|:---|:---|
 | 1 | 依存関係インストール | `pnpm install --frozen-lockfile` | 再現可能なインストール |
-| 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック |
+| 2 | 静的解析 (Lint) | `pnpm lint` | ESLintによるコード品質チェック。待たれていないPromise（起きた誤りが、利用者にも記録にも見えないまま終わる形）も、型の情報を使う2つの規則で見つける（#10）。警告も1件あれば失敗にする（`--max-warnings=0`） |
 | 3 | 書式の確認 (Format check) | `pnpm format:check` | 書き方がPrettierの形のとおりかを確かめる（書き換えない。#10）。違うファイルが1つでもあれば失敗にする。直し方は [docs/setup.md](../../../../docs/setup.md) のStep 6 |
 | 4 | 型チェック | `pnpm tsc --noEmit` | TypeScript型安全性の検証 |
 | 5 | テスト | `pnpm test` | Vitestの全テスト実行（件数は [TestStrategy.md](./TestStrategy.md) の「テスト実績サマリー」）。MySQLの結合テストは、ここではskippedになる（`TEST_DB_*` を置かない） |

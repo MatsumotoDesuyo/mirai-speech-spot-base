@@ -13,6 +13,21 @@ const eslintConfig = defineConfig([
     'build/**',
     'next-env.d.ts',
   ]),
+  // 待たれていない Promise を止める (#10)。起きた誤りが、利用者にも記録にも見えないまま終わるのを防ぐ。
+  // 型の情報を使う規則なので、tsconfig.json の include と同じ ts・tsx・mts だけに当てる (test も見る。待ち忘れた expect は、落ちるはずの test を通すため)。
+  // mjs の道具 (db/・tools/) は tsconfig.json の外なので見ない (作業 PC で手で流すもので、受けられなかった誤りは Node が process を落として見せる)。
+  // 待たなくてよい所 (誤りを中で受けて、画面か記録に出している関数) は、その根拠をコメントに書いて void を付ける。
+  // plugin と parser は eslint-config-next/typescript が連れてくるもの
+  {
+    files: ['**/*.{ts,tsx,mts}'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+    },
+  },
   // Sentry の SDK は、サーバーの側の 1 か所 (src/lib/observability/sentry.ts) から、DSN があるときだけ動的に読み込む (#88)。
   // ほかの所で読み込むと、ブラウザに配る JS に入りうる (頁の部品から) か、DSN が無いときもメモリを使う。型だけの import は許す。
   // test (src/__tests__) は、送る前の event を本物の SDK で読むので外す。
