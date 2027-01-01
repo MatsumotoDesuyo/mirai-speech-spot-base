@@ -233,9 +233,10 @@ export default function SpotFormSheet({
   // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
   // (状態は、新しい中身の側が初期化する)。画像ごとの失敗は、流れ (imageIntake.add) が受けて failures で返し、ここで画面に出す。
   // ここには catch が無く、add が投げない約束 (src/lib/imageIntake.ts) に頼って、呼ぶ所は void で待たない (投げれば「処理中」のまま止まる。#10)
-  // rejections は、選び場が選んだ時に拒んだファイル (カメラの入力には無い)。知らせは、選ぶたびに置き直す (全部が拒まれたときも出す。#155)
+  // rejections は、選び場が選んだ時に拒んだファイル。知らせは、選ぶたびに置き直す (全部が拒まれたときも出す。#155)。
+  // 省ける引数にしない: 渡し忘れを型で見つけるため。拒むことの無いカメラの入力は、空で渡す
   const addImages = useCallback(
-    async (files: File[], rejections: readonly RejectedFile[] = []) => {
+    async (files: File[], rejections: readonly RejectedFile[]) => {
       const lines = describeRejections(rejections);
       setRejected((prev) => (lines.length > 0 ? { seq: (prev?.seq ?? 0) + 1, lines } : null));
       if (files.length === 0) return;
@@ -286,7 +287,7 @@ export default function SpotFormSheet({
   const handleCameraCapture = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
-      await addImages(Array.from(files));
+      await addImages(Array.from(files), []);
     }
     // 同じファイルを再選択できるようにリセット
     e.target.value = '';
