@@ -12,6 +12,13 @@ import { Spot } from '@/types/spot';
 import SpotDetailSheet from '@/components/spot/SpotDetailSheet';
 import SpotFormSheet from '@/components/spot/SpotFormSheet';
 import {
+  createSpotListLoader,
+  INITIAL_SPOT_LIST_NOTICE,
+  SPOT_LIST_FAILED_MESSAGE,
+  SPOT_LIST_RETRY_LABEL,
+  type SpotListAnswer,
+} from '@/lib/spotListLoader';
+import {
   DETAIL_SIDEBAR_WIDTH_PX,
   detailCover,
   detailPadding,
@@ -29,9 +36,10 @@ const FLY_TO_DURATION = 1500; // flyToアニメーションの時間（ミリ秒
 
 // スポット一覧を、サーバーの API (GET /api/spots) から読む (#73。ブラウザは DB を直に読まない)。
 // 中身は前にブラウザが DB に投げていた問い合わせと同じ (全列、created_at の新しい順)。
-// 失敗 (通信・200 でない応答・壊れた JSON) は、投げずに error で返す。下の fetchSpots・loadSpots・openEditorWithLatest が待つのは
-// これだけで、読めなければ console に出して前の一覧のまま進むので、呼ぶ所は void で待たない (#10)
-async function fetchSpotList(signal?: AbortSignal): Promise<{ data: Spot[] | null; error: unknown }> {
+// 失敗 (通信・200 でない応答・壊れた JSON) は、投げずに error で返す。下の読み込みの流れ (spotList) と openEditorWithLatest が待つのは
+// これだけで、読めなければ console に出して前の一覧のまま進むので、呼ぶ所は void で待たない (#10)。
+// 読めなかったことを利用者に知らせるのは、読み込みの流れ (src/lib/spotListLoader.ts。#153)
+async function fetchSpotList(signal?: AbortSignal): Promise<SpotListAnswer> {
   try {
     const res = await fetch('/api/spots', { cache: 'no-store', signal });
     if (!res.ok) {
@@ -75,6 +83,15 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   // Next はそれを useSearchParams に伝えて initialSpotId が替わるが、一覧の読み直しと寄せは走らせない
   const initialSpotIdRef = useRef(initialSpotId);
   const [spots, setSpots] = useState<Spot[]>([]);
+  // 一覧を読めなかったことの知らせと、読み込みの流れ (#153。src/lib/spotListLoader.ts)
+  const [spotListNotice, setSpotListNotice] = useState(INITIAL_SPOT_LIST_NOTICE);
+  const [spotList] = useState(() =>
+    createSpotListLoader({
+      fetchList: () => fetchSpotList(),
+      setSpots,
+      updateNotice: (patch) => setSpotListNotice((prev) => ({ ...prev, ...patch })),
+    }),
+  );
   const [selectedSpot, setSelectedSpot] = useState<Spot | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -135,61 +152,24 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     window.history.replaceState({}, '', url.toString());
   }, []);
 
-  // スポット一覧を取得
-  const fetchSpots = useCallback(async () => {
-    const { data, error } = await fetchSpotList();
+  // 共有 URL のスポットを、一覧を読めた時に自動で選んで寄せる (頁を開いた時と、「もう一度読み込む」で読めた時。#153)
+  const openSharedSpot = useCallback((targetSpot: Spot) => {
+    setSelectedSpot(targetSpot);
+    setIsDetailOpen(true);
+    // マップが読み込まれた後にアニメーションで寄せるため、座標を保持
+    const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng };
+    pendingFlyToRef.current = flyToTarget;
 
-    if (error) {
-      console.error('Error fetching spots:', JSON.stringify(error, null, 2));
-      return;
+    // マップが既に読み込まれている場合は即座に寄せる
+    const map = mapRef.current?.getMap();
+    if (map && (mapLoadedRef.current || map.isStyleLoaded())) {
+      focusSpot(map, flyToTarget);
+      pendingFlyToRef.current = null;
     }
-
-    setSpots(data || []);
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
-    const spotIdFromUrl = initialSpotIdRef.current;
-
-    const loadSpots = async () => {
-      const { data, error } = await fetchSpotList();
-
-      if (error) {
-        console.error('Error fetching spots:', JSON.stringify(error, null, 2));
-        return;
-      }
-
-      if (isMounted) {
-        setSpots(data || []);
-
-        // 共有 URL のスポットがある場合、該当スポットを自動選択
-        if (spotIdFromUrl && data) {
-          const targetSpot = data.find((s) => s.id === spotIdFromUrl);
-          if (targetSpot) {
-            setSelectedSpot(targetSpot);
-            setIsDetailOpen(true);
-            // マップが読み込まれた後にアニメーションで寄せるため、座標を保持
-            const flyToTarget = { lat: targetSpot.lat, lng: targetSpot.lng };
-            pendingFlyToRef.current = flyToTarget;
-
-            // マップが既に読み込まれている場合は即座に寄せる
-            const map = mapRef.current?.getMap();
-            if (map && (mapLoadedRef.current || map.isStyleLoaded())) {
-              focusSpot(map, flyToTarget);
-              pendingFlyToRef.current = null;
-            }
-          }
-        }
-      }
-    };
-
-    // 待つ所 (fetchSpotList) は投げない。待った後に地図を動かす所 (focusSpot) の誤りは、受けていない (ブラウザの console に出るだけ)
-    void loadSpots();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  // 頁を開いた時に一覧を読む。離れたら、まだ届いていない答えを捨てる
+  useEffect(() => spotList.start(initialSpotIdRef.current, openSharedSpot), [spotList, openSharedSpot]);
 
   // 初回起動時に位置情報が許可されていれば現在地に移動
   // ただし、initialSpotIdが指定されている場合はスキップ（スポット位置を優先）
@@ -277,12 +257,14 @@ export default function MapView({ initialSpotId }: MapViewProps) {
 
   // 右クリック・長押しで新規登録を開くときは、詳しい表示を閉じる (#43)。左の帯は地図を覆わないので、開いたまま地図の右クリック・長押しが
   // 届く (下からのシートでは覆いが止めていた)。詳しい表示と投稿の画面を重ねない
+  // URL の ?spot= もここで消えるので、共有 URL の続き (「もう一度読み込む」で、そのスポットを開く) もやめる (#153)
   const closeDetailForForm = useCallback(() => {
     cancelEditRequest();
+    spotList.dropShared();
     setIsDetailOpen(false);
     setSelectedSpot(null);
     updateUrlSpotParam(null);
-  }, [cancelEditRequest, updateUrlSpotParam]);
+  }, [cancelEditRequest, spotList, updateUrlSpotParam]);
 
   // ピンクリック
   const handleMarkerClick = (spot: Spot) => {
@@ -371,12 +353,14 @@ export default function MapView({ initialSpotId }: MapViewProps) {
   // 編集の初めの値は、「編集する」を押した時に一覧を読み直した、そのスポットの今の値にする (#44 のレビュー 1 回目の推奨 1)。
   // ピンを押しても一覧を読み直さないので、詳しい表示の値は、頁を開いた時か前に閉じた時のものでありうる。保存は全部の項目を
   // 上書きするので、古い値で編集を始めると、その間のほかの人の変更を黙って戻しうる。読み直しでは地図を寄せない。
-  // 読み直しに失敗したとき・一覧に無いとき (消された) は、詳しい表示の値で開く (前の、押した時の読み直しに失敗したときと同じ)
+  // 読み直しに失敗したとき・一覧に無いとき (消された) は、詳しい表示の値で開く (前の、押した時の読み直しに失敗したときと同じ)。
+  // この失敗は知らせない (編集の画面を閉じた後にまた読み直し、そこで失敗すれば知らせる)。読めた一覧は、ほかの読み込みと同じ番号で当てる (#153)
   const openEditorWithLatest = async (spot: Spot) => {
     if (editRequestRef.current) return;
     const request = new AbortController();
     editRequestRef.current = request;
     setIsEditLoading(true);
+    const applyList = spotList.beginQuiet();
     const { data, error } = await fetchSpotList(request.signal);
     // 待つ間に詳しい表示を閉じたか、マーカーを押したとき (取り消した) は、編集の画面を開かない
     if (editRequestRef.current !== request) return;
@@ -385,7 +369,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     if (error || !data) {
       console.error('Error fetching spots:', JSON.stringify(error, null, 2));
     } else {
-      setSpots(data);
+      applyList(data);
     }
     setIsDetailOpen(false);
     setSelectedSpot(null);
@@ -457,16 +441,16 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     setNewSpotLocation(null);
     setEditingSpot(null);
     setAdjustedLocationForForm(null);
-    void fetchSpots();
+    void spotList.refresh();
   };
 
-  // 詳細シート閉じた後のリフレッシュ
+  // 詳細シート閉じた後のリフレッシュ。見て閉じただけなので、読めなくても知らせない (#153)
   const handleDetailClose = () => {
     cancelEditRequest();
     setIsDetailOpen(false);
     setSelectedSpot(null);
     updateUrlSpotParam(null);
-    void fetchSpots();
+    void spotList.refresh({ quiet: true });
   };
 
   // 日本語ラベルを設定する関数
@@ -543,6 +527,11 @@ export default function MapView({ initialSpotId }: MapViewProps) {
     [setJapaneseLabels],
   );
 
+  // 一覧を読めなかったことの知らせは、地図を操作できる間だけ出す (#153)。位置調整モードでは上の端に「やめる」「この位置に決定」があり、
+  // 投稿・編集の画面と下からのシートの間は覆いの下で押せず、シートの上に寄せたピンにも重なるため
+  const showSpotListNotice =
+    spotListNotice.failed && !isAdjustingPosition && !isFormOpen && (isSidebar || !isDetailOpen);
+
   if (!MAPBOX_TOKEN) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-zinc-100">
@@ -612,6 +601,43 @@ export default function MapView({ initialSpotId }: MapViewProps) {
           </Marker>
         )}
       </Map>
+
+      {/* スポットの一覧を読めなかったことの知らせ (#153)。地図の上の端、右上の拡大・縮小のボタンの左。狭い幅では、ボタンが字の下に折れる */}
+      {/* 外の箱 (aria-live) は、空のままいつも置く。投稿の画面などを閉じる動きの間、Radix は画面の外を aria-hidden にしたままにするが、
+          開いた時に在った aria-live の箱は外す。通信が無いときの失敗はこの間に返り、箱ごと足すと、隠れた中に出て読み上げに届かない
+          (PR #158 のレビュー 1 回目の推奨 1)。中の字には role="alert" を付けない (読み上げの箱が二重になるため) */}
+      <div
+        aria-live="assertive"
+        className="pointer-events-none absolute right-14 z-10 flex justify-center"
+        // 左の帯を開いている間は、下の案内の帯と同じに、帯の右から出す
+        style={{
+          top: 'calc(16px + env(safe-area-inset-top, 0px))',
+          left: isSidebar && isDetailOpen ? DETAIL_SIDEBAR_WIDTH_PX + 16 : 16,
+        }}
+      >
+        {showSpotListNotice && (
+          <div
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg bg-red-50 px-3 py-2 shadow"
+            // 知らせの上の長押しでは、新規登録を開かない (地図の頁の長押しの数え (handleTouchStart) に届かせない)
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            {/* key: 押してもまた読めなかったら字を出し直し、読み上げにもう一度届ける */}
+            <p key={spotListNotice.announcement} className="text-sm text-red-600">
+              {SPOT_LIST_FAILED_MESSAGE}
+            </p>
+            {/* 待つ間は aria-disabled で押せなくする (disabled だと、押したボタンから focus が外れる)。押しは流れの側も受けない */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              aria-disabled={spotListNotice.retrying}
+              onClick={() => void spotList.retry(openSharedSpot)}
+            >
+              {SPOT_LIST_RETRY_LABEL}
+            </Button>
+          </div>
+        )}
+      </div>
 
       {/* 位置調整モード UI */}
       {isAdjustingPosition && (
@@ -693,7 +719,7 @@ export default function MapView({ initialSpotId }: MapViewProps) {
             setAdjustedLocationForForm(null);
             // 保存せずに閉じたときも一覧を読み直す (#123)。画像が変わっていたと拒まれた (UC-US-E05) 後に閉じて開き直すと、
             // 詳しい表示と編集の画面が、今の画像で開く (編集の画面の今ある画像は、この一覧の行から来る)
-            void fetchSpots();
+            void spotList.refresh();
           }
         }}
         initialLocation={newSpotLocation}
