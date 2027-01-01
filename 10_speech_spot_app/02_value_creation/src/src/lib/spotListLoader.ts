@@ -49,7 +49,10 @@ export type OpenSharedSpot = (spot: Spot) => void;
 export interface SpotListLoader {
   /** 頁を開いた時の最初の読み込み。返す手を呼ぶと (頁を離れた時)、まだ届いていない答えを捨てる */
   start(sharedSpotId: string | null | undefined, openShared: OpenSharedSpot): () => void;
-  /** 「もう一度読み込む」。答えを待つ間の押しは受けない */
+  /**
+   * 「もう一度読み込む」。答えを待つ間の押しは受けない。
+   * 読めなかったことは中で受けて知らせるので、呼ぶ所は void で待たない (openShared の誤りは、start と同じく受けていない)
+   */
   retry(openShared: OpenSharedSpot): Promise<void>;
   /** 投稿・編集の後、投稿・編集の画面を閉じた後、詳しい表示を閉じた後 (quiet) の読み直し */
   refresh(options?: { quiet?: boolean }): Promise<void>;
