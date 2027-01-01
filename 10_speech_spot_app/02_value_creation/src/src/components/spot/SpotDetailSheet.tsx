@@ -10,6 +10,7 @@ import { Spot } from '@/types/spot';
 import { TIME_SLOTS, RATING_DESCRIPTIONS, CAR_ACCESSIBILITY_OPTIONS } from '@/lib/constants';
 import ImageLightbox from './ImageLightbox';
 import { DETAIL_SHEET_HEIGHT_VH, DETAIL_SIDEBAR_WIDTH_PX } from '@/lib/spotDetailLayout';
+import { COPY_FAILED_MESSAGE, copyBySelection, IDLE_SHARE, shareSpot, shownShare } from '@/lib/spotShare';
 import { cn } from '@/lib/utils';
 
 interface SpotDetailSheetProps {
@@ -58,7 +59,11 @@ export default function SpotDetailSheet({
   const isSidebar = layout === 'sidebar';
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  // 共有のリンクのコピーの結果 (印か、失敗の知らせ。#154)。今の回 (スポットが替わるか閉じるたびに進む) のものだけを出す
+  const [shareVisit, setShareVisit] = useState(0);
+  const [lastShare, setLastShare] = useState(IDLE_SHARE);
+  const share = shownShare(lastShare, shareVisit);
+  const shareFailedRef = useRef<HTMLDivElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   // カルーセルの要素。scroll の listener を付ける effect の依存に入れる (#59)。
   // シートの中身は Radix の Portal が 2 回目の描画で出すので、ref だけでは、要素が出たときに effect が走り直さない
@@ -72,23 +77,24 @@ export default function SpotDetailSheet({
   const images = spot?.images || NO_IMAGES;
   const hasMultipleImages = images.length > 1;
 
-  // Reset image index and copy state when spot changes
+  // Reset image index and share state when spot changes
   // 前の spot の id を state に持ち、描画の中で比べる (effect の中で setState しない)
   // 拡大表示も閉じる。開いたままシートが閉じても、次に開いたスポットで拡大表示が開いたまま出ないように (#57)
   const [prevSpotId, setPrevSpotId] = useState(spot?.id);
   if (spot?.id !== prevSpotId) {
     setPrevSpotId(spot?.id);
     setCurrentImageIndex(0);
-    setCopied(false);
+    setShareVisit(shareVisit + 1);
     setLightboxOpen(false);
   }
 
-  // シートが閉じたら、拡大表示も閉じる (#57)
+  // シートが閉じたら、拡大表示も閉じ (#57)、共有の印と知らせも消す (#154)
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (!open) {
       setLightboxOpen(false);
+      setShareVisit(shareVisit + 1);
     }
   }
 
@@ -144,25 +150,23 @@ export default function SpotDetailSheet({
     return url.toString();
   }, [spot]);
 
-  // URLをクリップボードにコピー
-  const handleShare = useCallback(async () => {
-    const shareUrl = getShareUrl();
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // フォールバック: 古いブラウザ対応
-      const textArea = document.createElement('textarea');
-      textArea.value = shareUrl;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [getShareUrl]);
+  // URLをクリップボードにコピー。できなければ知らせとリンクを出す (流れは src/lib/spotShare.ts。#154)
+  const handleShare = useCallback(
+    async (button: HTMLButtonElement) => {
+      if (!spot) return;
+      await shareSpot(shareVisit, getShareUrl(), {
+        writeText: (text) => navigator.clipboard.writeText(text),
+        copyBySelection: (text) => copyBySelection(text, button.parentElement ?? document.body),
+        update: setLastShare,
+      });
+    },
+    [spot, shareVisit, getShareUrl],
+  );
+
+  // 失敗の知らせが、シートの下の端に隠れていれば、見える所まで寄せる (#154)
+  useEffect(() => {
+    if (share.kind === 'failed') shareFailedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [share]);
 
   // Preload adjacent images
   useEffect(() => {
@@ -431,9 +435,9 @@ export default function SpotDetailSheet({
             </a>
           </div>
 
-          {/* 共有ボタン。handleShare は、クリップボードの失敗を中で受けて別の手でコピーする (投げない) ので、待たない (#10) */}
-          <Button variant="outline" className="w-full" onClick={() => void handleShare()}>
-            {copied ? (
+          {/* 共有ボタン。handleShare は、コピーの失敗を中で受けて知らせを出す (投げない) ので、待たない (#10・#154) */}
+          <Button variant="outline" className="w-full" onClick={(event) => void handleShare(event.currentTarget)}>
+            {share.kind === 'copied' ? (
               <>
                 <Check size={16} className="mr-2 text-green-500" />
                 コピーしました！
@@ -445,6 +449,23 @@ export default function SpotDetailSheet({
               </>
             )}
           </Button>
+
+          {/* コピーできなかった知らせと、手でコピーするためのリンク (#154)。読み上げるのは文言だけで、続けて失敗したら読み直させる。
+              リンクは、1 回の押しでも、Tab で届いても、全部が選ばれる */}
+          {share.kind === 'failed' && (
+            <div ref={shareFailedRef} className="scroll-mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+              <p key={share.attempt} role="alert">
+                {COPY_FAILED_MESSAGE}
+              </p>
+              <p
+                tabIndex={0}
+                onFocus={(event) => window.getSelection()?.selectAllChildren(event.currentTarget)}
+                className="mt-2 rounded-md border bg-white p-2 break-all text-zinc-700 outline-none select-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                {share.url}
+              </p>
+            </div>
+          )}
 
           {/* メタ情報 */}
           <div className="border-t pt-4 text-xs text-zinc-400 space-y-1">
