@@ -53,7 +53,7 @@ src/
 │   │   ├── api/
 │   │   │   ├── getSpotsApi.test.ts
 │   │   │   ├── apiKeyManagement.test.ts
-│   │   │   ├── apiKeysPageErrors.test.ts
+│   │   │   ├── apiKeyAdmin.test.ts
 │   │   │   ├── health.test.ts
 │   │   │   └── imageSweepRoute.test.ts
 │   │   ├── config/
@@ -143,7 +143,7 @@ src/
 | UC-BM-05 | BrowseMap のうち、地図のスポットの一覧のサーバーのAPI（`GET /api/spots`。#73） | `behavior/spot/listMapSpots.test.ts` |
 | UC-GA | GetSpotsApi | `behavior/api/getSpotsApi.test.ts` |
 | - | ApiKey Management | `behavior/api/apiKeyManagement.test.ts` |
-| - | APIキーの管理の画面で、操作が誤りを投げたとき（ユースケースではない。仕様は [ExternalApi.md](../../01_design/01_behaviors/ExternalApi.md) の「APIキー管理」の「失敗の知らせ」。#10）。認証・発行・一覧の読み直し・切り替え・コピーのどれが投げても、画面に文言が出て、ボタンが押せる形に戻ること。頁の部品を関数として呼び、`useState` を小さな置き場に差し替えて、返った要素の木を読む（DOMは無い） | `behavior/api/apiKeysPageErrors.test.ts` |
+| - | APIキーの管理の画面の、認証・発行・有効と無効の切り替え・コピーの流れ（ユースケースではない。画面 `/admin/api-keys` が使う、React に頼らない流れ `src/lib/apiKeyAdmin.ts`。仕様は [ExternalApi.md](../../01_design/01_behaviors/ExternalApi.md) の「APIキー管理」。#10）。どの操作が誤りを投げても、文言が出て、ボタンと読み込み中が戻ること。発行・切り替えはできて一覧の読み直しだけ失敗したら、発行したキーと前の一覧が残り、文言が発行・切り替えの失敗と違うこと。コピーできていないのに、できた印が出ないこと。頁の配線（押す所が流れを呼ぶこと、状態が画面に出ること）は、テストの環境が node で DOM が無いので、本物のブラウザで確かめた（PR #152 の本文） | `behavior/api/apiKeyAdmin.test.ts` |
 | HC | healthのエンドポイント（ユースケースではない。仕様は [CICD.md](./CICD.md) の「コンテナのイメージ」） | `behavior/api/health.test.ts` |
 | IMG | 画像の最適化が取りに行ってよいhostと、画像の最適化の応答の検索の除外（ユースケースではない。仕様は [CICD.md](./CICD.md) の「画像の公開のURL」） | `behavior/config/nextConfig.test.ts` |
 | DEP | 公開から7日の版だけを pnpm に解かせる設定（アプリの `pnpm-workspace.yaml` の3つの鍵の名と値。ユースケースではない。pnpm 10 は yaml の知らない鍵を黙って読み飛ばすので、字で留める。pnpm が本当に止まることは、[CICD.md](./CICD.md) の「依存の更新」の「止まる」試しで確かめる。#106） | `behavior/config/pnpmWorkspace.test.ts` |
@@ -315,12 +315,12 @@ pnpm test:coverage
 
 | 種別 | テストファイル数 | テスト件数 |
 |:---|:---|:---|
-| 振る舞いテスト | 28 | 487 |
+| 振る舞いテスト | 28 | 497 |
 | 構造テスト | 8 | 71 |
 | インフラのテスト | 7 | 94 |
 | Sentry のテスト | 6 | 51 |
 | MySQL の結合テスト（`TEST_DB_*` があるときだけ。CIでは結合テストのステップで、隔離の水準ごとに走る） | 6 | 62 |
-| **合計** | **55** | **765**（CIの `pnpm test` では 703 が通り、62 が skipped。結合テストのステップで 62 が 2 回通る） |
+| **合計** | **55** | **775**（CIの `pnpm test` では 713 が通り、62 が skipped。結合テストのステップで 62 が 2 回通る） |
 
 ## 7. 関連ドキュメント
 

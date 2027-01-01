@@ -221,8 +221,8 @@ export default function SpotFormSheet({
 
   // 選んだ画像・撮った写真を、1 枚ずつ描き直して (R-SV-10)、顔をぼかしてから (R-SV-11) 並びに足す。
   // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
-  // (状態は、新しい中身の側が初期化する)。失敗は、流れ (imageIntake.add) が画像ごとに受けて failures で返し、ここで画面に出す。
-  // 投げないので、呼ぶ所は void で待たない (#10)
+  // (状態は、新しい中身の側が初期化する)。画像ごとの失敗は、流れ (imageIntake.add) が受けて failures で返し、ここで画面に出す。
+  // ここには catch が無く、add が投げない約束 (src/lib/imageIntake.ts) に頼って、呼ぶ所は void で待たない (投げれば「処理中」のまま止まる。#10)
   const addImages = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;

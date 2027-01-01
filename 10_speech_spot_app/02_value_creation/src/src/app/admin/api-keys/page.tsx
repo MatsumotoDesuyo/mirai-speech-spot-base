@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { Key, Plus, Power, PowerOff, Copy, Check, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,108 +8,23 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { createApiKey, listApiKeys, toggleApiKey } from '@/app/actions/api-keys';
-import type { ApiKeyWithUsage } from '@/types/spot';
-
-// 誤りが投げられたとき (通信が切れた・応答が 500 など) の文言。スポットの削除の画面 (/admin) と同じ
-const UNEXPECTED_ERROR_MESSAGE = '予期せぬエラーが発生しました';
+import { createApiKeyAdmin, INITIAL_API_KEY_ADMIN_VIEW, type ApiKeyAdminView } from '@/lib/apiKeyAdmin';
 
 export default function ApiKeysPage() {
   const [passcode, setPasscode] = useState('');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [appName, setAppName] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
-  const [newApiKey, setNewApiKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [keys, setKeys] = useState<ApiKeyWithUsage[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState(INITIAL_API_KEY_ADMIN_VIEW);
+  const { isAuthenticated, appName, isCreating, newApiKey, copied, keys, isLoading, error } = view;
+  const update = (patch: Partial<ApiKeyAdminView>) => setView((prev) => ({ ...prev, ...patch }));
 
-  const loadKeys = useCallback(async (code: string) => {
-    setIsLoading(true);
-    try {
-      const result = await listApiKeys(code);
-      if (result.success && result.data) {
-        setKeys(result.data);
-      } else {
-        setError(result.error || 'キー一覧の取得に失敗しました');
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  // 下の 4 つの操作は、投げられた誤り (Server Action を呼べない・クリップボードに書けないなど) をここで受けて画面に出す。
-  // 投げないので、呼ぶ所は void で待たない (#10)
-  const showUnexpectedError = (err: unknown) => {
-    console.error('API key admin error:', err);
-    setError(UNEXPECTED_ERROR_MESSAGE);
-  };
-
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      const result = await listApiKeys(passcode);
-      if (result.success) {
-        setIsAuthenticated(true);
-        setKeys(result.data || []);
-      } else {
-        setError(result.error || '認証に失敗しました');
-      }
-    } catch (err) {
-      showUnexpectedError(err);
-    }
-  };
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setIsCreating(true);
-    setNewApiKey(null);
-
-    try {
-      const result = await createApiKey(appName, passcode);
-      if (result.success && result.data) {
-        setNewApiKey(result.data.api_key);
-        setAppName('');
-        await loadKeys(passcode);
-      } else {
-        setError(result.error || 'APIキーの作成に失敗しました');
-      }
-    } catch (err) {
-      showUnexpectedError(err);
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
-  const handleToggle = async (keyId: string, currentActive: boolean) => {
-    const action = currentActive ? '無効化' : '有効化';
-    if (!confirm(`このAPIキーを${action}しますか？`)) return;
-
-    setError(null);
-    try {
-      const result = await toggleApiKey(keyId, !currentActive, passcode);
-      if (result.success) {
-        await loadKeys(passcode);
-      } else {
-        setError(result.error || '更新に失敗しました');
-      }
-    } catch (err) {
-      showUnexpectedError(err);
-    }
-  };
-
-  const handleCopy = async (text: string) => {
-    setError(null);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      showUnexpectedError(err);
-    }
-  };
+  // 4 つの操作の流れ。誤りは中で受けて error に出し、投げないので、下の呼ぶ所は void で待たない (#10。src/lib/apiKeyAdmin.ts)
+  const admin = createApiKeyAdmin({
+    createApiKey,
+    listApiKeys,
+    toggleApiKey,
+    writeText: (text) => navigator.clipboard.writeText(text),
+    confirm: (message) => window.confirm(message),
+    update,
+  });
 
   // 認証画面
   if (!isAuthenticated) {
@@ -125,7 +40,13 @@ export default function ApiKeysPage() {
               <CardDescription>API管理パスコードを入力してください</CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={(e) => void handleAuth(e)} className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void admin.login(passcode);
+                }}
+                className="space-y-4"
+              >
                 {error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
                 <div className="space-y-2">
                   <Label htmlFor="passcode">パスコード</Label>
@@ -170,7 +91,7 @@ export default function ApiKeysPage() {
                 <code className="flex-1 rounded bg-white px-3 py-2 text-sm font-mono break-all border">
                   {newApiKey}
                 </code>
-                <Button variant="outline" size="sm" onClick={() => void handleCopy(newApiKey)}>
+                <Button variant="outline" size="sm" onClick={() => void admin.copy(newApiKey)}>
                   {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
@@ -197,13 +118,19 @@ export default function ApiKeysPage() {
             <CardDescription>外部アプリ用のAPIキーを発行します</CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={(e) => void handleCreate(e)} className="flex items-end gap-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void admin.create(appName, passcode);
+              }}
+              className="flex items-end gap-3"
+            >
               <div className="flex-1 space-y-2">
                 <Label htmlFor="appName">アプリ名</Label>
                 <Input
                   id="appName"
                   value={appName}
-                  onChange={(e) => setAppName(e.target.value)}
+                  onChange={(e) => update({ appName: e.target.value })}
                   placeholder="例: 演説ナビアプリ"
                   required
                 />
@@ -254,7 +181,7 @@ export default function ApiKeysPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => void handleToggle(key.id, key.is_active)}
+                      onClick={() => void admin.toggle(key.id, key.is_active, passcode)}
                       title={key.is_active ? '無効化' : '有効化'}
                     >
                       {key.is_active ? (

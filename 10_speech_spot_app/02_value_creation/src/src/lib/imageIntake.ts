@@ -69,7 +69,11 @@ export interface ImageIntake {
   close(): void;
   /** 画面が新しい中身になった (新規・別のスポットの編集): 区切りを変える (道具は手放さない) */
   newSession(): void;
-  /** 画像を 1 枚ずつ処理する。区切りが変わったら、残りを処理せず null を返す (結果を捨てる) */
+  /**
+   * 画像を 1 枚ずつ処理する。区切りが変わったら、残りを処理せず null を返す (結果を捨てる)。
+   * 投げない約束: 読み込み・1 枚の処理・手でぼかす所の誤りは、画像ごとに受けて failures で返す
+   * (投稿の画面はこれに頼り、受け手を置かずに待たない。#10)
+   */
   add(files: readonly File[], onPhase: (phase: IntakePhase) => void): Promise<IntakeResult | null>;
   /** 読み込みを待っている組をやめる (その組の画像は付けず、やめた文言を失敗として返す)。処理に入った組には効かない */
   cancel(): void;
