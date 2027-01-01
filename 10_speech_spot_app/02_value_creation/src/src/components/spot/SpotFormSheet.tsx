@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useDropzone } from 'react-dropzone';
+import { useDropzone, type FileRejection } from 'react-dropzone';
 import { X, Upload, GripVertical, Camera, Loader2 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +24,7 @@ import {
 import { compressImage } from '@/lib/imageCompression';
 import { faceBlur } from '@/lib/faceBlur';
 import { formatFailures, type IntakePhase, type IntakeResult } from '@/lib/imageIntake';
+import { describeRejections, type RejectedFile } from '@/lib/imageRejection';
 import { createManualBlurController, MANUAL_SHIELD_AFTER_MS } from '@/lib/manualBlur/controller';
 import { createSpotImageIntake } from '@/lib/spotImageIntake';
 import { decideClose, hasUnsavedInput, initialFormValues, KEEP_EDITING_SHIELD_MS } from '@/lib/spotFormClose';
@@ -145,6 +146,14 @@ export default function SpotFormSheet({
     setConfirmOpen(false);
   }, []);
   const [error, setError] = useState<string | null>(null);
+  // 選んだ時に拒まれたファイルの知らせ (#155)。写真の選び場のすぐ下に出す。下の error とは別に持ち、互いに消さない
+  // (error の欄は画面の下の方にあり、写真を選んだ直後には見えない)。seq は、同じ文言が続いても枠を作り直すための番号 (読み上げに届ける)
+  const [rejected, setRejected] = useState<{ seq: number; lines: string[] } | null>(null);
+  const rejectedRef = useRef<HTMLDivElement | null>(null);
+  // 知らせを出したときに、枠が画面の外なら見える所まで寄せる (選び場が画面の端にあると、すぐ下でも隠れる)
+  useEffect(() => {
+    if (rejected) rejectedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [rejected]);
 
   // フォーム状態
   const [title, setTitle] = useState('');
@@ -172,6 +181,7 @@ export default function SpotFormSheet({
     setImages(initialValues.images.map((url) => ({ url, isExisting: true as const })));
     setPasscode('');
     setError(null);
+    setRejected(null);
     setLocationOverride(initialValues.locationOverride);
     // 新しい中身: 前の中身で処理していた画像は、ここに入れない (#23。PR #116 のレビュー 1 回目の必須 1)
     imageIntake.newSession();
@@ -223,8 +233,11 @@ export default function SpotFormSheet({
   // 処理できなかった画像だけを付けず、ほかの画像は付ける (#23 の G)。画面が閉じた・新しい中身になったら、結果を捨てる
   // (状態は、新しい中身の側が初期化する)。画像ごとの失敗は、流れ (imageIntake.add) が受けて failures で返し、ここで画面に出す。
   // ここには catch が無く、add が投げない約束 (src/lib/imageIntake.ts) に頼って、呼ぶ所は void で待たない (投げれば「処理中」のまま止まる。#10)
+  // rejections は、選び場が選んだ時に拒んだファイル (カメラの入力には無い)。知らせは、選ぶたびに置き直す (全部が拒まれたときも出す。#155)
   const addImages = useCallback(
-    async (files: File[]) => {
+    async (files: File[], rejections: readonly RejectedFile[] = []) => {
+      const lines = describeRejections(rejections);
+      setRejected((prev) => (lines.length > 0 ? { seq: (prev?.seq ?? 0) + 1, lines } : null));
       if (files.length === 0) return;
       setIsCompressing(true);
       setError(null);
@@ -248,7 +261,10 @@ export default function SpotFormSheet({
   );
 
   // 画像ドロップゾーン
-  const onDrop = useCallback((acceptedFiles: File[]) => void addImages(acceptedFiles), [addImages]);
+  const onDrop = useCallback(
+    (acceptedFiles: File[], rejections: FileRejection[]) => void addImages(acceptedFiles, rejections),
+    [addImages],
+  );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -326,6 +342,7 @@ export default function SpotFormSheet({
     setImages([]);
     setPasscode('');
     setError(null);
+    setRejected(null);
     setLocationOverride(null);
     // 閉じた中身で処理していた画像は、次に開いた画面に入れない (流れを止めるのと Worker を手放すのは、open の effect)
     imageIntake.newSession();
@@ -642,6 +659,20 @@ export default function SpotFormSheet({
               <Upload className="mx-auto mb-2 h-8 w-8 text-zinc-400" />
               <p className="text-sm text-zinc-600">{isDragActive ? '画像をドロップ' : 'ファイルから選択'}</p>
             </div>
+
+            {/* 選んだ時に拒まれたファイルの知らせ (#155)。見た目は下の「エラー表示」と同じ */}
+            {rejected && (
+              <div
+                key={rejected.seq}
+                ref={rejectedRef}
+                role="alert"
+                className="scroll-mb-[env(safe-area-inset-bottom,0px)] rounded-lg bg-red-50 p-3 text-sm text-red-600"
+              >
+                {rejected.lines.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            )}
 
             {/* 画像プレビュー */}
             {images.length > 0 && (
