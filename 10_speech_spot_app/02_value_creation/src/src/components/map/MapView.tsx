@@ -603,22 +603,26 @@ export default function MapView({ initialSpotId }: MapViewProps) {
       </Map>
 
       {/* スポットの一覧を読めなかったことの知らせ (#153)。地図の上の端、右上の拡大・縮小のボタンの左。狭い幅では、ボタンが字の下に折れる */}
-      {showSpotListNotice && (
-        <div
-          className="pointer-events-none absolute right-14 z-10 flex justify-center"
-          // 左の帯を開いている間は、下の案内の帯と同じに、帯の右から出す
-          style={{
-            top: 'calc(16px + env(safe-area-inset-top, 0px))',
-            left: isSidebar && isDetailOpen ? DETAIL_SIDEBAR_WIDTH_PX + 16 : 16,
-          }}
-        >
+      {/* 外の箱 (aria-live) は、空のままいつも置く。投稿の画面などを閉じる動きの間、Radix は画面の外を aria-hidden にしたままにするが、
+          開いた時に在った aria-live の箱は外す。通信が無いときの失敗はこの間に返り、箱ごと足すと、隠れた中に出て読み上げに届かない
+          (PR #158 のレビュー 1 回目の推奨 1)。中の字には role="alert" を付けない (読み上げの箱が二重になるため) */}
+      <div
+        aria-live="assertive"
+        className="pointer-events-none absolute right-14 z-10 flex justify-center"
+        // 左の帯を開いている間は、下の案内の帯と同じに、帯の右から出す
+        style={{
+          top: 'calc(16px + env(safe-area-inset-top, 0px))',
+          left: isSidebar && isDetailOpen ? DETAIL_SIDEBAR_WIDTH_PX + 16 : 16,
+        }}
+      >
+        {showSpotListNotice && (
           <div
             className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg bg-red-50 px-3 py-2 shadow"
             // 知らせの上の長押しでは、新規登録を開かない (地図の頁の長押しの数え (handleTouchStart) に届かせない)
             onTouchStart={(e) => e.stopPropagation()}
           >
-            {/* key: もう一度失敗したら字を出し直し、読み上げにもう一度届ける */}
-            <p key={spotListNotice.failureCount} role="alert" className="text-sm text-red-600">
+            {/* key: 押してもまた読めなかったら字を出し直し、読み上げにもう一度届ける */}
+            <p key={spotListNotice.announcement} className="text-sm text-red-600">
               {SPOT_LIST_FAILED_MESSAGE}
             </p>
             {/* 待つ間は aria-disabled で押せなくする (disabled だと、押したボタンから focus が外れる)。押しは流れの側も受けない */}
@@ -632,8 +636,8 @@ export default function MapView({ initialSpotId }: MapViewProps) {
               {SPOT_LIST_RETRY_LABEL}
             </Button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* 位置調整モード UI */}
       {isAdjustingPosition && (

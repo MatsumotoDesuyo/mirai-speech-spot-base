@@ -23,13 +23,16 @@ export interface SpotListAnswer {
 export interface SpotListNotice {
   /** 知らせを出すか */
   failed: boolean;
-  /** 知らせた回数。もう一度失敗したときに、読み上げにもう一度届けるために使う */
-  failureCount: number;
+  /**
+   * 字を出し直すための番号。「もう一度読み込む」の答えが届いても知らせが残るときだけ増やし、読み上げにもう一度届ける。
+   * 出ている間のほかの読み直しの失敗では増やさない (画面を閉じて知らせがまた出た直後に失敗すると、二重に読まれるため)
+   */
+  announcement: number;
   /** 「もう一度読み込む」の答えを待っている間 */
   retrying: boolean;
 }
 
-export const INITIAL_SPOT_LIST_NOTICE: SpotListNotice = { failed: false, failureCount: 0, retrying: false };
+export const INITIAL_SPOT_LIST_NOTICE: SpotListNotice = { failed: false, announcement: 0, retrying: false };
 
 /** 知らせの文言とボタン (MO の決め。#153) */
 export const SPOT_LIST_FAILED_MESSAGE = 'スポットを読み込めませんでした';
@@ -70,8 +73,9 @@ export function createSpotListLoader(deps: SpotListLoaderDeps): SpotListLoader {
   let listFrom = 0;
   /** 今の知らせ (出すか消すか) を決めた読み込みの番号 */
   let noticeFrom = 0;
-  let failureCount = 0;
-  let retrying = false;
+  let announcement = 0;
+  /** 答えを待っている「もう一度読み込む」の押し (待っていなければ null) */
+  let waitingPress: object | null = null;
   /** 頁を開いている間の印。離れると替わり、前の印で始めた読み込みの答えは捨てる */
   let visit = 0;
   /** 「もう一度読み込む」で開く、共有のリンクのスポットの id */
@@ -84,15 +88,16 @@ export function createSpotListLoader(deps: SpotListLoaderDeps): SpotListLoader {
     }
     if (id > noticeFrom) {
       noticeFrom = id;
-      updateNotice({ failed: false });
+      // 知らせを消したら、押しの待ちも終わりにする。答えが返らないままでも、次に出る知らせのボタンを押せるように
+      waitingPress = null;
+      updateNotice({ failed: false, retrying: false });
     }
   };
 
   const fail = (id: number) => {
     if (id < noticeFrom) return;
     noticeFrom = id;
-    failureCount += 1;
-    updateNotice({ failed: true, failureCount });
+    updateNotice({ failed: true });
   };
 
   /** 1 回読んで、一覧と知らせに当てる。読めて、頁をまだ開いていれば true */
@@ -136,12 +141,17 @@ export function createSpotListLoader(deps: SpotListLoaderDeps): SpotListLoader {
     },
 
     async retry(openShared) {
-      if (retrying) return;
-      retrying = true;
+      if (waitingPress) return;
+      const press = {};
+      waitingPress = press;
       updateNotice({ retrying: true });
       const result = await read(false);
-      retrying = false;
-      updateNotice({ retrying: false });
+      // まだこの押しを待っていれば、知らせは残っている (消えていれば、succeed が待ちを終わりにしている)
+      if (waitingPress === press) {
+        waitingPress = null;
+        announcement += 1;
+        updateNotice({ retrying: false, announcement });
+      }
       if (!result.ok) return;
       const spotId = sharedSpotId;
       sharedSpotId = null;

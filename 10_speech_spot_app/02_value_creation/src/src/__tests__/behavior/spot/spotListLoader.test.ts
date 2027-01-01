@@ -156,12 +156,40 @@ describe('スポットの一覧の読み込みの流れ', () => {
       expect(notice()).toMatchObject({ failed: false, retrying: false });
     });
 
-    it('また読めなかったら、ボタンを戻し、知らせた回数を増やす (読み上げにもう一度届ける)', async () => {
-      const before = notice().failureCount;
+    it('また読めなかったら、ボタンを戻し、字を出し直す (読み上げにもう一度届ける)', async () => {
+      const before = notice().announcement;
       const done = loader.retry(openShared);
+      expect(notice().announcement).toBe(before);
       await reads[1].ng();
       await done;
-      expect(notice()).toEqual({ failed: true, retrying: false, failureCount: before + 1 });
+      expect(notice()).toEqual({ failed: true, retrying: false, announcement: before + 1 });
+    });
+
+    it('知らせが出ている間に、ほかの読み直しが失敗しても、字は出し直さない (二重に読み上げない)', async () => {
+      const before = notice().announcement;
+      void loader.refresh();
+      await reads[1].ng();
+      expect(notice()).toEqual({ failed: true, retrying: false, announcement: before });
+    });
+
+    it('答えが返らないまま、後の読み直しで知らせが消えたら、次に出た知らせのボタンは押せる。遅れた前の答えは、次の押しの待ちを終わらせない', async () => {
+      void loader.retry(openShared); // reads[1]。返らない
+      void loader.refresh({ quiet: true });
+      await reads[2].ok([A]);
+      expect(notice()).toMatchObject({ failed: false, retrying: false });
+      void loader.refresh();
+      await reads[3].ng();
+      expect(notice()).toMatchObject({ failed: true, retrying: false });
+
+      void loader.retry(openShared);
+      expect(reads).toHaveLength(5);
+      const waiting = notice();
+      expect(waiting).toMatchObject({ failed: true, retrying: true });
+      await reads[1].ng();
+      expect(notice()).toEqual(waiting);
+      await reads[4].ok([A, B]);
+      expect(notice()).toMatchObject({ failed: false, retrying: false });
+      expect(shown()).toEqual(['a', 'b']);
     });
 
     it('待つ間に連打しても、読み込みは 1 つ。答えが届いた後は、また押せる', async () => {
@@ -211,7 +239,7 @@ describe('スポットの一覧の読み込みの流れ', () => {
       await reads[1].ng();
       void loader.refresh({ quiet: true });
       await reads[2].ng();
-      expect(notice()).toMatchObject({ failed: true, failureCount: 1 });
+      expect(notice()).toMatchObject({ failed: true });
       void loader.refresh({ quiet: true });
       await reads[3].ok([A, B]);
       expect(notice().failed).toBe(false);
@@ -224,6 +252,18 @@ describe('スポットの一覧の読み込みの流れ', () => {
       await reads[2].ng();
       await reads[1].ng();
       expect(notice().failed).toBe(true);
+    });
+
+    it('押して待つ間に始めた静かな読み込みが失敗しても、押した分が読めたら知らせが消える', async () => {
+      void loader.refresh();
+      await reads[1].ng();
+      void loader.retry(openShared);
+      void loader.refresh({ quiet: true });
+      await reads[3].ng();
+      expect(notice()).toMatchObject({ failed: true, retrying: true });
+      await reads[2].ok([A, B]);
+      expect(notice()).toMatchObject({ failed: false, retrying: false });
+      expect(shown()).toEqual(['a', 'b']);
     });
 
     it('「編集する」で読めた一覧も、替えて、知らせを消す', async () => {
@@ -279,8 +319,10 @@ describe('スポットの一覧の読み込みの流れ', () => {
       void loader.refresh();
       void loader.refresh();
       await reads[2].ng();
+      const before = notices.length;
       await reads[1].ng();
-      expect(notice()).toMatchObject({ failed: true, failureCount: 1 });
+      expect(notices).toHaveLength(before);
+      expect(notice().failed).toBe(true);
     });
 
     it('「編集する」の古い一覧も、後に始めたものが読めていたら捨てる。逆も同じ', async () => {
@@ -297,13 +339,21 @@ describe('スポットの一覧の読み込みの流れ', () => {
       expect(shown()).toEqual(['b']);
     });
 
+    it('「編集する」の番号は、始めた時のもの: 答えを先に当てても、後に始めた読み直しの一覧は捨てない', async () => {
+      const applyOld = loader.beginQuiet();
+      void loader.refresh();
+      applyOld([A]);
+      await reads[1].ok([A, B]);
+      expect(shown()).toEqual(['a', 'b']);
+    });
+
     it('「もう一度読み込む」を待つ間に、後の読み直しが読めたら知らせを消し、遅れた失敗では出し直さない', async () => {
       void loader.refresh();
       await reads[1].ng();
       const done = loader.retry(openShared);
       void loader.refresh();
       await reads[3].ok([A, B]);
-      expect(notice()).toMatchObject({ failed: false, retrying: true });
+      expect(notice()).toMatchObject({ failed: false, retrying: false });
       await reads[2].ng();
       await done;
       expect(notice()).toMatchObject({ failed: false, retrying: false });
